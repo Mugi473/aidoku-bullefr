@@ -2,7 +2,7 @@
 # Installe l'app dans un simulateur, traduit un CBZ, relie un faux PC et récupère le résultat
 set -uo pipefail; cd "$(dirname "$0")/.."; APP=$1; ID=fr.bullefr.aidoku; R=$PWD; mkdir -p out/essais /tmp/pc/Documents; ok=0
 (cd moteur/bullefr && CGO_ENABLED=0 go build -o "$R/out/pc" .); python3 essais/faux_ollama.py & O=$!
-pc() { HOME=/tmp/pc BULLEFR_TEST_API=http://127.0.0.1:9913 out/pc > out/pc.url & P=$!; sleep 4; U=$(head -1 out/pc.url); curl -sN "${U%%/\?*}/api/alive?t=${U##*=}" >/dev/null & A=$!; }
+pc() { rm -f out/pc.url; HOME=/tmp/pc BULLEFR_TEST_API=http://127.0.0.1:9913 out/pc > out/pc.url & P=$!; for _ in $(seq 1 30); do [ -s out/pc.url ] && break; sleep 1; done; sleep 2; U=$(head -1 out/pc.url); curl -sN "${U%%/\?*}/api/alive?t=${U##*=}" >/dev/null & A=$!; }
 code() { curl -s -X POST -H "X-Token: ${U##*=}" "${U%%/\?*}/api/link" | python3 -c "import json,sys;print(json.load(sys.stdin).get('code',''))"; }
 one() { local nom=$1 T RT D C; shift
   read -r T RT < <(python3 essais/choix.py "$@"); [ -n "${T:-}" ] && D=$(xcrun simctl create "essai-$nom" "$T" "$RT")
@@ -16,7 +16,7 @@ one() { local nom=$1 T RT D C; shift
   for f in "$C"/Documents/vue-*.jpg; do [ -f "$f" ] && cp "$f" "out/essais/$nom-$(basename "$f")"; done
   cat "$C/Documents/test.json" 2>/dev/null > "out/essais/$nom.json" || cp "$C/Documents/encours.json" "out/essais/$nom.json"; cat "out/essais/$nom.json"; echo
   python3 -c "
-import json,sys;d=json.load(open(sys.argv[1]));m=[k for k in('lecteur','traduite','suivantes','reprise','dialogues','corrections','gardee','rouvert','refaite','gemma','panne','secours','fini') if not d.get(k)]
+import json,sys;d=json.load(open(sys.argv[1]));m=[k for k in('lecteur','traduite','suivantes','reprise','dialogues','corrections','gardee','rouvert','refaite','barre','gemma','panne','secours','fini') if not d.get(k)]
 print('manque :',m) if m else print('tout est bon');sys.exit(bool(m))" "out/essais/$nom.json" || { ok=1; xcrun simctl spawn "$D" log show --last 8m --predicate 'process == "Aidoku"' 2>/dev/null | grep -iE "Traduction :|error|fault|crash" | tail -40 > "out/essais/$nom.log"; }
   vm_stat | head -4 > "out/essais/$nom-memoire.txt"; xcrun simctl shutdown "$D"; xcrun simctl delete "$D"; }
 [[ "${2:-tous}" = iphone ]] || one ipad '^iPad Pro .12.9-inch. .5th' '^iPad Pro .*(12.9|13)-inch'

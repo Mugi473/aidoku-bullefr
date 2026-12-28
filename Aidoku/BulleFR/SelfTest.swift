@@ -152,6 +152,8 @@ enum SelfTest {
         controller.closeDialogues()
         await pause(1.5)
         photo("2d-ferme")
+        result["barre"] = reader.navigationController?.topViewController === reader
+            && reader.navigationController?.toolbar.items?.isEmpty == false
         save()
 
         // 3. réglages

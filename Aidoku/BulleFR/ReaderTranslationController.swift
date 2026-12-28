@@ -296,7 +296,8 @@ extension ReaderTranslationController {
             let panel = UIHostingController(rootView: view)
             panel.view.backgroundColor = .clear
             panel.view.translatesAutoresizingMaskIntoConstraints = false
-            navigation.addChild(panel)
+            // pas de addChild : une navigation prendrait le panneau pour son écran du dessus, et viderait la barre des pages
+            panel.beginAppearanceTransition(true, animated: false)
             navigation.view.addSubview(panel.view)
             NSLayoutConstraint.activate([
                 panel.view.widthAnchor.constraint(equalToConstant: Self.panelWidth),
@@ -304,7 +305,7 @@ extension ReaderTranslationController {
                 panel.view.topAnchor.constraint(equalTo: navigation.navigationBar.bottomAnchor, constant: 8),
                 panel.view.bottomAnchor.constraint(equalTo: navigation.view.safeAreaLayoutGuide.bottomAnchor, constant: -64)
             ])
-            panel.didMove(toParent: navigation)
+            panel.endAppearanceTransition()
             self.panel = panel
         } else {
             let sheet = UIHostingController(rootView: view)
@@ -327,10 +328,10 @@ extension ReaderTranslationController {
         switch container {
             case .panel:
                 guard let panel else { return }
-                panel.willMove(toParent: nil)
-                panel.view.removeFromSuperview()
-                panel.removeFromParent()
                 self.panel = nil
+                panel.beginAppearanceTransition(false, animated: false)
+                panel.view.removeFromSuperview()
+                panel.endAppearanceTransition()
             case .sheet:
                 guard let sheet else { return }
                 self.sheet = nil

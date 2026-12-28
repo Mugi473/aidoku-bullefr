@@ -1,0 +1,30 @@
+name: IPA iPad et iPhone
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
+concurrency: { group: ipa, cancel-in-progress: true }
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version && mkdir -p out
+      - name: Fabrique l'IPA
+        run: |
+          set -o pipefail
+          xcodebuild -scheme Aidoku -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > out/ipa.log 2>&1 || { grep -E "error:|FAILED" out/ipa.log | sort -u | head -40; exit 1; }
+          mkdir -p Payload && cp -R build/dd/Build/Products/Release-iphoneos/Aidoku.app Payload/ && zip -qry out/AidokuFR.ipa Payload && ls -la out/AidokuFR.ipa
+          plutil -p Payload/Aidoku.app/Info.plist | grep -E "CFBundleIdentifier|DisplayName|ShortVersion|MinimumOS"
+      - uses: actions/upload-artifact@v4
+        with: { name: AidokuFR-ipa, path: out/AidokuFR.ipa, compression-level: 0 }
+      - name: Essai dans les simulateurs
+        run: |
+          xcodebuild -scheme Aidoku -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= build > out/sim.log 2>&1 || { grep -E "error:|FAILED" out/sim.log | sort -u | head -40; exit 1; }
+          bash essais/simulateur.sh build/dd/Build/Products/Debug-iphonesimulator/Aidoku.app
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: essais
+          path: |
+            out/essais
+            out/*.log

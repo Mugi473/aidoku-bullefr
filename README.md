@@ -1,3 +1,5 @@
+> **Aidoku FR** : version modifiée d'[Aidoku](https://github.com/Aidoku/Aidoku), pour un usage personnel. Projet non officiel, sans lien avec l'équipe d'Aidoku. Même licence : GPL-3.0.
+
 # Aidoku
 
 A free and open source manga reading application for iOS, iPadOS, and macOS.

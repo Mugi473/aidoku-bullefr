@@ -52,6 +52,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let url = connectionOptions.urlContexts.first?.url {
             UIApplication.shared.appDelegate?.handleUrl(url: url)
         }
+
+        #if targetEnvironment(simulator)
+        SelfTest.runIfRequested()
+        #endif
     }
 
     let contentHideView: UIView = {

@@ -1,14 +1,20 @@
 name: IPA iPad et iPhone
-on: { workflow_dispatch: {} }
+on:
+  workflow_dispatch:
+    inputs:
+      machine: { description: Machine GitHub, default: xcode-27, type: choice, options: [xcode-27, macos-26] }
 permissions: { contents: read }
-concurrency: { group: ipa, cancel-in-progress: true }
+concurrency: { group: "ipa-${{ inputs.machine }}", cancel-in-progress: true }
 jobs:
   ipa:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.machine }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - run: xcodebuild -version && mkdir -p out
+      - run: |
+          mkdir -p out; ls -d /Applications/Xcode*.app
+          X=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi -E 'beta|candidate' | sort -V | tail -1); [ -n "$X" ] && sudo xcode-select -s "$X"
+          xcodebuild -version; xcrun simctl list runtimes
       - name: Fabrique l'IPA
         run: |
           set -o pipefail

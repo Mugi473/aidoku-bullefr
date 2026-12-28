@@ -52,14 +52,15 @@ enum SelfTest {
 
     @MainActor
     private static var readerIsOpen: Bool {
-        var controller = UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.windows.first?.rootViewController }
-            .first
-        while let current = controller {
-            if current is ReaderNavigationController { return true }
-            controller = current.presentedViewController
+        func contains(_ controller: UIViewController?) -> Bool {
+            guard let controller else { return false }
+            return controller is ReaderNavigationController
+                || controller.children.contains(where: contains)
+                || contains(controller.presentedViewController)
         }
-        return false
+        return UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.windows.first?.rootViewController }
+            .contains(where: contains)
     }
 }
 #endif

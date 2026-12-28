@@ -4,7 +4,7 @@ on:
     inputs:
       machine: { description: Machine GitHub, default: xcode-27, type: choice, options: [xcode-27, macos-26] }
       essai: { description: Essai dans les simulateurs, default: true, type: boolean }
-permissions: { contents: read }
+permissions: { contents: write }
 concurrency: { group: "ipa-${{ inputs.machine }}", cancel-in-progress: true }
 jobs:
   ipa:
@@ -36,3 +36,11 @@ jobs:
           path: |
             out/essais
             out/*.log
+      - if: always()
+        name: Dépose l'IPA et les captures dans la branche livraison
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p depot; cp out/AidokuFR.ipa depot/ 2>/dev/null || true; cp -R out/essais depot/ 2>/dev/null || true; cd depot
+          git init -q -b livraison && git config user.name github-actions && git config user.email actions@github.com
+          git add -A && git commit -qm "Fabrication ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" livraison

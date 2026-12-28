@@ -20,3 +20,10 @@ build/
 
 # Xcode-Build-Server
 buildServer.json
+
+# Moteur BulleFR
+moteur/lib/
+moteur/bullefr/dist/
+out/
+Payload/
+depot/

@@ -1,17 +1,24 @@
 #!/bin/bash
-# Installe l'app dans un simulateur, ouvre un CBZ et récupère le résultat
-set -uo pipefail; cd "$(dirname "$0")/.."; APP=$1; ID=fr.bullefr.aidoku; mkdir -p out/essais
-ok=0
+# Installe l'app dans un simulateur, traduit un CBZ, relie un faux PC et récupère le résultat
+set -uo pipefail; cd "$(dirname "$0")/.."; APP=$1; ID=fr.bullefr.aidoku; R=$PWD; mkdir -p out/essais /tmp/pc/Documents; ok=0
+(cd moteur/bullefr && CGO_ENABLED=0 go build -o "$R/out/pc" .); python3 essais/faux_ollama.py & O=$!
+pc() { HOME=/tmp/pc BULLEFR_TEST_API=http://127.0.0.1:9913 out/pc > out/pc.url & P=$!; sleep 4; U=$(head -1 out/pc.url); curl -sN "${U%%/\?*}/api/alive?t=${U##*=}" >/dev/null & A=$!; }
+code() { curl -s -X POST -H "X-Token: ${U##*=}" "${U%%/\?*}/api/link" | python3 -c "import json,sys;print(json.load(sys.stdin).get('code',''))"; }
 one() { local nom=$1 T RT D C; shift
   read -r T RT < <(python3 essais/choix.py "$@"); [ -n "${T:-}" ] && D=$(xcrun simctl create "essai-$nom" "$T" "$RT")
   [ -n "${D:-}" ] || { echo "$nom : aucun simulateur"; ok=1; return; }; echo "$nom : $T sur $RT"
   xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" >/dev/null; xcrun simctl install "$D" "$APP" || { ok=1; return; }
   C=$(xcrun simctl get_app_container "$D" $ID data); mkdir -p "$C/Documents/Local/Essai"; cp "essais/Essai 001.cbz" "$C/Documents/Local/Essai/"
-  SIMCTL_CHILD_AIDOKU_FR_TEST=1 xcrun simctl launch "$D" $ID
-  for _ in $(seq 1 60); do sleep 3; [ -f "$C/Documents/test.json" ] && break; done
-  xcrun simctl io "$D" screenshot "out/essais/$nom.png" >/dev/null 2>&1; cat "$C/Documents/test.json" | tee "out/essais/$nom.json"; echo
-  python3 -c "import json,sys;d=json.load(open(sys.argv[1]));sys.exit(not(d.get('pages')==3 and d.get('lecteur')))" "out/essais/$nom.json" || ok=1
+  pc; SIMCTL_CHILD_AIDOKU_FR_CODE="$(code)" SIMCTL_CHILD_AIDOKU_FR_TEST=1 xcrun simctl launch "$D" $ID
+  for _ in $(seq 1 240); do sleep 2; [ -f "$C/Documents/test.json" ] && break
+    [ -f "$C/Documents/couper-le-pc" ] && { kill $A $P; sleep 1; rm "$C/Documents/couper-le-pc"; }; done
+  kill $A $P 2>/dev/null; xcrun simctl io "$D" screenshot "out/essais/$nom.png" >/dev/null 2>&1
+  for f in "$C"/Documents/vue-*.jpg; do [ -f "$f" ] && cp "$f" "out/essais/$nom-$(basename "$f")"; done
+  cat "$C/Documents/test.json" 2>/dev/null > "out/essais/$nom.json" || cp "$C/Documents/encours.json" "out/essais/$nom.json"; cat "out/essais/$nom.json"; echo
+  python3 -c "
+import json,sys;d=json.load(open(sys.argv[1]));m=[k for k in('lecteur','traduite','suivantes','reprise','gemma','panne','secours','fini') if not d.get(k)]
+print('manque :',m) if m else print('tout est bon');sys.exit(bool(m))" "out/essais/$nom.json" || { ok=1; xcrun simctl spawn "$D" log show --last 8m --predicate 'process == "Aidoku"' 2>/dev/null | grep -iE "Traduction :|error|fault|crash" | tail -40 > "out/essais/$nom.log"; }
   xcrun simctl shutdown "$D"; }
 one iphone '^iPhone 14 Pro$' '^iPhone .* Pro$'
 one ipad '^iPad Pro .12.9-inch. .5th' '^iPad Pro .*(12.9|13)-inch'
-cp ~/Library/Logs/DiagnosticReports/Aidoku* out/essais/ 2>/dev/null; exit $ok
+kill $O; cp ~/Library/Logs/DiagnosticReports/Aidoku* out/essais/ 2>/dev/null; exit $ok

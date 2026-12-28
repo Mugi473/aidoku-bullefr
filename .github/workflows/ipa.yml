@@ -4,43 +4,41 @@ on:
     inputs:
       machine: { description: Machine GitHub, default: xcode-27, type: choice, options: [xcode-27, macos-26] }
       essai: { description: Essai dans les simulateurs, default: true, type: boolean }
+      ipa: { description: Fabrique l'IPA, default: true, type: boolean }
 permissions: { contents: write }
 concurrency: { group: "ipa-${{ inputs.machine }}", cancel-in-progress: true }
 jobs:
   ipa:
     runs-on: ${{ inputs.machine }}
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: moteur/bullefr/go.mod, cache: false }
       - run: |
-          mkdir -p out; ls -d /Applications/Xcode*.app
+          mkdir -p out
           X=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi -E 'beta|candidate' | sort -V | tail -1); [ -n "$X" ] && sudo xcode-select -s "$X"
-          xcodebuild -version; xcrun simctl list runtimes
-      - name: Fabrique l'IPA
-        run: |
-          set -o pipefail
-          xcodebuild -scheme Aidoku -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > out/ipa.log 2>&1 || { grep -E "error:|FAILED" out/ipa.log | sort -u | head -40; exit 1; }
-          mkdir -p Payload && cp -R build/dd/Build/Products/Release-iphoneos/Aidoku.app Payload/ && zip -qry out/AidokuFR.ipa Payload && ls -la out/AidokuFR.ipa
-          plutil -p Payload/Aidoku.app/Info.plist | grep -E "CFBundleIdentifier|DisplayName|ShortVersion|MinimumOS"
-      - uses: actions/upload-artifact@v4
-        with: { name: AidokuFR-ipa, path: out/AidokuFR.ipa, compression-level: 0 }
+          xcodebuild -version; bash moteur/preparer.sh
+      # l'essai passe en premier : une erreur arrête tout avant la longue fabrication de l'IPA
       - name: Essai dans les simulateurs
         if: inputs.essai
         run: |
-          xcodebuild -scheme Aidoku -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= build > out/sim.log 2>&1 || { grep -E "error:|FAILED" out/sim.log | sort -u | head -40; exit 1; }
+          bash moteur/ios.sh iphonesimulator
+          xcodebuild -scheme Aidoku -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= build > out/sim.log 2>&1 || { grep -E "error:|FAILED|ld:|Undefined|_Bulle" out/sim.log | sort -u | head -60; exit 1; }
+          grep -E "BulleFR/.*warning:" out/sim.log | sort -u | head -20 || true
           bash essais/simulateur.sh build/dd/Build/Products/Debug-iphonesimulator/Aidoku.app
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: essais
-          path: |
-            out/essais
-            out/*.log
+      - name: Fabrique l'IPA
+        if: inputs.ipa
+        run: |
+          bash moteur/ios.sh iphoneos
+          xcodebuild -scheme Aidoku -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > out/ipa.log 2>&1 || { grep -E "error:|FAILED|ld:" out/ipa.log | sort -u | head -40; exit 1; }
+          mkdir -p Payload && cp -R build/dd/Build/Products/Release-iphoneos/Aidoku.app Payload/ && zip -qry out/AidokuFR.ipa Payload && ls -la out/AidokuFR.ipa
+          plutil -p Payload/Aidoku.app/Info.plist | grep -E "CFBundleIdentifier|DisplayName|ShortVersion|MinimumOS|Usage"
       - if: always()
         name: Dépose l'IPA et les captures dans la branche livraison
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          mkdir -p depot; cp out/AidokuFR.ipa depot/ 2>/dev/null || true; cp -R out/essais depot/ 2>/dev/null || true; cd depot
+          mkdir -p depot; cp out/AidokuFR.ipa depot/ 2>/dev/null || true; cp -R out/essais depot/ 2>/dev/null || true; date > depot/date.txt; cd depot
           git init -q -b livraison && git config user.name github-actions && git config user.email actions@github.com
           git add -A && git commit -qm "Fabrication ${{ github.run_number }}"
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" livraison

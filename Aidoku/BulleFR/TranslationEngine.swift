@@ -1,0 +1,382 @@
+//
+//  TranslationEngine.swift
+//  Aidoku FR
+//
+//  Le moteur de BulleFR : un petit serveur Go dans l'app, piloté par une page web invisible.
+//
+
+import BulleMoteur
+import Security
+import UIKit
+import WebKit
+
+struct TranslationError: LocalizedError {
+    let kind: String
+    let message: String
+    var errorDescription: String? { message }
+}
+
+@MainActor
+final class TranslationEngine: NSObject {
+    static let shared = TranslationEngine()
+
+    private static let folder = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("BulleFR", isDirectory: true)
+
+    private static var address: URL?
+
+    private(set) var webView: WKWebView?
+    private var loading: Task<WKWebView, Error>?
+    private var loadContinuation: CheckedContinuation<Void, Error>?
+    private var releaseTask: Task<Void, Never>?
+    private var busyCount = 0
+    weak var dialogHost: TranslationDialogViewController?
+
+    override private init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            // le système ferme parfois le port quand l'app est en arrière-plan
+            DispatchQueue.global(qos: .userInitiated).async { BulleResume() }
+        }
+    }
+}
+
+// MARK: - Démarrage
+extension TranslationEngine {
+    /// Clé propre à l'appareil, gardée dans le trousseau : elle chiffre les clés des traducteurs.
+    private nonisolated static func deviceSecret(folder: URL) -> String {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "bullefr",
+            kSecAttrAccount as String: "appareil"
+        ]
+        var found: CFTypeRef?
+        let read = query.merging([kSecReturnData as String: true]) { $1 }
+        if SecItemCopyMatching(read as CFDictionary, &found) == errSecSuccess, let data = found as? Data {
+            return data.base64EncodedString()
+        }
+        let file = folder.appendingPathComponent("appareil.bin")
+        if let data = try? Data(contentsOf: file), data.count == 32 {
+            return data.base64EncodedString()
+        }
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let data = Data(bytes)
+        let add = query.merging([
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]) { $1 }
+        if SecItemAdd(add as CFDictionary, nil) != errSecSuccess {
+            // trousseau indisponible : fichier protégé par iOS
+            try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        return data.base64EncodedString()
+    }
+
+    private nonisolated static func startServer(folder: URL) -> URL? {
+        let documents = folder.appendingPathComponent("Documents", isDirectory: true)
+        try? FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        let data = strdup(folder.path)
+        let docs = strdup(documents.path)
+        let secret = strdup(deviceSecret(folder: folder))
+        defer {
+            free(data)
+            free(docs)
+            free(secret)
+        }
+        guard let result = BulleStart(data, docs, secret) else { return nil }
+        defer { free(result) }
+        return URL(string: String(cString: result))
+    }
+
+    private func ready() async throws -> WKWebView {
+        if let loading { return try await loading.value }
+        let task = Task { try await self.load() }
+        loading = task
+        do {
+            return try await task.value
+        } catch {
+            loading = nil
+            throw error
+        }
+    }
+
+    private func load() async throws -> WKWebView {
+        if Self.address == nil {
+            let folder = Self.folder
+            Self.address = await Task.detached(priority: .userInitiated) { Self.startServer(folder: folder) }.value
+        }
+        guard let address = Self.address, address.host != nil else {
+            throw TranslationError(kind: "moteur", message: "Le moteur de traduction n'a pas démarré.")
+        }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.add(WeakMessageHandler(self), name: "bulle")
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600), configuration: configuration)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.isOpaque = false
+        webView.backgroundColor = UIColor(red: 0.165, green: 0.169, blue: 0.184, alpha: 1)
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        self.webView = webView
+        hide(webView)
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                loadContinuation = continuation
+                webView.load(URLRequest(url: address))
+            }
+            _ = try await evaluate(webView, "return await window.lecteur.pret()", [:])
+        } catch {
+            discard()
+            throw error
+        }
+        return webView
+    }
+
+    /// La page doit rester dans une fenêtre, sinon iOS la met en pause : on la glisse derrière l'écran de l'app.
+    func hide(_ webView: WKWebView) {
+        guard let window = UIApplication.shared.connectedScenes
+            .compactMap({ ($0 as? UIWindowScene)?.windows.first })
+            .first
+        else { return }
+        webView.isUserInteractionEnabled = false
+        webView.autoresizingMask = []
+        webView.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
+        window.insertSubview(webView, at: 0)
+    }
+
+    private func discard() {
+        webView?.removeFromSuperview()
+        webView?.configuration.userContentController.removeAllScriptMessageHandlers()
+        webView = nil
+        loading = nil
+        finishLoading(TranslationError(kind: "moteur", message: "Le moteur de traduction s'est arrêté."))
+    }
+
+    private func finishLoading(_ error: Error?) {
+        guard let continuation = loadContinuation else { return }
+        loadContinuation = nil
+        if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+    }
+
+    /// Rend la mémoire quand plus rien ne se traduit depuis un moment.
+    func releaseWhenIdle(after seconds: UInt64 = 180) {
+        releaseTask?.cancel()
+        releaseTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            guard let self, !Task.isCancelled, busyCount == 0, dialogHost == nil else { return }
+            discard()
+        }
+    }
+
+    func keepAlive() {
+        releaseTask?.cancel()
+        releaseTask = nil
+    }
+}
+
+// MARK: - Appels
+extension TranslationEngine {
+    private func evaluate(_ webView: WKWebView, _ script: String, _ arguments: [String: Any]) async throws -> Any? {
+        try await withCheckedThrowingContinuation { continuation in
+            webView.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { result in
+                switch result {
+                    case .success(let value): continuation.resume(returning: value)
+                    case .failure(let error): continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func call(_ script: String, _ arguments: [String: Any] = [:]) async throws -> Any? {
+        busyCount += 1
+        defer { busyCount -= 1 }
+        return try await evaluate(try await ready(), script, arguments)
+    }
+
+    struct Output {
+        let signature: String
+        let image: Data?
+        /// Faux si le service choisi n'a pas tout traduit : le résultat n'est alors pas gardé.
+        let isReliable: Bool
+        let texts: [[String]]
+    }
+
+    struct Input {
+        let data: Data
+        let type: String
+        let series: String
+        let chapter: String
+        let index: Int
+        let total: Int
+        let mode: String
+        let offline: Bool
+        let again: Bool
+    }
+
+    func translate(_ input: Input) async throws -> Output {
+        let base64 = await Task.detached { input.data.base64EncodedString() }.value
+        var options: [String: Any] = [
+            "b64": base64, "type": input.type, "serie": input.series, "chap": input.chapter,
+            "i": input.index, "total": input.total, "mode": input.mode, "local": input.offline, "refaire": input.again
+        ]
+        #if targetEnvironment(simulator)
+        options["texte"] = true
+        #endif
+        let result = try await call("return await window.lecteur.traduire(o)", ["o": options]) as? [String: Any] ?? [:]
+        if let message = result["err"] as? String {
+            throw TranslationError(kind: result["kind"] as? String ?? "autre", message: message)
+        }
+        guard let signature = result["sig"] as? String else {
+            throw TranslationError(kind: "moteur", message: "Réponse illisible du moteur.")
+        }
+        let image: Data? = if let text = result["b64"] as? String {
+            await Task.detached { Data(base64Encoded: text) }.value
+        } else {
+            nil
+        }
+        return Output(
+            signature: signature,
+            image: image,
+            isReliable: result["sure"] as? Bool ?? true,
+            texts: result["fr"] as? [[String]] ?? []
+        )
+    }
+
+    /// Change dès que le traducteur, le style, le lexique ou les personnages changent.
+    func signature(series: String, offline: Bool) async throws -> String {
+        try await call(
+            "return await window.lecteur.signature(o)",
+            ["o": ["serie": series, "local": offline] as [String: Any]]
+        ) as? String ?? ""
+    }
+
+    struct Translator: Identifiable, Hashable {
+        let id: String
+        let name: String
+        let service: String
+        let hasKey: Bool
+    }
+
+    func translators() async throws -> (list: [Translator], selected: String) {
+        let result = try await call("return await window.lecteur.etat()") as? [String: Any] ?? [:]
+        let list = (result["traducteurs"] as? [[String: Any]] ?? []).map {
+            Translator(
+                id: $0["id"] as? String ?? "",
+                name: $0["nom"] as? String ?? "",
+                service: $0["service"] as? String ?? "",
+                hasKey: $0["cle"] as? Bool ?? false
+            )
+        }
+        return (list, result["choisi"] as? String ?? "")
+    }
+
+    func select(_ id: String) async throws -> Bool {
+        try await call("return await window.lecteur.choisir(m)", ["m": id]) as? Bool ?? false
+    }
+
+    enum Dialog: String {
+        case keys = "cles"
+        case computer = "pc"
+        case glossary = "lexique"
+        case characters = "persos"
+    }
+
+    func open(_ dialog: Dialog, series: String = "", code: String? = nil) async throws {
+        _ = try await call(
+            "return await window.lecteur.ouvrir(q, serie, code || undefined)",
+            ["q": dialog.rawValue, "serie": series, "code": code ?? ""]
+        )
+    }
+
+    func prepare() async throws { _ = try await ready() }
+
+    func closeDialog() {
+        webView?.evaluateJavaScript("window.lecteur.fermer()", completionHandler: nil)
+    }
+}
+
+// MARK: - Page web
+extension TranslationEngine: WKNavigationDelegate, WKUIDelegate {
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
+        finishLoading(nil)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?, withError error: Error) {
+        finishLoading(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: Error) {
+        finishLoading(error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        // mémoire insuffisante : la page repartira à la prochaine demande
+        guard webView === self.webView else { return }
+        dialogHost?.engineDidStop()
+        discard()
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor action: WKNavigationAction,
+        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+    ) {
+        let url = action.request.url
+        let isHome = url?.host == Self.address?.host && url?.port == Self.address?.port
+        decisionHandler(isHome || url?.scheme == "about" ? .allow : .cancel)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor () -> Void
+    ) {
+        guard let dialogHost else { return completionHandler() }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
+        dialogHost.present(alert, animated: true)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor (Bool) -> Void
+    ) {
+        guard let dialogHost else { return completionHandler(false) }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Annuler", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
+        dialogHost.present(alert, animated: true)
+    }
+}
+
+extension TranslationEngine: WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard
+            message.frameInfo.isMainFrame,
+            let body = message.body as? [String: Any],
+            body["cmd"] as? String == "ferme"
+        else { return }
+        dialogHost?.dismiss(animated: true)
+    }
+}
+
+private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
+    }
+}

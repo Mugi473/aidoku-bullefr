@@ -1,0 +1,6 @@
+module BulleMoteur {
+    header "moteur.h"
+    link "bullefr"
+    link "resolv"
+    export *
+}

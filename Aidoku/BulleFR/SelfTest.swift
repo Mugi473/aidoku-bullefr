@@ -2,65 +2,170 @@
 //  SelfTest.swift
 //  Aidoku FR
 //
-//  Essai automatique, dans le simulateur seulement : range un CBZ, l'ouvre dans le lecteur et note le résultat.
+//  Essai automatique, dans le simulateur seulement : ouvre un CBZ, le traduit, relie un PC, coupe le PC, et note tout.
 //
 
 #if targetEnvironment(simulator)
 import AidokuRunner
+import SwiftUI
 import UIKit
 
+@MainActor
 enum SelfTest {
+    private static var result: [String: Any] = [:]
+    private static let documents = FileManager.default.documentDirectory
+
     static func runIfRequested() {
-        guard ProcessInfo.processInfo.environment["AIDOKU_FR_TEST"] != nil else { return }
-        Task { @MainActor in
-            var result: [String: Any] = [
-                "id": Bundle.main.bundleIdentifier ?? "",
-                "nom": Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
-            ]
-            _ = await SourceManager.shared.getLoadedSources()
-            if !SourceManager.shared.store.localSourceInstalled {
-                _ = await SourceManager.shared.createCustomSource(.local)
-            }
-            await LocalFileManager.shared.scanLocalFiles()
-            let series = await LocalFileDataManager.shared.fetchLocalSeries()
-            result["series"] = series.map(\.title)
-            if let manga = series.first {
-                let chapters = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key)
-                result["chapitres"] = chapters.count
-                if let chapter = chapters.first {
-                    result["pages"] = await LocalFileManager.shared.fetchPages(mangaId: manga.key, chapterId: chapter.key).count
-                    var allowed = CharacterSet.alphanumerics
-                    allowed.insert(charactersIn: "-_.")
-                    let path = [manga.key, chapter.key]
-                        .map { $0.addingPercentEncoding(withAllowedCharacters: allowed) ?? $0 }
-                        .joined(separator: "/")
-                    if let url = URL(string: "aidoku://local/\(path)?action=read") {
-                        UIApplication.shared.appDelegate?.handleUrl(url: url)
-                    }
-                }
-            }
-            for _ in 0..<40 {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                if readerIsOpen { break }
-            }
-            result["lecteur"] = readerIsOpen
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            let file = FileManager.default.documentDirectory.appendingPathComponent("test.json")
-            try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]).write(to: file)
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["AIDOKU_FR_TEST"] != nil else { return }
+        Task {
+            await openChapter()
+            save()
+            if isReaderOpen { await translate(code: environment["AIDOKU_FR_CODE"] ?? "") }
+            result["fini"] = true
+            save()
         }
     }
 
-    @MainActor
-    private static var readerIsOpen: Bool {
-        func contains(_ controller: UIViewController?) -> Bool {
-            guard let controller else { return false }
-            return controller is ReaderNavigationController
-                || controller.children.contains(where: contains)
-                || contains(controller.presentedViewController)
+    private static func save() {
+        let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+        try? data?.write(to: documents.appendingPathComponent(result["fini"] == nil ? "encours.json" : "test.json"))
+    }
+
+    private static func pause(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    private static func wait(_ seconds: Double, until condition: () -> Bool) async -> Bool {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            if condition() { return true }
+            await pause(0.2)
         }
-        return UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.windows.first?.rootViewController }
-            .contains(where: contains)
+        return condition()
+    }
+
+    private static var window: UIWindow? {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first }.first
+    }
+
+    private static func photo(_ name: String) {
+        guard let window else { return }
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        try? image.jpegData(compressionQuality: 0.7)?.write(to: documents.appendingPathComponent("vue-\(name).jpg"))
+    }
+
+    private static func openChapter() async {
+        result["nom"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
+        _ = await SourceManager.shared.getLoadedSources()
+        if !SourceManager.shared.store.localSourceInstalled {
+            _ = await SourceManager.shared.createCustomSource(.local)
+        }
+        await LocalFileManager.shared.scanLocalFiles()
+        guard
+            let manga = await LocalFileDataManager.shared.fetchLocalSeries().first,
+            let chapter = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key).first
+        else { return }
+        result["pages"] = await LocalFileManager.shared.fetchPages(mangaId: manga.key, chapterId: chapter.key).count
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-_.")
+        let path = [manga.key, chapter.key]
+            .map { $0.addingPercentEncoding(withAllowedCharacters: allowed) ?? $0 }
+            .joined(separator: "/")
+        if let url = URL(string: "aidoku://local/\(path)?action=read") {
+            UIApplication.shared.appDelegate?.handleUrl(url: url)
+        }
+        result["lecteur"] = await wait(20) { isReaderOpen }
+        await pause(2)
+    }
+
+    private static func translate(code: String) async {
+        guard let controller = ReaderTranslationController.active, let reader else { return }
+        let center = TranslationCenter.shared
+        func done(_ index: Int) -> Bool {
+            guard let page = reader.pages[safe: index], case .translated = center.state(of: page.translationID) else { return false }
+            return true
+        }
+
+        // 1. hors ligne, puis pages suivantes préparées
+        var start = Date()
+        controller.toggle()
+        await pause(0.5)
+        result["message"] = controller.statusText ?? ""
+        result["traduite"] = await wait(150) { done(0) }
+        result["secondes"] = Date().timeIntervalSince(start).rounded()
+        await pause(1.5)
+        photo("1-francais")
+        result["suivantes"] = await wait(150) { done(1) && done(2) }
+        result["texte"] = center.lastTexts
+        save()
+
+        // 2. retour à l'anglais, puis reprise des pages gardées
+        controller.toggle()
+        await pause(0.7)
+        photo("2-anglais")
+        center.settingsDidChange()
+        start = Date()
+        controller.toggle()
+        result["reprise"] = await wait(20) { done(0) }
+        result["reprise-secondes"] = Date().timeIntervalSince(start)
+        save()
+
+        // 3. réglages
+        controller.openSettings()
+        await pause(3)
+        photo("3-reglages")
+        await dismiss()
+
+        // 4. Gemma sur un PC relié
+        guard !code.isEmpty else { return }
+        reader.present(TranslationDialogViewController(.computer, code: code) { center.settingsDidChange() }, animated: true)
+        await pause(6)
+        photo("4-liaison")
+        await dismiss()
+        result["gemma"] = await wait(60) { done(0) }
+        result["gemma-texte"] = center.lastTexts
+        await pause(1.5)
+        photo("5-gemma")
+        save()
+
+        // 5. PC coupé : le lecteur doit le dire, puis continuer hors ligne
+        let flag = documents.appendingPathComponent("couper-le-pc")
+        try? Data().write(to: flag)
+        _ = await wait(30) { !FileManager.default.fileExists(atPath: flag.path) }
+        controller.translateAgain()
+        result["panne"] = await wait(90) {
+            guard let page = reader.pages.first, case .failed = center.state(of: page.translationID) else { return false }
+            return true
+        }
+        await pause(0.5)
+        result["panne-message"] = controller.statusText ?? ""
+        photo("6-panne")
+        center.retry(offline: true)
+        result["secours"] = await wait(60) { done(0) }
+        await pause(1)
+        photo("7-secours")
+    }
+
+    private static func dismiss() async {
+        reader?.dismiss(animated: false)
+        await pause(1.5)
+    }
+
+    private static var isReaderOpen: Bool { reader != nil }
+
+    private static var reader: ReaderViewController? {
+        func find(_ controller: UIViewController?) -> ReaderViewController? {
+            guard let controller else { return nil }
+            if let reader = controller as? ReaderViewController { return reader }
+            for child in controller.children {
+                if let reader = find(child) { return reader }
+            }
+            return find(controller.presentedViewController)
+        }
+        return find(window?.rootViewController)
     }
 }
 #endif

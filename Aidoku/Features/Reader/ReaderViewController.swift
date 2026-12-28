@@ -26,7 +26,7 @@ class ReaderViewController: BaseObservingViewController {
     private var tapZone: TapZone?
     private let temporaryPageStore = ReaderTemporaryPageStore()
 
-    private var chapterList: [AidokuRunner.Chapter]
+    private(set) var chapterList: [AidokuRunner.Chapter]
     private var chaptersToMark: [AidokuRunner.Chapter] = []
     private var chaptersToRemoveDownload: [AidokuRunner.Chapter] = [] {
         didSet {
@@ -49,6 +49,8 @@ class ReaderViewController: BaseObservingViewController {
     private var sessionLastInteraction: Date?
 
     weak var reader: ReaderReaderDelegate?
+
+    private(set) lazy var translationController = ReaderTranslationController(reader: self, store: temporaryPageStore)
 
     // Dictionary popup state
     private lazy var dictionaryCoordinator = ReaderDictionaryCoordinator(owner: self)
@@ -212,7 +214,8 @@ class ReaderViewController: BaseObservingViewController {
                 style: .plain,
                 target: self,
                 action: #selector(openReaderSettings)
-            )
+            ),
+            translationController.button
         ]
 
         // fix navbar being clear
@@ -288,6 +291,8 @@ class ReaderViewController: BaseObservingViewController {
             let pencilInteraction = UIPencilInteraction(delegate: self)
             view.addInteraction(pencilInteraction)
         }
+
+        translationController.attach()
 
         // load current tap zone
         updateTapZone()
@@ -668,6 +673,7 @@ extension ReaderViewController {
     }
 
     @objc func close() {
+        translationController.close()
         Task {
             await temporaryPageStore.removeAll()
         }
@@ -789,6 +795,7 @@ extension ReaderViewController {
         updateAutoScrollButton()
         disableSwipeGestures()
         updateTextThemeOverride()
+        translationController.update()
     }
 
     func updateTextThemeOverride() {
@@ -1079,6 +1086,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
 
         updateDescriptionButton(pages: pages)
         updateAutoScrollButton()
+        translationController.currentPagesDidChange(pages)
 
         sessionLastInteraction = Date.now
         for page in pages {

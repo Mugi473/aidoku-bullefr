@@ -37,6 +37,7 @@ extension SettingsView {
                         yearInReviewButton
                     }
                 }
+                translationButton
                 ForEach(Self.settings.indices, id: \.self) { offset in
                     let setting = Self.settings[offset]
                     SettingView(setting: setting, onChange: onSettingChange)
@@ -423,6 +424,21 @@ extension SettingsView {
     func resetSettings() {
         if let bundleID = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: bundleID)
+        }
+    }
+}
+
+extension SettingsView {
+    private var translationButton: some View {
+        Section {
+            Button {
+                path.push(TranslationSettingsView(), title: "Traduction")
+            } label: {
+                NavigationLink(destination: EmptyView()) {
+                    Label("Traduction en français", systemImage: "character.bubble")
+                }
+            }
+            .foregroundStyle(.primary)
         }
     }
 }

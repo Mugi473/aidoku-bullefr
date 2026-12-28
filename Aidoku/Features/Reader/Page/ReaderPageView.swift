@@ -55,6 +55,8 @@ class ReaderPageView: UIView {
         set { dictionaryOverlayController.onLookup = newValue }
     }
 
+    private(set) lazy var translation = PageTranslation(view: self)
+
     private var completion: ((Bool) -> Void)?
 
     // MARK: - Reload functionality properties
@@ -140,6 +142,7 @@ extension ReaderPageView {
     func setPage(_ page: Page, sourceId: String? = nil, skipProcessing: Bool = false) async -> Bool {
         // Store current page data for reload functionality
         self.currentPage = page
+        translation.willLoad(page, skipProcessing: skipProcessing)
 
         if sourceId != nil {
             self.sourceId = sourceId
@@ -477,6 +480,7 @@ extension ReaderPageView {
         fixImageSize()
         startLiveTextAnalysis()
         scheduleDictionaryTextAnalysis()
+        translation.didShow(image, isAnimated: gifData != nil)
     }
 }
 
@@ -650,7 +654,8 @@ extension ReaderPageView {
 
     /// Splits the current image into left and right halves
     func splitImage() -> (left: UIImage, right: UIImage)? {
-        guard let image = imageView.image, let cgImage = image.cgImage else { return nil }
+        // split the original, the halves are translated on their own
+        guard let image = translation.original ?? imageView.image, let cgImage = image.cgImage else { return nil }
         let splitX = CGFloat(cgImage.width) / 2
         let height = CGFloat(cgImage.height)
         guard

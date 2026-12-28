@@ -1,0 +1,160 @@
+//
+//  TranslationSettingsView.swift
+//  Aidoku FR
+//
+
+import SwiftUI
+
+struct TranslationSettingsView: View {
+    /// Série en cours de lecture, si l'écran est ouvert depuis le lecteur.
+    var series: String?
+
+    @State private var translators: [TranslationEngine.Translator] = []
+    @State private var selected = ""
+    @State private var isLoading = true
+    @State private var errorMessage: String?
+    @State private var size = 0
+    @State private var confirmsErase = false
+    @AppStorage(TranslationStore.limitKey) private var limit = TranslationStore.defaultLimit
+
+    var body: some View {
+        List {
+            translatorSection
+            Section {
+                Button("Scanner le code du PC", systemImage: "qrcode.viewfinder", action: scan)
+                Button("État de la liaison, coller un code", systemImage: "desktopcomputer") { open(.computer) }
+            } header: {
+                Text("Gemma sur mon PC")
+            } footer: {
+                Text("Sur le PC, ouvre BulleFR, puis Clés et coûts › Relier un appareil. L'app et le PC doivent être sur le même Wi-Fi.")
+            }
+            Section {
+                Button("Clés, style et plafond de dépense", systemImage: "key") { open(.keys) }
+            }
+            if let series {
+                Section {
+                    Button("Lexique", systemImage: "character.book.closed") { open(.glossary) }
+                    Button("Personnages, tu ou vous", systemImage: "person.2") { open(.characters) }
+                } header: {
+                    Text(series)
+                }
+            }
+            storageSection
+        }
+        .navigationTitle("Traduction")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await reload() }
+    }
+
+    private var translatorSection: some View {
+        Section {
+            if isLoading {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Démarrage du moteur…").foregroundStyle(.secondary)
+                }
+            } else if let errorMessage {
+                Text(errorMessage)
+                Button("Réessayer") { Task { await reload() } }
+            } else {
+                ForEach(translators) { translator in
+                    Button { choose(translator) } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(translator.name).foregroundStyle(.primary)
+                                if !translator.hasKey {
+                                    Text("Clé à ajouter").font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            if translator.id == selected {
+                                Image(systemName: "checkmark").fontWeight(.semibold)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
+                    .accessibilityAddTraits(translator.id == selected ? .isSelected : [])
+                }
+            }
+        } header: {
+            Text("Traducteur")
+        } footer: {
+            Text("Avec un service en ligne, seul le texte des bulles est envoyé, jamais les images.")
+        }
+    }
+
+    private var storageSection: some View {
+        Section {
+            LabeledContent("Place occupée", value: ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+            Picker("Limite", selection: $limit) {
+                Text("500 Mo").tag(500)
+                Text("1 Go").tag(1024)
+                Text("2 Go").tag(2048)
+                Text("5 Go").tag(5120)
+                Text("10 Go").tag(10240)
+            }
+            Button("Effacer les traductions", role: .destructive) { confirmsErase = true }
+                .confirmationDialog("Effacer toutes les pages traduites ?", isPresented: $confirmsErase, titleVisibility: .visible) {
+                    Button("Effacer", role: .destructive) {
+                        Task {
+                            await TranslationCenter.shared.store.removeAll()
+                            TranslationCenter.shared.settingsDidChange()
+                            size = await TranslationCenter.shared.store.size()
+                        }
+                    }
+                }
+        } header: {
+            Text("Pages traduites")
+        } footer: {
+            Text("Tes chapitres d'origine ne sont jamais modifiés. Au-delà de la limite, les traductions les plus anciennes partent en premier.")
+        }
+    }
+
+    private func reload() async {
+        isLoading = translators.isEmpty
+        errorMessage = nil
+        size = await TranslationCenter.shared.store.size()
+        do {
+            let state = try await TranslationEngine.shared.translators()
+            translators = state.list
+            selected = state.selected
+        } catch {
+            errorMessage = (error as? TranslationError)?.message ?? "Le moteur de traduction n'a pas démarré."
+        }
+        isLoading = false
+        if ReaderTranslationController.active == nil { TranslationEngine.shared.releaseWhenIdle() }
+    }
+
+    private func choose(_ translator: TranslationEngine.Translator) {
+        Task {
+            guard translator.id != selected else { return }
+            if (try? await TranslationEngine.shared.select(translator.id)) == true {
+                selected = translator.id
+                TranslationCenter.shared.settingsDidChange()
+            } else {
+                open(.keys)
+            }
+        }
+    }
+
+    private var host: UIViewController? { UIApplication.shared.appDelegate?.topViewController }
+
+    private func open(_ dialog: TranslationEngine.Dialog, code: String? = nil) {
+        host?.present(
+            TranslationDialogViewController(dialog, series: series ?? "", code: code) {
+                TranslationCenter.shared.settingsDidChange()
+                Task { await reload() }
+            },
+            animated: true
+        )
+    }
+
+    private func scan() {
+        guard let host else { return }
+        Task {
+            let isScanning = await ComputerCodeScanner.present(from: host) { open(.computer, code: $0) }
+            if !isScanning { open(.computer) }
+        }
+    }
+}

@@ -1,10 +1,9 @@
 #!/bin/bash
 # Installe l'app dans un simulateur, ouvre un CBZ et récupère le résultat
 set -uo pipefail; cd "$(dirname "$0")/.."; APP=$1; ID=fr.bullefr.aidoku; mkdir -p out/essais
-RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and x['platform']=='iOS'];print(sorted(r,key=lambda x:[int(v) for v in x['version'].split('.')])[-1]['identifier'])")
 ok=0
-one() { local nom=$1 T D C; shift
-  for m in "$@"; do T=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys,re;l=[x['identifier'] for x in json.load(sys.stdin)['devicetypes'] if re.search(sys.argv[1],x['name'])];print(l[-1] if l else '')" "$m"); [ -n "$T" ] && D=$(xcrun simctl create "essai-$nom" "$T" "$RT") && break; done
+one() { local nom=$1 T RT D C; shift
+  read -r T RT < <(python3 essais/choix.py "$@"); [ -n "${T:-}" ] && D=$(xcrun simctl create "essai-$nom" "$T" "$RT")
   [ -n "${D:-}" ] || { echo "$nom : aucun simulateur"; ok=1; return; }; echo "$nom : $T sur $RT"
   xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" >/dev/null; xcrun simctl install "$D" "$APP" || { ok=1; return; }
   C=$(xcrun simctl get_app_container "$D" $ID data); mkdir -p "$C/Documents/Local/Essai"; cp "essais/Essai 001.cbz" "$C/Documents/Local/Essai/"

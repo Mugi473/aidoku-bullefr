@@ -152,8 +152,8 @@ enum SelfTest {
         controller.closeDialogues()
         await pause(1.5)
         photo("2d-ferme")
-        result["barre"] = reader.navigationController?.topViewController === reader
-            && reader.navigationController?.toolbar.items?.isEmpty == false
+        // la barre des pages doit rester à l'écran
+        result["barre"] = reader.toolbarItems?.first?.customView?.window != nil
         save()
 
         // 3. réglages

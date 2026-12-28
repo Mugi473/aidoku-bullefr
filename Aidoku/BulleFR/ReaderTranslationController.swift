@@ -257,7 +257,7 @@ extension ReaderTranslationController {
             status.isHidden = true
             return
         }
-        let text = currentError.map { "\($0.message) Touche ici." } ?? "Traduction…"
+        let text = currentError == nil ? "Traduction…" : "Traduction interrompue, touche ici"
         status.configuration?.showsActivityIndicator = currentError == nil
         status.configuration?.image = currentError == nil ? nil : UIImage(systemName: "exclamationmark.triangle.fill")
         status.configuration?.attributedTitle = AttributedString(

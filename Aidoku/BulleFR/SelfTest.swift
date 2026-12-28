@@ -143,7 +143,7 @@ enum SelfTest {
             return true
         }
         await pause(0.5)
-        result["panne-message"] = controller.statusText ?? ""
+        result["panne-message"] = [controller.statusText ?? "", center.blockingError?.message ?? ""]
         photo("6-panne")
         center.retry(offline: true)
         result["secours"] = await wait(60) { done(0) }

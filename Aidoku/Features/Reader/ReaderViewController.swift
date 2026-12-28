@@ -207,6 +207,7 @@ class ReaderViewController: BaseObservingViewController {
             action: #selector(openWebView)
         )
         moreButton.isEnabled = chapter.url != nil
+        moreButton.isHidden = chapter.url == nil // leaves room for the title
         navigationItem.rightBarButtonItems = [
             moreButton,
             UIBarButtonItem(

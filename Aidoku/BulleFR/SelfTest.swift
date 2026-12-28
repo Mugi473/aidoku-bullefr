@@ -17,7 +17,7 @@ enum SelfTest {
                 "id": Bundle.main.bundleIdentifier ?? "",
                 "nom": Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
             ]
-            await SourceManager.shared.start()
+            _ = await SourceManager.shared.getLoadedSources()
             if !SourceManager.shared.store.localSourceInstalled {
                 _ = await SourceManager.shared.createCustomSource(.local)
             }

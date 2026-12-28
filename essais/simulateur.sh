@@ -18,7 +18,7 @@ one() { local nom=$1 T RT D C; shift
   python3 -c "
 import json,sys;d=json.load(open(sys.argv[1]));m=[k for k in('lecteur','traduite','suivantes','reprise','dialogues','corrections','gardee','rouvert','refaite','gemma','panne','secours','fini') if not d.get(k)]
 print('manque :',m) if m else print('tout est bon');sys.exit(bool(m))" "out/essais/$nom.json" || { ok=1; xcrun simctl spawn "$D" log show --last 8m --predicate 'process == "Aidoku"' 2>/dev/null | grep -iE "Traduction :|error|fault|crash" | tail -40 > "out/essais/$nom.log"; }
-  xcrun simctl shutdown "$D"; }
-[[ "${2:-tous}" = ipad ]] || one iphone '^iPhone 14 Pro$' '^iPhone .* Pro$'
+  vm_stat | head -4 > "out/essais/$nom-memoire.txt"; xcrun simctl shutdown "$D"; xcrun simctl delete "$D"; }
 [[ "${2:-tous}" = iphone ]] || one ipad '^iPad Pro .12.9-inch. .5th' '^iPad Pro .*(12.9|13)-inch'
-kill $O; cp ~/Library/Logs/DiagnosticReports/Aidoku* out/essais/ 2>/dev/null; exit $ok
+[[ "${2:-tous}" = ipad ]] || one iphone '^iPhone 14 Pro$' '^iPhone .* Pro$'
+kill $O; cp ~/Library/Logs/DiagnosticReports/{Aidoku,com.apple.WebKit,Jetsam}* out/essais/ 2>/dev/null; exit $ok

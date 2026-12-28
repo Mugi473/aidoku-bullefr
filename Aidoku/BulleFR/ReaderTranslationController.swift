@@ -26,6 +26,46 @@ final class ReaderTranslationController: NSObject {
     private(set) lazy var againButton = makeButton("arrow.clockwise", "Refaire cette page") { $0.translateAgain() }
     private(set) lazy var settingsButton = makeButton("gearshape", "Réglages de traduction") { $0.openSettings() }
 
+    // MARK: iPhone
+    /// Sur iPhone, iOS range dans un menu « … » ce qui dépasse : on resserre donc tout dans une seule bulle.
+    private var compactButtons: [(source: UIBarButtonItem, button: UIButton)] = []
+
+    func compactItems(_ items: [UIBarButtonItem]) -> [UIBarButtonItem] {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return items }
+        compactButtons = items.reversed().map { source in
+            let button = UIButton(type: .system)
+            button.tintColor = .label
+            button.accessibilityLabel = source.accessibilityLabel
+            button.setPreferredSymbolConfiguration(.init(pointSize: 17, weight: .regular), forImageIn: .normal)
+            button.addAction(UIAction { [weak source] _ in
+                guard let source else { return }
+                if let action = source.primaryAction {
+                    action.performWithSender(source, target: nil)
+                } else if let action = source.action {
+                    UIApplication.shared.sendAction(action, to: source.target, from: source, for: nil)
+                }
+            }, for: .touchUpInside)
+            NSLayoutConstraint.activate([
+                button.widthAnchor.constraint(equalToConstant: 38),
+                button.heightAnchor.constraint(equalToConstant: 44)
+            ])
+            return (source, button)
+        }
+        let stack = UIStackView(arrangedSubviews: compactButtons.map(\.button))
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        updateCompactButtons()
+        return [UIBarButtonItem(customView: stack)]
+    }
+
+    private func updateCompactButtons() {
+        for (source, button) in compactButtons {
+            button.setImage(source.image, for: .normal)
+            button.isHidden = source.isHidden
+            button.isEnabled = source.isEnabled
+            button.accessibilityLabel = source.accessibilityLabel
+        }
+    }
+
     private var panel: UIHostingController<PageDialoguesView>?
     private weak var sheet: UIViewController?
 
@@ -114,6 +154,7 @@ extension ReaderTranslationController {
         button.image = UIImage(systemName: isOn ? "character.bubble.fill" : "character.bubble")
         button.accessibilityLabel = isOn ? "Voir l'original" : "Traduire en français"
         dialoguesButton.image = UIImage(systemName: isShowingDialogues ? "text.bubble.fill" : "text.bubble")
+        updateCompactButtons()
         layoutPanel()
         if isTranslating, let pages = reader?.pages, !pages.isEmpty {
             let positions = Dictionary(pages.enumerated().map { ($1.translationID, $0 + 1) }, uniquingKeysWith: { first, _ in first })
@@ -248,8 +289,9 @@ extension ReaderTranslationController {
         if isShowingDialogues { return closeDialogues() }
         guard let reader, let navigation = reader.navigationController else { return }
         if !isOn { toggle() }
-        let view = PageDialoguesView(controller: self) { [weak self] in self?.closeDialogues() }
-        if reader.traitCollection.horizontalSizeClass == .regular {
+        let isPanel = reader.traitCollection.horizontalSizeClass == .regular
+        let view = PageDialoguesView(controller: self, isPanel: isPanel) { [weak self] in self?.closeDialogues() }
+        if isPanel {
             // grand écran : panneau à droite, la page se resserre à côté
             let panel = UIHostingController(rootView: view)
             panel.view.backgroundColor = .clear

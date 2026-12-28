@@ -264,10 +264,12 @@ final class PageDialoguesModel: ObservableObject {
 
 struct PageDialoguesView: View {
     @StateObject private var model: PageDialoguesModel
+    private let isPanel: Bool
     private let onClose: () -> Void
 
-    init(controller: ReaderTranslationController, onClose: @escaping () -> Void) {
+    init(controller: ReaderTranslationController, isPanel: Bool, onClose: @escaping () -> Void) {
         _model = StateObject(wrappedValue: PageDialoguesModel(controller: controller))
+        self.isPanel = isPanel
         self.onClose = onClose
     }
 
@@ -288,8 +290,10 @@ struct PageDialoguesView: View {
                     list
             }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background {
+            if isPanel { Rectangle().fill(.regularMaterial) }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: isPanel ? 24 : 0, style: .continuous))
         .onAppear { model.pagesDidChange() }
         .onDisappear {
             model.close()
@@ -328,6 +332,7 @@ struct PageDialoguesView: View {
             }
         }
         .padding(16)
+        .padding(.top, isPanel ? 0 : 8)
     }
 
     private var list: some View {

@@ -208,7 +208,7 @@ class ReaderViewController: BaseObservingViewController {
         )
         moreButton.isEnabled = chapter.url != nil
         moreButton.isHidden = chapter.url == nil // leaves room for the title
-        navigationItem.rightBarButtonItems = [
+        let rightItems = [
             moreButton,
             UIBarButtonItem(
                 image: UIImage(systemName: "textformat.size"),
@@ -221,6 +221,7 @@ class ReaderViewController: BaseObservingViewController {
             translationController.dialoguesButton,
             translationController.button
         ]
+        navigationItem.rightBarButtonItems = translationController.compactItems(rightItems)
 
         // fix navbar being clear
         let navigationBarAppearance = UINavigationBarAppearance()

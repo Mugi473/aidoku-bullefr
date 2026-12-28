@@ -240,10 +240,20 @@ extension TranslationEngine {
         } catch let error as TranslationError {
             throw error
         } catch {
-            // page arrêtée par le système : une seconde chance avec une page neuve
+            // page arrêtée par le système : on repart d'une page neuve, en lui laissant le temps de libérer la mémoire
             note("appel", error)
-            discard()
-            return try await evaluate(try await ready(), script, arguments)
+            for attempt in 1...2 {
+                discard()
+                try await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000)
+                do {
+                    return try await evaluate(try await ready(), script, arguments)
+                } catch let error as TranslationError {
+                    throw error
+                } catch {
+                    note("nouvel appel", error)
+                }
+            }
+            throw error
         }
     }
 

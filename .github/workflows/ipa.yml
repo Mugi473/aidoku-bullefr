@@ -29,7 +29,8 @@ jobs:
           grep -E "BulleFR/.*warning:" out/sim.log | sort -u | head -20 || true
           bash essais/simulateur.sh build/dd/Build/Products/Debug-iphonesimulator/Aidoku.app ${{ inputs.appareil }}
       - name: Fabrique l'IPA
-        if: inputs.ipa
+        # un essai raté n'empêche pas l'IPA, tant que l'app compile
+        if: ${{ !cancelled() && inputs.ipa && (!inputs.essai || hashFiles('build/dd/Build/Products/Debug-iphonesimulator/Aidoku.app/Info.plist') != '') }}
         run: |
           bash moteur/ios.sh iphoneos
           xcodebuild -scheme Aidoku -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > out/ipa.log 2>&1 || { grep -E "error:|FAILED|ld:" out/ipa.log | sort -u | head -40; exit 1; }

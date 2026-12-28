@@ -28,6 +28,7 @@ enum SelfTest {
     }
 
     private static func save() {
+        result["incidents"] = TranslationEngine.shared.incidents
         let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
         try? data?.write(to: documents.appendingPathComponent(result["fini"] == nil ? "encours.json" : "test.json"))
     }
@@ -94,10 +95,11 @@ enum SelfTest {
         controller.toggle()
         await pause(0.5)
         result["message"] = controller.statusText ?? ""
-        result["traduite"] = await wait(150) { done(0) }
+        result["traduite"] = await wait(150) { done(0) || center.blockingError != nil } && done(0)
         result["secondes"] = Date().timeIntervalSince(start).rounded()
         await pause(1.5)
         photo("1-francais")
+        guard done(0) else { return photo("0-echec") }
         result["suivantes"] = await wait(150) { done(1) && done(2) }
         result["texte"] = center.lastTexts
         save()

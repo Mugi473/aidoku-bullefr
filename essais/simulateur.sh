@@ -19,6 +19,6 @@ one() { local nom=$1 T RT D C; shift
 import json,sys;d=json.load(open(sys.argv[1]));m=[k for k in('lecteur','traduite','suivantes','reprise','gemma','panne','secours','fini') if not d.get(k)]
 print('manque :',m) if m else print('tout est bon');sys.exit(bool(m))" "out/essais/$nom.json" || { ok=1; xcrun simctl spawn "$D" log show --last 8m --predicate 'process == "Aidoku"' 2>/dev/null | grep -iE "Traduction :|error|fault|crash" | tail -40 > "out/essais/$nom.log"; }
   xcrun simctl shutdown "$D"; }
-one iphone '^iPhone 14 Pro$' '^iPhone .* Pro$'
-one ipad '^iPad Pro .12.9-inch. .5th' '^iPad Pro .*(12.9|13)-inch'
+[[ "${2:-tous}" = ipad ]] || one iphone '^iPhone 14 Pro$' '^iPhone .* Pro$'
+[[ "${2:-tous}" = iphone ]] || one ipad '^iPad Pro .12.9-inch. .5th' '^iPad Pro .*(12.9|13)-inch'
 kill $O; cp ~/Library/Logs/DiagnosticReports/Aidoku* out/essais/ 2>/dev/null; exit $ok

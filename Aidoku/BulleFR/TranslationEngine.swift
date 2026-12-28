@@ -31,6 +31,8 @@ final class TranslationEngine: NSObject {
     private var loadContinuation: CheckedContinuation<Void, Error>?
     private var releaseTask: Task<Void, Never>?
     private var busyCount = 0
+    /// Détail des derniers incidents, pour les journaux et l'essai automatique.
+    private(set) var incidents: [String] = []
     weak var dialogHost: TranslationDialogViewController?
 
     override private init() {
@@ -96,7 +98,19 @@ extension TranslationEngine {
 
     private func ready() async throws -> WKWebView {
         if let loading { return try await loading.value }
-        let task = Task { try await self.load() }
+        let task = Task {
+            var attempt = 0
+            while true {
+                do {
+                    return try await self.load()
+                } catch {
+                    // le premier lancement du navigateur intégré peut échouer sur un appareil chargé
+                    attempt += 1
+                    guard attempt < 4 else { throw error }
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000)
+                }
+            }
+        }
         loading = task
         do {
             return try await task.value
@@ -117,6 +131,15 @@ extension TranslationEngine {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(WeakMessageHandler(self), name: "bulle")
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: """
+            window.__incidents = [];
+            addEventListener('error', e => __incidents.push(String(e.message || e.target?.src || 'ressource')), true);
+            addEventListener('unhandledrejection', e => __incidents.push(String(e.reason?.message || e.reason)));
+            """,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600), configuration: configuration)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -130,9 +153,18 @@ extension TranslationEngine {
                 loadContinuation = continuation
                 webView.load(URLRequest(url: address))
             }
-            _ = try await evaluate(webView, "return await window.lecteur.pret()", [:])
+            _ = try await evaluate(
+                webView,
+                """
+                for (let i = 0; !window.lecteur && i < 200; i++) await new Promise(r => setTimeout(r, 100));
+                if (!window.lecteur) throw Error('pont absent : ' + window.__incidents.join(' ; '));
+                return await window.lecteur.pret();
+                """,
+                [:]
+            )
         } catch {
-            discard()
+            note("chargement", error)
+            if self.webView === webView { discard() }
             throw error
         }
         return webView
@@ -148,6 +180,13 @@ extension TranslationEngine {
         webView.autoresizingMask = []
         webView.frame = CGRect(x: 0, y: 0, width: 400, height: 600)
         window.insertSubview(webView, at: 0)
+    }
+
+    private func note(_ step: String, _ error: Error?) {
+        let details = (error as NSError?).map { "\($0.domain) \($0.code) \($0.userInfo)" } ?? ""
+        let text = "\(step) : \(details)"
+        incidents = incidents.suffix(9) + [text]
+        LogManager.logger.error("Moteur de traduction, \(text)")
     }
 
     private func discard() {
@@ -196,7 +235,16 @@ extension TranslationEngine {
     private func call(_ script: String, _ arguments: [String: Any] = [:]) async throws -> Any? {
         busyCount += 1
         defer { busyCount -= 1 }
-        return try await evaluate(try await ready(), script, arguments)
+        do {
+            return try await evaluate(try await ready(), script, arguments)
+        } catch let error as TranslationError {
+            throw error
+        } catch {
+            // page arrêtée par le système : une seconde chance avec une page neuve
+            note("appel", error)
+            discard()
+            return try await evaluate(try await ready(), script, arguments)
+        }
     }
 
     struct Output {
@@ -318,6 +366,7 @@ extension TranslationEngine: WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         // mémoire insuffisante : la page repartira à la prochaine demande
         guard webView === self.webView else { return }
+        note("page arrêtée par le système", nil)
         dialogHost?.engineDidStop()
         discard()
     }

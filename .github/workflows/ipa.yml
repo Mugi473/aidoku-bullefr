@@ -24,7 +24,7 @@ jobs:
         if: inputs.essai
         run: |
           bash moteur/ios.sh iphonesimulator
-          xcodebuild -scheme Aidoku -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= build > out/sim.log 2>&1 || { grep -E "error:|FAILED|ld:|Undefined|_Bulle" out/sim.log | sort -u | head -60; exit 1; }
+          xcodebuild -scheme Aidoku -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= build > out/sim.log 2>&1 || { grep -E "error:|FAILED|Undefined|\"_|NOTE" out/sim.log | head -60; exit 1; }
           grep -E "BulleFR/.*warning:" out/sim.log | sort -u | head -20 || true
           bash essais/simulateur.sh build/dd/Build/Products/Debug-iphonesimulator/Aidoku.app
       - name: Fabrique l'IPA

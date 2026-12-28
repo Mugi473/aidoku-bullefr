@@ -3,12 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       machine: { description: Machine GitHub, default: xcode-27, type: choice, options: [xcode-27, macos-26] }
+      essai: { description: Essai dans les simulateurs, default: true, type: boolean }
 permissions: { contents: read }
 concurrency: { group: "ipa-${{ inputs.machine }}", cancel-in-progress: true }
 jobs:
   ipa:
     runs-on: ${{ inputs.machine }}
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -24,6 +25,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: AidokuFR-ipa, path: out/AidokuFR.ipa, compression-level: 0 }
       - name: Essai dans les simulateurs
+        if: inputs.essai
         run: |
           xcodebuild -scheme Aidoku -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= build > out/sim.log 2>&1 || { grep -E "error:|FAILED" out/sim.log | sort -u | head -40; exit 1; }
           bash essais/simulateur.sh build/dd/Build/Products/Debug-iphonesimulator/Aidoku.app

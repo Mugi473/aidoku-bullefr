@@ -252,6 +252,8 @@ extension TranslationEngine {
         let image: Data?
         /// Faux si le service choisi n'a pas tout traduit : le résultat n'est alors pas gardé.
         let isReliable: Bool
+        /// Bulles de la page, pour pouvoir les corriger ensuite.
+        let bubbles: String?
         let texts: [[String]]
     }
 
@@ -292,8 +294,57 @@ extension TranslationEngine {
             signature: signature,
             image: image,
             isReliable: result["sure"] as? Bool ?? true,
+            bubbles: result["bulles"] as? String,
             texts: result["fr"] as? [[String]] ?? []
         )
+    }
+
+    /// Ouvre une page traduite pour la corriger.
+    func openPage(_ input: Input, bubbles: String) async throws -> PageDialogues {
+        let base64 = await Task.detached { input.data.base64EncodedString() }.value
+        let options: [String: Any] = [
+            "b64": base64, "type": input.type, "serie": input.series, "chap": input.chapter,
+            "i": input.index, "mode": input.mode, "bulles": bubbles
+        ]
+        let result = try checked(try await call("return await window.lecteur.page(o)", ["o": options]))
+        return PageDialogues(result["vue"] as? [String: Any] ?? [:])
+    }
+
+    struct Change {
+        let image: Data?
+        let bubbles: String
+        let dialogues: PageDialogues
+        let message: String
+    }
+
+    func change(_ operation: String, bubble: Int, value: Any? = nil) async throws -> Change {
+        var options: [String: Any] = ["op": operation, "k": bubble]
+        if let value { options["v"] = value }
+        let result = try checked(try await call("return await window.lecteur.agir(o)", ["o": options]))
+        let text = result["b64"] as? String ?? ""
+        return Change(
+            image: await Task.detached { Data(base64Encoded: text) }.value,
+            bubbles: result["bulles"] as? String ?? "",
+            dialogues: PageDialogues(result["vue"] as? [String: Any] ?? [:]),
+            message: result["msg"] as? String ?? ""
+        )
+    }
+
+    func versions(bubble: Int) async throws -> [String] {
+        let options: [String: Any] = ["op": "versions", "k": bubble]
+        return try checked(try await call("return await window.lecteur.agir(o)", ["o": options]))["versions"] as? [String] ?? []
+    }
+
+    func closePage() {
+        webView?.evaluateJavaScript("window.lecteur.fermerPage(); 1", completionHandler: nil)
+    }
+
+    private func checked(_ value: Any?) throws -> [String: Any] {
+        let result = value as? [String: Any] ?? [:]
+        if let message = result["err"] as? String {
+            throw TranslationError(kind: result["kind"] as? String ?? "autre", message: message)
+        }
+        return result
     }
 
     /// Change dès que le traducteur, le style, le lexique ou les personnages changent.

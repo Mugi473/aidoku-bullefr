@@ -1,0 +1,113 @@
+diff -ru a/app.mjs b/app.mjs
+--- a/app.mjs	2026-12-28 21:35:58.722514191 +0100
++++ b/app.mjs	2026-12-28 21:39:49.140887325 +0100
+@@ -166,10 +166,34 @@
+ // choix : bulle, puis série, puis police reconnue
+ const fontOf = (b, ch) => { const c = b.fsel || series[skey(ch?.serie)]?.font || 'auto'; return c === 'auto' ? [b.font || 'comic', b.ital || 0] : [c, b.ital || 0]; };
+ const caps = {}; const capOf = (g, f) => caps[f] ??= (g.font = spec(f[0], f[1], 200), g.measureText('H').actualBoundingBoxAscent / 200 || .68);
++// --- Texte composé dans la vraie forme de la bulle : chaque ligne a la largeur disponible à sa hauteur
++const VOW = /[aeiouyàâäéèêëîïôöùûüœ]/i;
++function cutWord(w, fits) { // coupe avec un tiret, de préférence entre deux syllabes
++  let best = 0; for (let n = w.length - 3; n >= 3; n--) { if (!fits(w.slice(0, n) + '-')) continue; if (!best) best = n; if (!VOW.test(w[n]) && VOW.test(w[n + 1]) && VOW.test(w.slice(0, n))) return n; if (best - n > 4) break; } return best; }
++function layoutShape(g, b, F, words, cr, cz, ideal, max) {
++  const f = b.f, dx = b.x - f.bx, dy = b.y - f.by, M = 100, memo = new Map(); g.font = spec(F[0], F[1], M); const mw = t => { let v = memo.get(t); if (v === undefined) memo.set(t, v = g.measureText(t).width / M); return v; }, sp = mw(' ');
++  const N = f.l.length, end = f.y + N * f.q, room = (ya, yb, cx) => { const a = Math.floor((ya - f.y) / f.q), z = Math.floor((yb - f.y) / f.q); if (a < 0 || z >= N) return 0; let l = -1e9, r = 1e9; for (let i = a; i <= z; i++) { l = Math.max(l, f.l[i]); r = Math.min(r, f.r[i]); } return 2 * Math.min(cx - l, r - cx); };
++  // centres essayés : celui du texte d'origine, puis le milieu de la bulle
++  const k = Math.max(0, Math.min(N - 1, Math.round((f.cy - f.y) / f.q))), mx = (f.l[k] + f.r[k]) / 2, my = (f.y + end) / 2, C = [[f.cx, f.cy], [f.cx, my], [mx, f.cy], [mx, my], [(mx + f.cx) / 2, (my + f.cy) / 2]].filter((c, i, a) => a.findIndex(o => Math.abs(o[0] - c[0]) + Math.abs(o[1] - c[1]) < 3) === i);
++  const top = b.upper ? 1.2 : 1.12, low = b.upper ? .1 : .3;
++  const fill = (s, W, n, cut) => { const out = []; let l = '', lw = 0, i = 0, broke = false; const q = words.slice(); while (q.length) { const w = q[0], ww = mw(w) * s; if (i >= n) return null; if (l ? lw + sp * s + ww <= W[i] : ww <= W[i]) { lw += (l ? sp * s : 0) + ww; l += (l ? ' ' : '') + w; q.shift(); continue; } if (l) { out.push(l); l = ''; lw = 0; i++; continue; }
++      if (cut && w.length > 6) { const c = cutWord(w, t => mw(t) * s <= W[i]); if (c) { out.push(w.slice(0, c) + '-'); i++; q[0] = w.slice(c); broke = true; continue; } } return null; } if (l) out.push(l); return out.length <= n ? { lines: out, broke } : null; };
++  const floor = Math.max(5, Math.min(max, ideal * .3));
++  for (let s = max; ; s = Math.max(floor, s * .965)) { let win = null, wv = 9; const cap = s * cr, lh = s * (b.upper ? 1.02 : 1.1) / cz;
++    for (const cut of s <= Math.min(max, ideal) * .7 ? [false, true] : [false]) for (const [cx, cy] of C) for (let n = 1; n <= words.length * (cut ? 3 : 1) && (n - 1) * lh + cap <= end - f.y; n++) {
++      const y0 = cy - ((n - 1) * lh + cap) / 2 + cap, W = []; for (let i = 0; i < n; i++) W.push(room(y0 + i * lh - cap * top, y0 + i * lh + cap * low, cx)); if (W.some(v => v <= 0)) continue;
++      let r = fill(s, W, n, cut); if (!r || r.lines.length !== n || (cut && !r.broke)) continue;
++      // lignes équilibrées : on resserre tant que le nombre de lignes ne change pas
++      for (let z = .95; z > .5; z -= .05) { const t = fill(s, W.map(v => v * z), n, false); if (!t || t.lines.length !== n) break; r = t; }
++      // à taille égale : ne pas frôler le trait, puis peu de lignes
++      const v = Math.max(.76, ...r.lines.map((t, i) => mw(t) * s / W[i])) + n * .025 + (r.broke ? .3 : 0) + (cx === f.cx && cy === f.cy ? 0 : .04); if (v >= wv) continue; wv = v;
++      win = { s, lines: r.lines, lh, cx: cx + dx, y0: y0 + dy, tight: b.k === 1 && s < Math.min(max, ideal) * .6 }; }
++    if (win || s <= floor) return win; } }
+ function layout(g, b, pw, F) {
+   const cr = capOf(g, F), FONT = s => spec(F[0], F[1], s), cz = .68 / cr;
+   const text = b.upper ? b.fr.toLocaleUpperCase('fr') : b.fr, words = text.split(/[ \n\t]+/).filter(Boolean).map(w => w.replace(/[\u00a0\u202f]/g, ' ')); if (!words.length) return null;
+   const ideal = b.upper ? b.lineH / cr * .945 : cz * ( Math.max(b.lineH / .95, Math.min(b.pitch / 1.15, b.lineH / .68))), max = Math.max(9 * cz, ideal * 1.06, b.halo ? 0 : pw / 68 * cz) * (b.k || 1), min = Math.max(7, Math.min(max, ideal * .5) * (b.k < 1 ? b.k : 1));
++  if (b.f && Math.abs(b.f.bw - b.w) < 1 && Math.abs(b.f.bh - b.h) < 1) { const r = layoutShape(g, b, F, words, cr, cz, ideal, b.k > 1 ? max : Math.min(max, ideal * 1.06 * b.k)); if (r) return r; }
+   let r; for (let s = max; ; s = Math.max(min, s * .96)) {
+     g.font = FONT(s); const W = b.w, sp = g.measureText(' ').width, lines = []; let l = '', lw = 0, wide = 0, cut = false;
+     for (let w of words) { let ww = g.measureText(w).width;
+@@ -186,8 +210,8 @@
+ }
+ function drawText(g, p, b) { g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; const F = fontOf(b, p.ch), cr = capOf(g, F);
+   const L = layout(g, b, Math.min(p.w, p.h * .75), F); if (!L) { b.tight = false; return null; } b.tight = !!L.tight; g.font = spec(F[0], F[1], L.s); const cx = b.x + b.w / 2, cap = L.s * cr, tot = (L.lines.length - 1) * L.lh + cap; let y = b.y + b.h / 2 - tot / 2 + cap;
+-    y = Math.max(cap + 2, Math.min(y, p.h - tot + cap - 2));
+-    for (const t of L.lines) { const hw = g.measureText(t).width / 2, x = Math.max(hw + 2, Math.min(cx, p.w - hw - 2)); if (b.halo) { g.strokeStyle = b.halo; g.lineWidth = L.s * .22; g.strokeText(t, x, y); } g.fillStyle = g.strokeStyle = b.color; if (F[0] === 'comic' && !b.font) { g.lineWidth = L.s * .035; g.strokeText(t, x, y); } g.fillText(t, x, y); y += L.lh; } return L; }
++    y = L.cx ? L.y0 : Math.max(cap + 2, Math.min(y, p.h - tot + cap - 2));
++    for (const t of L.lines) { const hw = g.measureText(t).width / 2, x = Math.max(hw + 2, Math.min(L.cx || cx, p.w - hw - 2)); if (b.halo) { g.strokeStyle = b.halo; g.lineWidth = L.s * .22; g.strokeText(t, x, y); } g.fillStyle = g.strokeStyle = b.color; if (F[0] === 'comic' && !b.font) { g.lineWidth = L.s * .035; g.strokeText(t, x, y); } g.fillText(t, x, y); y += L.lh; } return L; }
+ // Une bulle seule sur fond transparent, pour la poser sur un site
+ async function piece(p, b) { const q = await createImageBitmap(b.patch), m = b.lineH * 1.5, x = Math.max(0, Math.floor(Math.min(b.px, b.x - m))), y = Math.max(0, Math.floor(Math.min(b.py, b.y - m))), w = Math.ceil(Math.max(b.px + q.width, b.x + b.w + m)) - x, h = Math.ceil(Math.max(b.py + q.height, b.y + b.h + m)) - y, c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.translate(-x, -y); g.drawImage(q, b.px, b.py); q.close(); drawText(g, p, b); return { x, y, w, h, png: c.toDataURL('image/png').split(',')[1] }; }
+ let rq = 0, rlock = Promise.resolve();
+diff -ru a/vision.worker.mjs b/vision.worker.mjs
+--- a/vision.worker.mjs	2026-12-28 21:36:01.189543745 +0100
++++ b/vision.worker.mjs	2026-12-28 21:39:49.139770291 +0100
+@@ -180,6 +180,34 @@
+   return { x: nx, y: ny, w: Math.max(t.x + t.w, r - pad) - nx, h: Math.max(t.y + t.h, b - pad) - ny };
+ }
+ 
++// --- Vraie forme de la bulle : pour chaque rangée, la place libre de part et d'autre du texte.
++// G contient déjà la page sans son texte. La marge évite de toucher le trait, et bouche les petites ouvertures du contour.
++function shape(G, W, H, t, med, lines, others) {
++  const big = [Math.max(t.w * .7, t.lineH * 3), Math.max(t.h * .9, t.lineH * 3.5)], cap = [Math.max(t.w * .2, t.lineH * 1.2), Math.max(t.h * .4, t.lineH * 1.3)];
++  const X0 = Math.max(0, Math.floor(t.x - big[0])), Y0 = Math.max(0, Math.floor(t.y - big[1])), X1 = Math.min(W, Math.ceil(t.x + t.w + big[0])), Y1 = Math.min(H, Math.ceil(t.y + t.h + big[1])), w = X1 - X0, h = Y1 - Y0;
++  const d = G.getImageData(X0, Y0, w, h).data, wall = new Uint8Array(w * h);
++  for (let i = 0; i < w * h; i++) wall[i] = Math.abs(d[i * 4] - med[0]) + Math.abs(d[i * 4 + 1] - med[1]) + Math.abs(d[i * 4 + 2] - med[2]) > 84;
++  // distance au trait le plus proche ; le bord de la page compte comme un trait
++  const D = new Int32Array(w * h), far = 1e6, at = (x, y) => x < 0 || y < 0 || x >= w || y >= h ? ((x < 0 && !X0) || (y < 0 && !Y0) || (x >= w && X1 === W) || (y >= h && Y1 === H) ? 0 : far) : D[y * w + x];
++  const lone = i => { let k = 0; const x = i % w, y = (i / w) | 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) if (x + u >= 0 && y + v >= 0 && x + u < w && y + v < h) k += wall[(y + v) * w + x + u]; return k < 4; };
++  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) D[i] = wall[i] && !lone(i) ? 0 : Math.min(at(x - 1, y) + 3, at(x, y - 1) + 3, at(x - 1, y - 1) + 4, at(x + 1, y - 1) + 4);
++  for (let y = h - 1, i = w * h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--, i--) if (D[i]) D[i] = Math.min(D[i], at(x + 1, y) + 3, at(x, y + 1) + 3, at(x + 1, y + 1) + 4, at(x - 1, y + 1) + 4);
++  const R = 3 * Math.max(2, t.lineH * .3), on = new Uint8Array(w * h), st = [];
++  // un autre texte dans la même bulle : chacun garde sa moitié
++  let lx = X0, rx = X1, uy = Y0, by = Y1; for (const o of others) { const ox = Math.min(t.x + t.w, o.x + o.w) - Math.max(t.x, o.x), oy = Math.min(t.y + t.h, o.y + o.h) - Math.max(t.y, o.y); if (oy > ox || ox <= 0 && oy > -t.lineH) { if (o.x + o.w / 2 < t.x + t.w / 2) lx = Math.max(lx, (o.x + o.w + t.x) / 2); else rx = Math.min(rx, (t.x + t.w + o.x) / 2); } else if (ox > 0) { if (o.y + o.h / 2 < t.y + t.h / 2) uy = Math.max(uy, (o.y + o.h + t.y) / 2); else by = Math.min(by, (t.y + t.h + o.y) / 2); } }
++  const free = i => { if (on[i] || D[i] <= R) return false; const x = i % w + X0, y = ((i / w) | 0) + Y0; return x >= lx && x < rx && y >= uy && y < by; };
++  const push = i => { if (free(i)) { on[i] = 1; st.push(i); } };
++  for (const l of lines) { const y = Math.round(l.y + l.h / 2) - Y0; for (let x = Math.round(l.x) - X0; x < l.x + l.w - X0; x += 2) if (x >= 0 && x < w && y >= 0 && y < h) push(y * w + x); }
++  let open = false; while (st.length) { const i = st.pop(), x = i % w, y = (i / w) | 0; if ((!x && X0) || (!y && Y0) || (x === w - 1 && X1 < W) || (y === h - 1 && Y1 < H)) open = true; if (x) push(i - 1); if (x < w - 1) push(i + 1); if (y) push(i - w); if (y < h - 1) push(i + w); }
++  // pas de contour fermé : on reste près du texte d'origine
++  const bx0 = open ? Math.max(0, Math.floor(t.x - cap[0]) - X0) : 0, bx1 = open ? Math.min(w - 1, Math.ceil(t.x + t.w + cap[0]) - X0) : w - 1, by0 = open ? Math.max(0, Math.floor(t.y - cap[1]) - Y0) : 0, by1 = open ? Math.min(h - 1, Math.ceil(t.y + t.h + cap[1]) - Y0) : h - 1;
++  const mid = lines.map(l => l.x + l.w / 2).sort((a, b) => a - b), cx = Math.round(mid[mid.length >> 1]), cy = t.y + t.h / 2, c = cx - X0, q = Math.max(1, Math.round(t.lineH / 8)), l = [], r = [];
++  for (let y = by0; y <= by1; y += q) { let a = 0, b = w; for (let v = y; v < Math.min(y + q, by1 + 1); v++) { if (!on[v * w + c]) { a = 1; b = 0; break; } let m = c, n = c; while (m > bx0 && on[v * w + m - 1]) m--; while (n < bx1 && on[v * w + n + 1]) n++; a = Math.max(a, m); b = Math.min(b, n); } l.push(b > a ? a + X0 : 0); r.push(b > a ? b + X0 : 0); }
++  const k = Math.round((cy - Y0 - by0) / q); if (!(r[k] > l[k])) return null; // texte posé hors d'une bulle nette
++  let u = k, z = k; while (u > 0 && r[u - 1] > l[u - 1]) u--; while (z < r.length - 1 && r[z + 1] > l[z + 1]) z++;
++  return { cx, cy: Math.round(cy), y: Y0 + by0 + u * q, q, l: l.slice(u, z + 1), r: r.slice(u, z + 1), open };
++}
++
+ // --- Police la plus proche : on réécrit la même ligne dans chaque police et on compare l'encre
+ const FH = 36, STY = Object.keys(FONTS).flatMap(id => [[id, 0], [id, 1]]);
+ const tcv = new OffscreenCanvas(1400, 110), tg = tcv.getContext('2d', { willReadFrequently: true }), ncv = new OffscreenCanvas(700, FH), ng = ncv.getContext('2d', { willReadFrequently: true });
+@@ -217,6 +245,9 @@
+   const res = [];
+   for (const { box, seg } of jobs) {
+     const b = analyseBlock(G, W, H, seg, box); if (!b) continue;
++    // deux bulles collées prises pour une seule : les lignes ne sont plus l'une sous l'autre
++    const cut = region || box.part ? -1 : b.lines.findIndex((l, i) => { const o = b.lines[i - 1]; return o && Math.min(l.x + l.w, o.x + o.w) - Math.max(l.x, o.x) < Math.min(l.w, o.w) * .1; });
++    if (cut > 0) { for (const L of [b.lines.slice(0, cut), b.lines.slice(cut)]) { const x = Math.min(...L.map(l => l.x)), y = L[0].y, e = b.lineH * .12; jobs.push({ box: { ...box, x: x - e, y: y - e, w: Math.max(...L.map(l => l.x + l.w)) - x + 2 * e, h: L.at(-1).y + L.at(-1).h - y + 2 * e, part: 1 }, seg }); } continue; }
+     const L = []; for (const l of b.lines) L.push(await readLine(cv, l));
+     const n = L.reduce((a, l) => a + l.k, 0), conf = n ? L.reduce((a, l) => a + l.conf * l.k, 0) / n : 0, foreign = L.reduce((a, l) => a + l.foreign, 0);
+     const en = joinLines(L.map(l => l.text));
+@@ -231,12 +262,13 @@
+   styleAll(cv, res); chooseFonts(res);
+   for (const r of res) G.putImageData(r.er.patch, r.b.x0, r.b.y0);
+   const lumc = c => c[0] * .299 + c[1] * .587 + c[2] * .114;
+-  return res.map(({ b, er, en, conf, unit, t, font, ital }) => {
++  return res.map(({ b, er, en, conf, unit, t, font, ital }, me) => {
+     let col = b.col.map(Math.round); const bgL = lumc(er.med);
+     if (Math.max(...col) - Math.min(...col) < 45) col = lumc(col) > bgL ? [255, 255, 255] : [0, 0, 0];
+     const z = grow(G, W, H, t, er.med, er.uniform);
++    const f = er.uniform ? shape(G, W, H, t, er.med, b.lines, res.filter((_, i) => i !== me).map(r => r.t)) : null; if (f) Object.assign(f, { bx: z.x, by: z.y, bw: z.w, bh: z.h });
+     const up = (en.match(/[A-Z]/g) || []).length, lo = (en.match(/[a-z]/g) || []).length;
+-    return { patch: er.patch, px: b.x0, py: b.y0, en, conf, unit, x: z.x, y: z.y, w: z.w, h: z.h, lineH: t.lineH, pitch: b.lines.length > 1 ? median(b.lines.slice(1).map((l, i) => l.y + l.h / 2 - b.lines[i].y - b.lines[i].h / 2)) : 0, lines: b.lines.length, upper: up > lo, font, ital, color: `rgb(${col})`, halo: er.uniform ? null : (lumc(col) > 127 ? '#000' : '#fff'), oy: t.y };
++    return { f, patch: er.patch, px: b.x0, py: b.y0, en, conf, unit, x: z.x, y: z.y, w: z.w, h: z.h, lineH: t.lineH, pitch: b.lines.length > 1 ? median(b.lines.slice(1).map((l, i) => l.y + l.h / 2 - b.lines[i].y - b.lines[i].h / 2)) : 0, lines: b.lines.length, upper: up > lo, font, ital, color: `rgb(${col})`, halo: er.uniform ? null : (lumc(col) > 127 ? '#000' : '#fff'), oy: t.y };
+   });
+ }
+ let q = Promise.resolve();

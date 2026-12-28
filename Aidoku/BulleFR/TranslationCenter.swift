@@ -40,6 +40,9 @@ final class TranslationCenter {
     }
 
     private(set) var states: [String: State] = [:]
+    /// Augmente à chaque correction : l'image change alors que le fichier garde son nom.
+    private(set) var revisions: [String: Int] = [:]
+    private var hashes: [String: String] = [:]
     private var queue: [Job] = []
     private var worker: Task<Void, Never>?
     private var signatures: [String: String] = [:]
@@ -131,6 +134,19 @@ final class TranslationCenter {
         NotificationCenter.default.post(name: .translationDidChange, object: id)
     }
 
+    /// Enregistre une page corrigée à la main. Elle passe avant toute autre version, même si les réglages changent.
+    func saveCorrection(_ change: TranslationEngine.Change, for id: String) async throws {
+        guard let hash = hashes[id], let image = change.image else { return }
+        let url = try await store.save(image, bubbles: change.bubbles, hash, signature: TranslationStore.correction)
+        revisions[id, default: 0] += 1
+        set(.translated(url), for: id)
+    }
+
+    func bubbles(for id: String) async -> String? {
+        guard case .translated(let url) = states[id] else { return nil }
+        return await store.bubbles(beside: url)
+    }
+
     private func start() {
         guard worker == nil, blockingError == nil else { return }
         TranslationEngine.shared.keepAlive()
@@ -158,7 +174,10 @@ final class TranslationCenter {
                 throw TranslationError(kind: "page", message: "Cette page est illisible.")
             }
             let hash = await Task.detached { SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined() }.value
-            if !job.again {
+            hashes[job.id] = hash
+            if job.again {
+                await store.removeCorrection(hash)
+            } else {
                 let signature = try await signature(for: job.series)
                 if let saved = await store.find(hash, signature: signature) {
                     if generation == self.generation { set(saved.isEmpty ? .empty : .translated(saved.url), for: job.id) }
@@ -178,8 +197,9 @@ final class TranslationCenter {
             ))
             lastTexts = output.texts
             // un résultat partiel est montré, mais sera redemandé la prochaine fois
-            let url = try await store.save(output.image, hash, signature: output.isReliable ? output.signature : "partiel")
+            let url = try await store.save(output.image, bubbles: output.bubbles, hash, signature: output.isReliable ? output.signature : "partiel")
             guard generation == self.generation else { return }
+            revisions[job.id, default: 0] += 1
             set(output.image == nil ? .empty : .translated(url), for: job.id)
         } catch {
             guard generation == self.generation else { return }
@@ -199,6 +219,7 @@ final class TranslationCenter {
 actor TranslationStore {
     static let limitKey = "BulleFR.storageLimit"
     static let defaultLimit = 2048
+    static let correction = "corrige"
 
     private let folder: URL = {
         var url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -216,15 +237,30 @@ actor TranslationStore {
     }
 
     func find(_ hash: String, signature: String) -> (url: URL, isEmpty: Bool)? {
-        let url = file(hash, signature)
+        let corrected = file(hash, Self.correction)
+        let url = FileManager.default.fileExists(atPath: corrected.path) ? corrected : file(hash, signature)
         guard let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int else { return nil }
         // la date sert à savoir ce qui a été lu récemment
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         return (url, size == 0)
     }
 
-    func save(_ data: Data?, _ hash: String, signature: String) throws -> URL {
+    func bubbles(beside url: URL) -> String? {
+        try? String(contentsOf: url.deletingPathExtension().appendingPathExtension("json"), encoding: .utf8)
+    }
+
+    func removeCorrection(_ hash: String) {
+        let url = file(hash, Self.correction)
+        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: url.deletingPathExtension().appendingPathExtension("json"))
+    }
+
+    func save(_ data: Data?, bubbles: String?, _ hash: String, signature: String) throws -> URL {
         let url = file(hash, signature)
+        if let bubbles {
+            let json = url.deletingPathExtension().appendingPathExtension("json")
+            try Data(bubbles.utf8).write(to: json, options: .atomic)
+        }
         try (data ?? Data()).write(to: url, options: .atomic)
         return url
     }
@@ -244,7 +280,8 @@ actor TranslationStore {
         let limit = UserDefaults.standard.object(forKey: Self.limitKey) as? Int ?? Self.defaultLimit
         let files = files().sorted { $0.date < $1.date }
         var total = files.reduce(0) { $0 + $1.size }
-        for file in files where total > limit * 1_000_000 {
+        // les pages corrigées à la main ne partent jamais toutes seules
+        for file in files where total > limit * 1_000_000 && !file.url.lastPathComponent.contains("-\(Self.correction).") {
             try? FileManager.default.removeItem(at: file.url)
             total -= file.size
         }

@@ -56,7 +56,8 @@ final class PageTranslation: NSObject {
     private var page: Page?
     private var skipProcessing = false
     private var isAnimated = false
-    private var shown: URL?
+    private var shown: String?
+    private var size = CGSize.zero
     /// Page telle qu'Aidoku l'affiche sans traduction.
     private(set) var original: UIImage?
 
@@ -78,6 +79,14 @@ final class PageTranslation: NSObject {
         self.isAnimated = isAnimated
         shown = nil
         refresh()
+    }
+
+    /// Le panneau des dialogues rétrécit la page : l'image doit être recalée.
+    func layoutDidChange(to newSize: CGSize) {
+        guard size != newSize else { return }
+        let isFirst = size == .zero
+        size = newSize
+        if !isFirst, view?.imageView.image != nil { view?.fixImageSize() }
     }
 
     @objc private func changed(_ notification: Notification) {
@@ -105,13 +114,14 @@ final class PageTranslation: NSObject {
     }
 
     private func show(_ url: URL, for page: Page) {
-        guard shown != url else { return }
-        shown = url
+        let version = "\(url.path)#\(TranslationCenter.shared.revisions[page.translationID] ?? 0)"
+        guard shown != version else { return }
+        shown = version
         let skipProcessing = skipProcessing
         Task {
             guard let image = await Self.load(url, skipProcessing: skipProcessing) else { return }
             guard
-                self.page == page, shown == url, original != nil, view?.imageView.image != nil,
+                self.page == page, shown == version, original != nil, view?.imageView.image != nil,
                 ReaderTranslationController.active?.isTranslating == true
             else { return }
             display(image)

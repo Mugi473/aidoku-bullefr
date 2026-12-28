@@ -216,6 +216,9 @@ class ReaderViewController: BaseObservingViewController {
                 target: self,
                 action: #selector(openReaderSettings)
             ),
+            translationController.settingsButton,
+            translationController.againButton,
+            translationController.dialoguesButton,
             translationController.button
         ]
 

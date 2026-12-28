@@ -107,6 +107,11 @@ class TabBarController: UITabBarController {
         }
         self.settingsPath = settingsPath
 
+        // bulle « Traduction », à gauche des onglets (la bibliothèque gère la sienne)
+        for controller in [browseViewController, historyViewController] {
+            controller.viewControllers.first?.navigationItem.leftBarButtonItem = TranslationSettingsView.barButton()
+        }
+
         libraryViewController.navigationBar.prefersLargeTitles = true
         browseViewController.navigationBar.prefersLargeTitles = true
         historyViewController.navigationBar.prefersLargeTitles = true

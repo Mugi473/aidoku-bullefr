@@ -131,6 +131,7 @@ class ReaderPageView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        translation.layoutDidChange(to: bounds.size)
 
         if needsDictionaryOverlayRender {
             renderDictionaryOverlaysIfNeeded()
@@ -412,7 +413,10 @@ extension ReaderPageView {
 
         if
             case let height = imageView.image!.size.height * (bounds.width / imageView.image!.size.width),
-            height > bounds.height || UIScreen.main.bounds.width > UIScreen.main.bounds.height // fix for double pages
+            height > bounds.height || (
+                UIScreen.main.bounds.width > UIScreen.main.bounds.height // fix for double pages
+                    && imageView.image!.size.width * (bounds.height / imageView.image!.size.height) <= bounds.width
+            )
         {
             // max height, variable width
             let multiplier = imageView.image!.size.width / imageView.image!.size.height

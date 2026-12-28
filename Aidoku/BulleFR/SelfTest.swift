@@ -70,6 +70,8 @@ enum SelfTest {
             let chapter = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key).first
         else { return }
         result["pages"] = await LocalFileManager.shared.fetchPages(mangaId: manga.key, chapterId: chapter.key).count
+        await pause(2)
+        photo("0-accueil")
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-_.")
         let path = [manga.key, chapter.key]
@@ -113,6 +115,43 @@ enum SelfTest {
         controller.toggle()
         result["reprise"] = await wait(20) { done(0) }
         result["reprise-secondes"] = Date().timeIntervalSince(start)
+        save()
+
+        // 2 bis. panneau des dialogues : corriger, agrandir, changer de police, puis retrouver la page corrigée
+        controller.toggleDialogues()
+        result["dialogues"] = await wait(30) { PageDialoguesModel.current?.phase == .ready }
+        await pause(1.5)
+        photo("2b-dialogues")
+        if let model = PageDialoguesModel.current, let bubble = model.bubbles.first, let page = reader.pages.first {
+            let before = center.revisions[page.translationID] ?? 0
+            model.bubbles[0].french = "Vite, il faut absolument partir d'ici, tout de suite !"
+            model.type(bubble.id, french: true)
+            await pause(1)
+            model.change(bubble.id, "police", value: "bangers")
+            model.change(bubble.id, "plus")
+            result["corrections"] = await wait(30) { (center.revisions[page.translationID] ?? 0) >= before + 3 }
+            model.findVersions(bubble.id)
+            _ = await wait(30) { model.versions[bubble.id] != nil }
+            result["versions"] = model.versions[bubble.id] ?? []
+            result["notice"] = model.notice
+            await pause(1)
+            photo("2c-corrige")
+            center.settingsDidChange()
+            _ = await wait(20) { done(0) }
+            if case .translated(let url) = center.state(of: page.translationID) {
+                result["gardee"] = url.lastPathComponent.contains("corrige")
+            }
+            result["rouvert"] = await wait(20) { model.phase == .ready }
+            controller.translateAgain()
+            await pause(1)
+            _ = await wait(60) { done(0) }
+            if case .translated(let url) = center.state(of: page.translationID) {
+                result["refaite"] = !url.lastPathComponent.contains("corrige")
+            }
+        }
+        controller.closeDialogues()
+        await pause(1.5)
+        photo("2d-ferme")
         save()
 
         // 3. réglages

@@ -158,3 +158,30 @@ struct TranslationSettingsView: View {
         }
     }
 }
+
+extension TranslationSettingsView {
+    /// Ouvre les réglages dans une fenêtre, depuis n'importe quel écran.
+    static func present(from host: UIViewController?, series: String? = nil) {
+        guard let host else { return }
+        let view = NavigationStack {
+            TranslationSettingsView(series: series)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("OK") { [weak host] in host?.dismiss(animated: true) }
+                    }
+                }
+        }
+        host.present(UIHostingController(rootView: view), animated: true)
+    }
+
+    static func barButton() -> UIBarButtonItem {
+        let button = UIBarButtonItem(
+            title: nil,
+            image: UIImage(systemName: "character.bubble"),
+            primaryAction: UIAction { _ in present(from: UIApplication.shared.appDelegate?.topViewController) }
+        )
+        button.image = UIImage(systemName: "character.bubble")
+        button.accessibilityLabel = "Réglages de traduction"
+        return button
+    }
+}

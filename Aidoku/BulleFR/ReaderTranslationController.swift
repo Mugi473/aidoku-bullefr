@@ -21,24 +21,28 @@ final class ReaderTranslationController: NSObject {
     private var currentPages = 1...1
     private let status = UIButton(configuration: .filled())
 
-    private(set) lazy var button: UIBarButtonItem = {
+    private(set) lazy var button = makeButton("character.bubble", "Traduire en français") { $0.toggle() }
+    private(set) lazy var dialoguesButton = makeButton("text.bubble", "Dialogues de la page") { $0.toggleDialogues() }
+    private(set) lazy var againButton = makeButton("arrow.clockwise", "Refaire cette page") { $0.translateAgain() }
+    private(set) lazy var settingsButton = makeButton("gearshape", "Réglages de traduction") { $0.openSettings() }
+
+    private var panel: UIHostingController<PageDialoguesView>?
+    private weak var sheet: UIViewController?
+
+    private func makeButton(_ symbol: String, _ label: String, action: @escaping (ReaderTranslationController) -> Void) -> UIBarButtonItem {
         let button = UIBarButtonItem(
             title: nil,
-            image: UIImage(systemName: "character.bubble"),
-            primaryAction: UIAction { [weak self] _ in self?.toggle() },
-            menu: UIMenu(children: [
-                UIAction(title: "Refaire cette page", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
-                    self?.translateAgain()
-                },
-                UIAction(title: "Réglages de traduction", image: UIImage(systemName: "gearshape")) { [weak self] _ in
-                    self?.openSettings()
-                }
-            ])
+            image: UIImage(systemName: symbol),
+            primaryAction: UIAction { [weak self] _ in
+                guard let self else { return }
+                action(self)
+            }
         )
         // avec une action principale, UIKit ignore sinon l'image donnée au bouton
-        button.image = UIImage(systemName: "character.bubble")
+        button.image = UIImage(systemName: symbol)
+        button.accessibilityLabel = label
         return button
-    }()
+    }
 
     init(reader: ReaderViewController, store: ReaderTemporaryPageStore) {
         self.reader = reader
@@ -92,20 +96,25 @@ extension ReaderTranslationController {
 
     func close() {
         guard Self.active === self else { return }
+        closeDialogues()
         Self.active = nil
         TranslationCenter.shared.endSession()
     }
 
     func currentPagesDidChange(_ pages: ClosedRange<Int>) {
+        let isNew = currentPages != pages
         currentPages = pages
         update()
+        if isNew { NotificationCenter.default.post(name: .translationPagesDidChange, object: nil) }
     }
 
     /// Prépare la page affichée puis les suivantes, et met l'écran à jour.
     func update() {
-        button.isHidden = !isSupported
+        for item in [button, dialoguesButton, againButton] { item.isHidden = !isSupported }
         button.image = UIImage(systemName: isOn ? "character.bubble.fill" : "character.bubble")
         button.accessibilityLabel = isOn ? "Voir l'original" : "Traduire en français"
+        dialoguesButton.image = UIImage(systemName: isShowingDialogues ? "text.bubble.fill" : "text.bubble")
+        layoutPanel()
         if isTranslating, let pages = reader?.pages, !pages.isEmpty {
             let positions = Dictionary(pages.enumerated().map { ($1.translationID, $0 + 1) }, uniquingKeysWith: { first, _ in first })
             TranslationCenter.shared.reprioritize { job in
@@ -188,21 +197,16 @@ extension ReaderTranslationController {
         update()
     }
 
+    /// Sur iPhone, le panneau des dialogues est déjà une fenêtre : on s'affiche par-dessus.
+    private var presenter: UIViewController? { sheet ?? reader }
+
     func openSettings() {
         guard let reader else { return }
-        let view = NavigationStack {
-            TranslationSettingsView(series: reader.manga.title)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("OK") { [weak reader] in reader?.dismiss(animated: true) }
-                    }
-                }
-        }
-        reader.present(UIHostingController(rootView: view), animated: true)
+        TranslationSettingsView.present(from: presenter, series: reader.manga.title)
     }
 
     private func statusTapped() {
-        guard let reader, let error = currentError else { return }
+        guard let error = currentError else { return }
         let alert = UIAlertController(title: "Traduction interrompue", message: error.message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Réessayer", style: .default) { [weak self] _ in
             TranslationCenter.shared.retry(offline: TranslationCenter.shared.isOffline)
@@ -216,7 +220,90 @@ extension ReaderTranslationController {
         }
         alert.addAction(UIAlertAction(title: "Réglages de traduction", style: .default) { [weak self] _ in self?.openSettings() })
         alert.addAction(UIAlertAction(title: "Fermer", style: .cancel))
-        reader.present(alert, animated: true)
+        presenter?.present(alert, animated: true)
+    }
+}
+
+// MARK: - Dialogues de la page
+extension ReaderTranslationController {
+    private enum Container { case sheet, panel }
+
+    private static let panelWidth: CGFloat = 350
+
+    var isShowingDialogues: Bool { panel != nil || sheet != nil }
+
+    /// Pages affichées, avec de quoi les ouvrir dans le panneau.
+    var visiblePages: [(position: Int, job: TranslationCenter.Job)] {
+        guard let pages = reader?.pages else { return [] }
+        return currentPages.compactMap { position in
+            guard
+                position >= 1, position <= pages.count,
+                let job = job(for: pages[position - 1], position: position, priority: 0)
+            else { return nil }
+            return (position, job)
+        }
+    }
+
+    func toggleDialogues() {
+        if isShowingDialogues { return closeDialogues() }
+        guard let reader, let navigation = reader.navigationController else { return }
+        if !isOn { toggle() }
+        let view = PageDialoguesView(controller: self) { [weak self] in self?.closeDialogues() }
+        if reader.traitCollection.horizontalSizeClass == .regular {
+            // grand écran : panneau à droite, la page se resserre à côté
+            let panel = UIHostingController(rootView: view)
+            panel.view.backgroundColor = .clear
+            panel.view.translatesAutoresizingMaskIntoConstraints = false
+            navigation.addChild(panel)
+            navigation.view.addSubview(panel.view)
+            NSLayoutConstraint.activate([
+                panel.view.widthAnchor.constraint(equalToConstant: Self.panelWidth),
+                panel.view.trailingAnchor.constraint(equalTo: navigation.view.safeAreaLayoutGuide.trailingAnchor, constant: -10),
+                panel.view.topAnchor.constraint(equalTo: navigation.navigationBar.bottomAnchor, constant: 8),
+                panel.view.bottomAnchor.constraint(equalTo: navigation.view.safeAreaLayoutGuide.bottomAnchor, constant: -64)
+            ])
+            panel.didMove(toParent: navigation)
+            self.panel = panel
+        } else {
+            let sheet = UIHostingController(rootView: view)
+            sheet.sheetPresentationController?.detents = [.medium(), .large()]
+            sheet.sheetPresentationController?.largestUndimmedDetentIdentifier = .medium
+            sheet.sheetPresentationController?.prefersGrabberVisible = true
+            sheet.sheetPresentationController?.prefersScrollingExpandsWhenScrolledToEdge = false
+            reader.present(sheet, animated: true)
+            self.sheet = sheet
+        }
+        update()
+    }
+
+    func closeDialogues() {
+        closeDialogues(only: .panel)
+        closeDialogues(only: .sheet)
+    }
+
+    private func closeDialogues(only container: Container) {
+        switch container {
+            case .panel:
+                guard let panel else { return }
+                panel.willMove(toParent: nil)
+                panel.view.removeFromSuperview()
+                panel.removeFromParent()
+                self.panel = nil
+            case .sheet:
+                guard let sheet else { return }
+                self.sheet = nil
+                sheet.dismiss(animated: true)
+        }
+        update()
+    }
+
+    private func layoutPanel() {
+        guard let reader, let page = reader.reader?.view, page.superview === reader.view else { return }
+        var frame = reader.view.bounds
+        if panel != nil { frame.size.width = max(320, frame.width - Self.panelWidth - 20) }
+        guard page.frame != frame else { return }
+        page.frame = frame
+        page.setNeedsLayout()
     }
 }
 

@@ -22,6 +22,10 @@ jobs:
           xcodebuild -version; bash moteur/preparer.sh
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
+      - uses: actions/cache@v4
+        with: { path: moteur/Llama/llama.xcframework, key: "llama-${{ hashFiles('moteur/llama.sh') }}" }
+      - name: Prépare llama.cpp
+        run: bash moteur/llama.sh
       - name: Convertit les modèles de lecture pour la puce IA
         run: |
           pip install -q coremltools==9.0 onnx onnxruntime pillow

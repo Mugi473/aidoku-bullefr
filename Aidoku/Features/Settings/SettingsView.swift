@@ -439,6 +439,15 @@ extension SettingsView {
                 }
             }
             .foregroundStyle(.primary)
+
+            Button {
+                path.push(AppIconSettingsView(), title: "Icône de l'application")
+            } label: {
+                NavigationLink(destination: EmptyView()) {
+                    Label("Icône de l'application", systemImage: "app.badge.checkmark")
+                }
+            }
+            .foregroundStyle(.primary)
         }
     }
 }

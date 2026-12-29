@@ -284,6 +284,26 @@ enum SelfTest {
         result["secours"] = await wait(60) { done(0) }
         await pause(1)
         photo("7-secours")
+        save()
+        await icons()
+    }
+
+    /// En dernier : iOS affiche un message à chaque changement d'icône.
+    private static func icons() async {
+        reader?.present(UINavigationController(rootViewController: UIHostingController(rootView: AppIconSettingsView())), animated: false)
+        await pause(1.5)
+        photo("8-icones")
+        var isGood = UIApplication.shared.supportsAlternateIcons
+        for icon in AppIcon.allCases where isGood && icon.image == nil { isGood = false }
+        Task {
+            do {
+                try await UIApplication.shared.setAlternateIconName(AppIcon.livre.name)
+            } catch {
+                result["icones-message"] = "\(error)"
+            }
+        }
+        let hasChanged = await wait(15) { AppIcon.current == .livre }
+        result["icones"] = isGood && hasChanged
     }
 
     private static func dismiss() async {

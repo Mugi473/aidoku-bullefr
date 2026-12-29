@@ -16,7 +16,7 @@ one() { local nom=$1 T RT D C; shift
   for f in "$C"/Documents/vue-*.jpg; do [ -f "$f" ] && cp "$f" "out/essais/$nom-$(basename "$f")"; done
   cat "$C/Documents/test.json" 2>/dev/null > "out/essais/$nom.json" || cp "$C/Documents/encours.json" "out/essais/$nom.json"; cat "out/essais/$nom.json"; echo
   python3 -c "
-import json,sys;d=json.load(open(sys.argv[1]));m=[k for k in('avance','webtoon','avance-reprise','couture','textes','lecteur','traduite','suivantes','reprise','dialogues','corrections','gardee','rouvert','refaite','barre','gemma','panne','secours','fini') if not d.get(k)]
+import json,sys;d=json.load(open(sys.argv[1]));m=[k for k in('avance','webtoon','avance-reprise','couture','textes','lecteur','traduite','suivantes','reprise','dialogues','corrections','gardee','rouvert','refaite','barre','gemma','panne','secours','icones','fini') if not d.get(k)]
 print('manque :',m) if m else print('tout est bon');sys.exit(bool(m))" "out/essais/$nom.json" || { ok=1; xcrun simctl spawn "$D" log show --last 8m --predicate 'process == "Aidoku"' 2>/dev/null | grep -iE "Traduction :|error|fault|crash" | tail -40 > "out/essais/$nom.log"; }
   vm_stat | head -4 > "out/essais/$nom-memoire.txt"; xcrun simctl shutdown "$D"; xcrun simctl delete "$D"; }
 [[ "${2:-tous}" = iphone ]] || one ipad '^iPad Pro .12.9-inch. .5th' '^iPad Pro .*(12.9|13)-inch'

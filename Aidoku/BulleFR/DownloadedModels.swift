@@ -1,5 +1,5 @@
 //
-//  LocalModels.swift
+//  DownloadedModels.swift
 //  Yomibulle
 //
 //  Modèles de traduction à télécharger : fichiers, téléchargement, désinstallation, et calcul avec llama.cpp.

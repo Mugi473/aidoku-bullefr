@@ -1,6 +1,6 @@
 //
 //  TranslationDialogs.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  Fenêtres de réglages de BulleFR (clés, lexique, liaison) et lecture du QR code affiché par le PC.
 //

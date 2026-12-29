@@ -499,7 +499,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Aidoku/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Aidoku FR";
+				INFOPLIST_KEY_CFBundleDisplayName = Yomibulle;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Pour scanner le code qui relie l'app à ton PC.";
@@ -543,7 +543,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Aidoku/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Aidoku FR";
+				INFOPLIST_KEY_CFBundleDisplayName = Yomibulle;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Pour scanner le code qui relie l'app à ton PC.";

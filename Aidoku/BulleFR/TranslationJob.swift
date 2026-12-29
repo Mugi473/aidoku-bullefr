@@ -1,6 +1,6 @@
 //
 //  TranslationJob.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  Prépare les demandes de traduction, de la même façon dans le lecteur et à l'avance.
 //

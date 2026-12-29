@@ -1,6 +1,6 @@
 
 
-// --- Aidoku FR : pont entre le lecteur (Swift) et le moteur. Ajouté à la fin de app.mjs, il voit donc tout ce qui précède.
+// --- Yomibulle : pont entre le lecteur (Swift) et le moteur. Ajouté à la fin de app.mjs, il voit donc tout ce qui précède.
 const LK = new Map(); let serieOK;
 const seriesReady = () => serieOK ??= api('api/series', 'GET').then(r => { if (!Object.keys(series).length) series = r; }).catch(() => {});
 const lkSign = (serie, local, mode) => { const c = { serie }, m = local ? '' : conf.model; return hash(JSON.stringify(['forme2', ...(mode === 'w' ? ['w'] : []), m, m ? conf.style ?? 'libre' : '', termsOf(c), m ? sheet(c) : 0, series[skey(serie)]?.font || ''])); };

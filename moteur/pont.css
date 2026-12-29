@@ -1,4 +1,4 @@
 
-/* Aidoku FR : seule la fenêtre demandée est visible */
+/* Yomibulle : seule la fenêtre demandée est visible */
 body.lecteur > *:not(#dlg):not(#toast) { visibility: hidden !important; }
 body.lecteur #dlg { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; box-sizing: border-box; padding: 20px max(20px, env(safe-area-inset-left)) calc(20px + env(safe-area-inset-bottom)); overflow: auto; }

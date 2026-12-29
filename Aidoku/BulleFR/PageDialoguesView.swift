@@ -1,6 +1,6 @@
 //
 //  PageDialoguesView.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  Panneau « Dialogues de la page » : relire et corriger chaque bulle, comme dans BulleFR sur PC.
 //

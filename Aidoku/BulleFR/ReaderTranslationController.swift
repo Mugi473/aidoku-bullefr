@@ -1,6 +1,6 @@
 //
 //  ReaderTranslationController.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  Le bouton Traduire du lecteur, le message d'avancement et le choix des pages à préparer.
 //

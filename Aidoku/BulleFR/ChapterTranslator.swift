@@ -1,6 +1,6 @@
 //
 //  ChapterTranslator.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  « Traduire à l'avance » : prépare des chapitres entiers avant de les lire, tant que l'app reste ouverte.
 //

@@ -1,4 +1,10 @@
-> **Aidoku FR** : version modifiée d'[Aidoku](https://github.com/Aidoku/Aidoku), pour un usage personnel. Projet non officiel, sans lien avec l'équipe d'Aidoku. Même licence : GPL-3.0.
+# Yomibulle
+
+Lecteur de mangas, comics et webtoons pour iPad et iPhone, qui traduit les bulles de l'anglais vers le français.
+
+Yomibulle est une version modifiée d'[Aidoku](https://github.com/Aidoku/Aidoku), pour un usage personnel. Projet non officiel, sans lien avec l'équipe d'Aidoku. Même licence : GPL-3.0. La présentation d'origine d'Aidoku suit.
+
+---
 
 # Aidoku
 

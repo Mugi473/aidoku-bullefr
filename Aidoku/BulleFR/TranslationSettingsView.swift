@@ -1,6 +1,6 @@
 //
 //  TranslationSettingsView.swift
-//  Aidoku FR
+//  Yomibulle
 //
 
 import SwiftUI

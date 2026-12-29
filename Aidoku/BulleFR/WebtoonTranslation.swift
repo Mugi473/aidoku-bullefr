@@ -1,6 +1,6 @@
 //
 //  WebtoonTranslation.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  Affiche la version traduite d'une image de webtoon, et garde l'originale pour y revenir.
 //

@@ -1,6 +1,6 @@
 //
 //  TranslationEngine.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  Le moteur de BulleFR : un petit serveur Go dans l'app, piloté par une page web invisible.
 //

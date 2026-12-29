@@ -34,13 +34,13 @@ jobs:
         run: |
           bash moteur/ios.sh iphoneos
           xcodebuild -scheme Aidoku -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > out/ipa.log 2>&1 || { grep -E "error:|FAILED|ld:" out/ipa.log | sort -u | head -40; exit 1; }
-          mkdir -p Payload && cp -R build/dd/Build/Products/Release-iphoneos/Aidoku.app Payload/ && zip -qry out/AidokuFR.ipa Payload && ls -la out/AidokuFR.ipa
+          mkdir -p Payload && cp -R build/dd/Build/Products/Release-iphoneos/Aidoku.app Payload/ && zip -qry out/Yomibulle.ipa Payload && ls -la out/Yomibulle.ipa
           plutil -p Payload/Aidoku.app/Info.plist | grep -E "CFBundleIdentifier|DisplayName|ShortVersion|MinimumOS|Usage"
       - if: always()
         name: Dépose l'IPA et les captures dans la branche livraison
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          mkdir -p depot; cp out/AidokuFR.ipa depot/ 2>/dev/null || true; cp -R out/essais depot/ 2>/dev/null || true; date > depot/date.txt; cd depot
+          mkdir -p depot; cp out/Yomibulle.ipa depot/ 2>/dev/null || true; cp -R out/essais depot/ 2>/dev/null || true; date > depot/date.txt; cd depot
           git init -q -b livraison && git config user.name github-actions && git config user.email actions@github.com
           git add -A && git commit -qm "Fabrication ${{ github.run_number }}"
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}" livraison

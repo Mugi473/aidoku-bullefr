@@ -1,6 +1,6 @@
 //
 //  SelfTest.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  Essai automatique, dans le simulateur seulement : ouvre un CBZ, le traduit, relie un PC, coupe le PC, et note tout.
 //

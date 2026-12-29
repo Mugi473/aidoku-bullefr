@@ -1,6 +1,6 @@
 //
 //  TranslationCenter.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  File d'attente des pages à traduire, et traductions gardées sur l'appareil.
 //

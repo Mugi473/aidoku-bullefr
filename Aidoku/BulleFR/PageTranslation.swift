@@ -1,6 +1,6 @@
 //
 //  PageTranslation.swift
-//  Aidoku FR
+//  Yomibulle
 //
 //  Affiche la version française d'une page à la place de l'originale, qui reste gardée à côté.
 //

@@ -1,0 +1,13 @@
+name: Comparaison des traducteurs
+on: { push: { branches: [comparaison] } }
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { m: ["gemma4:e2b-it-qat", "translategemma:4b", "gemma4:12b-it-qat"] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android; curl -fsSL https://ollama.com/install.sh | sh > /dev/null 2>&1; ollama --version
+          M="${{ matrix.m }}"; ollama pull "$M" > /tmp/p 2>&1 || { tail -c 300 /tmp/p; case $M in *e2b*) M=gemma4:e2b; ollama pull $M > /dev/null 2>&1;; *) exit 1;; esac; }
+          ollama list; python3 c.py "$M"; ollama ps

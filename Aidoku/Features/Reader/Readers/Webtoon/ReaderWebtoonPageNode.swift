@@ -22,8 +22,12 @@ class ReaderWebtoonPageNode: BaseObservingCellNode {
 
     weak var delegate: ReaderWebtoonViewController?
 
+    /// Swaps the image for its translation when needed.
+    private(set) lazy var translation = WebtoonTranslation(node: self, page: page)
+
     var image: UIImage? {
         didSet {
+            translation.imageDidChange(image)
             guard let image, image.size.width > 0 else { return }
             ratio = image.size.height / image.size.width
         }
@@ -564,6 +568,19 @@ extension ReaderWebtoonPageNode {
     private func clearDisplayedImage() {
         imageNode.reset()
         image = nil
+    }
+
+    /// Replaces the shown image, keeping the scroll position.
+    @MainActor
+    func replaceImage(_ newImage: UIImage) {
+        guard image != nil else { return }
+        let oldRatio = ratio ?? 0
+        image = newImage
+        guard imageNode.image != nil else { return }
+        imageNode.image = newImage
+        if abs((ratio ?? 0) - oldRatio) > 0.003 {
+            transition()
+        }
     }
 
     private func transition() {

@@ -359,6 +359,7 @@ extension MangaView {
         ChapterCellView(
             source: viewModel.source,
             sourceKey: viewModel.manga.sourceKey,
+            translationID: ChapterTranslator.id(viewModel.manga, chapter),
             chapter: chapter,
             read: viewModel.readingHistory[chapter.key]?.page == -1,
             page: viewModel.readingHistory[chapter.key]?.page,
@@ -456,6 +457,10 @@ extension MangaView {
             } else {
                 buttons
             }
+        }
+
+        Section {
+            ChapterTranslationButton(manga: viewModel.manga, chapter: chapter)
         }
 
         Section {
@@ -657,6 +662,12 @@ extension MangaView {
 
             ToolbarSpacer(.flexible, placement: .bottomBar)
 
+            ToolbarItem(placement: .bottomBar) {
+                toolbarTranslateButton
+            }
+
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+
             if !viewModel.manga.isLocal() {
                 ToolbarItem(placement: .bottomBar) {
                     toolbarDownloadButton
@@ -671,8 +682,26 @@ extension MangaView {
 
             Spacer()
 
+            toolbarTranslateButton
+
+            Spacer()
+
             toolbarDownloadButton
         }
+    }
+
+    var toolbarTranslateButton: some View {
+        Button("Traduire") {
+            // first chapter to read first
+            let chapters = (viewModel.manga.chapters ?? viewModel.chapters)
+                .filter { selectedChapters.contains($0.key) }
+                .reversed()
+            ChapterTranslator.shared.add(viewModel.manga, Array(chapters))
+            withAnimation {
+                editMode = .inactive
+            }
+        }
+        .disabled(selectedChapters.isEmpty)
     }
 
     var toolbarMarkMenu: some View {
@@ -823,6 +852,7 @@ extension MangaView {
 private struct ChapterCellView<T: View>: View, Equatable {
     let source: AidokuRunner.Source?
     let sourceKey: String
+    let translationID: String
     let chapter: AidokuRunner.Chapter
     let read: Bool
     let page: Int?
@@ -848,7 +878,8 @@ private struct ChapterCellView<T: View>: View, Equatable {
                 page: page,
                 downloadStatus: downloadStatus,
                 downloadProgress: downloadProgress,
-                displayMode: displayMode
+                displayMode: displayMode,
+                translationID: translationID
             )
         }
         if isEditing {

@@ -14,7 +14,9 @@ final class ReaderTranslationController: NSObject {
     /// Lecteur ouvert en ce moment.
     private(set) static weak var active: ReaderTranslationController?
 
-    private static let pagesAhead = 3
+    /// Les images d'un webtoon sont courtes : on en prépare davantage.
+    private var pagesAhead: Int { isWebtoon ? 6 : 3 }
+    private var isWebtoon: Bool { reader?.reader is ReaderWebtoonViewController }
 
     private weak var reader: ReaderViewController?
     private let store: ReaderTemporaryPageStore
@@ -106,7 +108,7 @@ final class ReaderTranslationController: NSObject {
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 
-    private var isSupported: Bool { reader?.reader is ReaderPagedViewController }
+    private var isSupported: Bool { reader?.reader is ReaderPagedViewController || isWebtoon }
 
     var isTranslating: Bool { isOn && isSupported }
 }
@@ -163,10 +165,10 @@ extension ReaderTranslationController {
                 guard let position = positions[job.id] else { return 5 }
                 return self.priority(position)
             }
-            let last = min(currentPages.upperBound + Self.pagesAhead, pages.count)
+            let last = min(currentPages.upperBound + pagesAhead, pages.count)
             if currentPages.lowerBound >= 1, currentPages.lowerBound <= last {
                 TranslationCenter.shared.enqueue((currentPages.lowerBound...last).compactMap { position in
-                    job(for: pages[position - 1], position: position, priority: priority(position) ?? 5)
+                    job(in: pages, at: position, priority: priority(position) ?? 5)
                 })
             }
         }
@@ -176,34 +178,29 @@ extension ReaderTranslationController {
     private func priority(_ position: Int) -> Int? {
         if currentPages.contains(position) { return 0 }
         let distance = position - currentPages.upperBound
-        if distance > 0 { return distance <= Self.pagesAhead ? distance : nil }
-        return position == currentPages.lowerBound - 1 ? 4 : nil
+        if distance > 0 { return distance <= pagesAhead ? distance : nil }
+        return position == currentPages.lowerBound - 1 || (isWebtoon && position == currentPages.lowerBound - 2) ? 4 : nil
     }
 
-    private func job(for page: Page, position: Int, priority: Int, again: Bool = false) -> TranslationCenter.Job? {
-        guard let reader, page.type == .imagePage, !page.isTextPage else { return nil }
-        let isCurrentChapter = page.chapterId == reader.chapter.key
-        let store = store
-        return .init(
-            id: page.translationID,
+    private func job(in pages: [Page], at position: Int, priority: Int, again: Bool = false) -> TranslationCenter.Job? {
+        guard let reader, let page = pages[safe: position - 1] else { return nil }
+        return .make(
+            page,
+            in: pages,
+            at: position,
             series: reader.manga.title,
             chapter: chapterName(page.chapterId),
-            index: position,
-            total: isCurrentChapter ? reader.pages.count : 0,
-            mode: reader.readingMode == .ltr ? "c" : "m",
+            mode: reader.readingMode.translationMode,
+            store: store,
             priority: priority,
-            again: again,
-            load: { await page.originalData(store: store) }
+            again: again
         )
     }
 
     private func chapterName(_ key: String) -> String {
         guard let reader else { return key }
         let chapter = reader.chapter.key == key ? reader.chapter : reader.chapterList.first { $0.key == key }
-        // numéros alignés : le moteur s'en sert pour retrouver le chapitre d'avant
-        if let number = chapter?.chapterNumber { return "Chapitre " + String(format: "%05.1f", number) }
-        if let volume = chapter?.volumeNumber { return "Tome " + String(format: "%05.1f", volume) }
-        return chapter?.title ?? key
+        return chapter?.translationName ?? key
     }
 
     /// Demande venue d'une page déjà affichée ou préchargée par Aidoku.
@@ -212,9 +209,28 @@ extension ReaderTranslationController {
         let id = page.translationID
         if let index = reader.pages.firstIndex(where: { $0.translationID == id }) {
             guard let priority = priority(index + 1) else { return }
-            TranslationCenter.shared.enqueue([job(for: page, position: index + 1, priority: priority)].compactMap { $0 })
+            TranslationCenter.shared.enqueue([job(in: reader.pages, at: index + 1, priority: priority)].compactMap { $0 })
         } else {
-            TranslationCenter.shared.enqueue([job(for: page, position: page.index + 1, priority: 5)].compactMap { $0 })
+            // moitié de page large, ou page d'un chapitre voisin
+            let neighbours = (reader.reader as? ReaderWebtoonViewController)?.pages
+                .first { $0.first?.chapterId == page.chapterId }?
+                .filter { $0.type == .imagePage } ?? []
+            if let index = neighbours.firstIndex(where: { $0.translationID == id }) {
+                TranslationCenter.shared.enqueue([job(in: neighbours, at: index + 1, priority: 5)].compactMap { $0 })
+            } else {
+                TranslationCenter.shared.enqueue([
+                    .make(
+                        page,
+                        in: [],
+                        at: page.index + 1,
+                        series: reader.manga.title,
+                        chapter: chapterName(page.chapterId),
+                        mode: reader.readingMode.translationMode,
+                        store: store,
+                        priority: 5
+                    )
+                ].compactMap { $0 })
+            }
         }
     }
 }
@@ -233,7 +249,7 @@ extension ReaderTranslationController {
         if !isOn { isOn = true }
         TranslationCenter.shared.enqueue(currentPages.compactMap { position in
             guard position >= 1, position <= pages.count else { return nil }
-            return job(for: pages[position - 1], position: position, priority: 0, again: true)
+            return job(in: pages, at: position, priority: 0, again: true)
         })
         update()
     }
@@ -279,7 +295,7 @@ extension ReaderTranslationController {
         return currentPages.compactMap { position in
             guard
                 position >= 1, position <= pages.count,
-                let job = job(for: pages[position - 1], position: position, priority: 0)
+                let job = job(in: pages, at: position, priority: 0)
             else { return nil }
             return (position, job)
         }
@@ -345,8 +361,12 @@ extension ReaderTranslationController {
         var frame = reader.view.bounds
         if panel != nil { frame.size.width = max(320, frame.width - Self.panelWidth - 20) }
         guard page.frame != frame else { return }
-        page.frame = frame
-        page.setNeedsLayout()
+        if let webtoon = reader.reader as? ReaderWebtoonViewController {
+            webtoon.resize { page.frame = frame }
+        } else {
+            page.frame = frame
+            page.setNeedsLayout()
+        }
     }
 }
 

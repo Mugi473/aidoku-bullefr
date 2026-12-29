@@ -277,6 +277,49 @@ extension TranslationEngine {
         let mode: String
         let offline: Bool
         let again: Bool
+        /// Webtoon : images collées au-dessus et en dessous, car une bulle peut être à cheval sur deux images.
+        var before: Neighbour?
+        var after: Neighbour?
+    }
+
+    struct Neighbour {
+        let data: Data
+        /// Ses bulles, si elle est déjà traduite avec les mêmes réglages.
+        let bubbles: String?
+
+        fileprivate var options: [String: Any] {
+            var options: [String: Any] = ["b64": data.base64EncodedString(), "type": data.imageMimeType]
+            if let bubbles { options["bulles"] = bubbles }
+            return options
+        }
+    }
+
+    /// Image finie : d'un seul tenant, ou en tranches pour les très longues images de webtoon.
+    private func image(from result: [String: Any]) async -> Data? {
+        if let text = result["b64"] as? String {
+            return await Task.detached { Data(base64Encoded: text) }.value
+        }
+        guard
+            let slices = result["tranches"] as? [String],
+            let width = result["w"] as? Double, let height = result["h"] as? Double
+        else { return nil }
+        return await Task.detached {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            format.preferredRange = .standard
+            return UIGraphicsImageRenderer(size: CGSize(width: width, height: height), format: format)
+                .jpegData(withCompressionQuality: 0.92) { _ in
+                    var y: CGFloat = 0
+                    for slice in slices {
+                        autoreleasepool {
+                            guard let data = Data(base64Encoded: slice), let image = UIImage(data: data) else { return }
+                            image.draw(at: CGPoint(x: 0, y: y))
+                            y += image.size.height
+                        }
+                    }
+                }
+        }.value
     }
 
     func translate(_ input: Input) async throws -> Output {
@@ -285,6 +328,8 @@ extension TranslationEngine {
             "b64": base64, "type": input.type, "serie": input.series, "chap": input.chapter,
             "i": input.index, "total": input.total, "mode": input.mode, "local": input.offline, "refaire": input.again
         ]
+        if let before = input.before { options["avant"] = await Task.detached { before.options }.value }
+        if let after = input.after { options["apres"] = await Task.detached { after.options }.value }
         #if targetEnvironment(simulator)
         options["texte"] = true
         #endif
@@ -295,14 +340,9 @@ extension TranslationEngine {
         guard let signature = result["sig"] as? String else {
             throw TranslationError(kind: "moteur", message: "Réponse illisible du moteur.")
         }
-        let image: Data? = if let text = result["b64"] as? String {
-            await Task.detached { Data(base64Encoded: text) }.value
-        } else {
-            nil
-        }
         return Output(
             signature: signature,
-            image: image,
+            image: await image(from: result),
             isReliable: result["sure"] as? Bool ?? true,
             bubbles: result["bulles"] as? String,
             texts: result["fr"] as? [[String]] ?? []
@@ -331,13 +371,24 @@ extension TranslationEngine {
         var options: [String: Any] = ["op": operation, "k": bubble]
         if let value { options["v"] = value }
         let result = try checked(try await call("return await window.lecteur.agir(o)", ["o": options]))
-        let text = result["b64"] as? String ?? ""
         return Change(
-            image: await Task.detached { Data(base64Encoded: text) }.value,
+            image: await image(from: result),
             bubbles: result["bulles"] as? String ?? "",
             dialogues: PageDialogues(result["vue"] as? [String: Any] ?? [:]),
             message: result["msg"] as? String ?? ""
         )
+    }
+
+    /// Reporte dans une image les bulles à cheval qui ont changé dans l'image voisine. Rien si elles sont déjà pareilles.
+    func graft(_ input: Input, bubbles: String, from source: String, isAbove: Bool) async throws -> (image: Data, bubbles: String)? {
+        let base64 = await Task.detached { input.data.base64EncodedString() }.value
+        let options: [String: Any] = [
+            "b64": base64, "type": input.type, "serie": input.series, "chap": input.chapter,
+            "i": input.index, "mode": input.mode, "bulles": bubbles, "source": source, "d": isAbove ? -1 : 1
+        ]
+        let result = try checked(try await call("return await window.lecteur.greffe(o)", ["o": options]))
+        guard let image = await self.image(from: result), let bubbles = result["bulles"] as? String else { return nil }
+        return (image, bubbles)
     }
 
     func versions(bubble: Int) async throws -> [String] {
@@ -358,10 +409,10 @@ extension TranslationEngine {
     }
 
     /// Change dès que le traducteur, le style, le lexique ou les personnages changent.
-    func signature(series: String, offline: Bool) async throws -> String {
+    func signature(series: String, mode: String, offline: Bool) async throws -> String {
         try await call(
             "return await window.lecteur.signature(o)",
-            ["o": ["serie": series, "local": offline] as [String: Any]]
+            ["o": ["serie": series, "mode": mode, "local": offline] as [String: Any]]
         ) as? String ?? ""
     }
 

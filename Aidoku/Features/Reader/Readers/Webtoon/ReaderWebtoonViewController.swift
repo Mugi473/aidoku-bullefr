@@ -37,7 +37,7 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
     // The chapters currently shown in the reader view
     private var chapters: [AidokuRunner.Chapter] = []
     // The pages corresponding to the `chapters` variable
-    private var pages: [[Page]] = []
+    private(set) var pages: [[Page]] = []
     private var dictionaryOverlayTapHandler: ((String, String, CGRect, [CGRect]) -> Void)?
     private var dictionaryOverlayInteractionMode: DictionaryOverlayInteractionMode = .none
 
@@ -452,6 +452,26 @@ extension ReaderWebtoonViewController {
             scrollView.contentOffset = offset
             collectionNode.contentOffset = offset
         }
+    }
+}
+
+// MARK: - Side Panel
+extension ReaderWebtoonViewController {
+    /// Changes the width of the reader outside of a rotation, staying on the same page.
+    func resize(_ change: () -> Void) {
+        scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+        let layout = collectionNode.collectionViewLayout as? VerticalContentOffsetPreservingLayout
+        layout?.preserveVisiblePosition()
+        change()
+        view.layoutIfNeeded()
+        collectionNode.invalidateCalculatedLayout()
+        collectionNode.collectionViewLayout.invalidateLayout()
+        collectionNode.view.layoutIfNeeded()
+        let offset = layout?.preservedContentOffset() ?? collectionNode.contentOffset
+        layout?.clearPreservedPosition()
+        zoomView.adjustContentSize()
+        scrollView.contentOffset = offset
+        collectionNode.contentOffset = offset
     }
 }
 

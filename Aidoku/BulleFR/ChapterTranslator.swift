@@ -1,0 +1,287 @@
+//
+//  ChapterTranslator.swift
+//  Aidoku FR
+//
+//  « Traduire à l'avance » : prépare des chapitres entiers avant de les lire, tant que l'app reste ouverte.
+//
+
+import AidokuRunner
+import SwiftUI
+import UIKit
+
+@MainActor
+final class ChapterTranslator: ObservableObject {
+    static let shared = ChapterTranslator()
+
+    enum Phase: Equatable {
+        case waiting
+        case running
+        case failed(String)
+    }
+
+    struct Item: Identifiable {
+        let manga: AidokuRunner.Manga
+        let chapter: AidokuRunner.Chapter
+        var done = 0
+        var total = 0
+        var phase = Phase.waiting
+
+        var id: String { ChapterTranslator.id(manga, chapter) }
+        var progress: Double { total == 0 ? 0 : Double(done) / Double(total) }
+    }
+
+    @Published private(set) var items: [Item] = []
+    /// Chapitres prêts, avec le nom des pages gardées.
+    @Published private(set) var finished: [String: Set<String>] = [:]
+    private var worker: Task<Void, Never>?
+
+    private static let file = FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("chapitres-traduits.json")
+
+    private init() {
+        if let data = try? Data(contentsOf: Self.file) {
+            finished = (try? JSONDecoder().decode([String: Set<String>].self, from: data)) ?? [:]
+        }
+    }
+
+    nonisolated static func id(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter) -> String {
+        id(source: manga.sourceKey, manga: manga.key, chapter: chapter.key)
+    }
+
+    nonisolated static func id(source: String, manga: String, chapter: String) -> String {
+        ChapterIdentifier(sourceKey: source, mangaKey: manga, chapterKey: chapter).description
+    }
+
+    var isRunning: Bool { worker != nil }
+
+    func item(_ id: String) -> Item? { items.first { $0.id == id } }
+
+    func add(_ manga: AidokuRunner.Manga, _ chapters: [AidokuRunner.Chapter]) {
+        let center = TranslationCenter.shared
+        if center.blockingError != nil { center.retry(offline: center.isOffline) }
+        for chapter in chapters {
+            let id = Self.id(manga, chapter)
+            if let index = items.firstIndex(where: { $0.id == id }) {
+                if case .failed = items[index].phase { items[index].phase = .waiting }
+            } else {
+                items.append(Item(manga: manga, chapter: chapter))
+            }
+        }
+        start()
+    }
+
+    func remove(_ id: String) {
+        guard let item = item(id) else { return }
+        items.removeAll { $0.id == id }
+        if item.phase == .running { TranslationCenter.shared.cancelAhead() }
+    }
+
+    func removeAll() {
+        items = []
+        TranslationCenter.shared.cancelAhead()
+    }
+
+    /// Des pages ont été effacées pour faire de la place : leurs chapitres ne sont plus prêts.
+    func forget(_ files: Set<String>) {
+        guard !files.isEmpty else { return }
+        let kept = finished.filter { $0.value.isDisjoint(with: files) }
+        guard kept.count != finished.count else { return }
+        finished = kept
+        save()
+    }
+
+    func forgetAll() {
+        finished = [:]
+        save()
+    }
+
+    private func save() {
+        try? JSONEncoder().encode(finished).write(to: Self.file, options: .atomic)
+    }
+
+    private func update(_ id: String, _ change: (inout Item) -> Void) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        change(&items[index])
+    }
+
+    private func start() {
+        guard worker == nil, items.contains(where: { $0.phase == .waiting }) else { return }
+        // un écran qui s'éteint mettrait l'app en pause
+        UIApplication.shared.isIdleTimerDisabled = true
+        worker = Task {
+            while let item = items.first(where: { $0.phase == .waiting }) {
+                await translate(item)
+            }
+            worker = nil
+            UIApplication.shared.isIdleTimerDisabled = false
+            if ReaderTranslationController.active == nil { TranslationCenter.shared.endSession() }
+        }
+    }
+
+    private func translate(_ item: Item) async {
+        let id = item.id
+        update(id) { $0.phase = .running }
+        let store = ReaderTemporaryPageStore()
+        defer { Task { await store.removeAll() } }
+        let pages = await ReaderPagedViewModel(
+            source: await SourceManager.shared.source(for: item.manga.sourceKey),
+            manga: item.manga,
+            temporaryPageStore: store
+        )
+        .preload(chapter: item.chapter)
+        .filter { $0.type == .imagePage && !$0.isTextPage }
+        guard !pages.isEmpty else {
+            return update(id) { $0.phase = .failed("Aucune page trouvée. Vérifie la connexion ou télécharge le chapitre.") }
+        }
+        update(id) { $0.total = pages.count }
+
+        let center = TranslationCenter.shared
+        let mode = ReadingMode.expected(for: item.manga).translationMode
+        var files: Set<String> = []
+        var index = 0
+        var missing = 0
+        var attempts = 0
+        while index < pages.count {
+            // en arrière-plan, iOS arrête le moteur : on attend le retour dans l'app
+            while UIApplication.shared.applicationState != .active {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            guard self.item(id) != nil else { return }
+            update(id) { $0.done = index }
+            guard let job = TranslationCenter.Job.make(
+                pages[index],
+                in: pages,
+                at: index + 1,
+                series: item.manga.title,
+                chapter: item.chapter.translationName,
+                mode: mode,
+                store: store
+            ) else {
+                index += 1
+                continue
+            }
+            let state = await center.prepare(job)
+            guard self.item(id) != nil else { return }
+            switch state {
+                case .translated(let url):
+                    files.insert(url.lastPathComponent)
+                    index += 1
+                    attempts = 0
+                case .empty:
+                    index += 1
+                    attempts = 0
+                case .failed(let error) where error.kind == "page":
+                    missing += 1
+                    index += 1
+                case .failed(let error):
+                    attempts += 1
+                    guard error.kind == "moteur" || error.kind == "occupe", attempts < 4 else {
+                        return update(id) { $0.phase = .failed(error.message) }
+                    }
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    if center.blockingError != nil { center.retry(offline: center.isOffline) }
+                case nil, .waiting, .running:
+                    // réglages modifiés : le chapitre repart du début, les pages déjà bonnes sont reprises aussitôt
+                    index = 0
+                    missing = 0
+                    files = []
+                    await Task.yield()
+            }
+        }
+        guard missing == 0 else {
+            return update(id) { $0.phase = .failed(missing == 1 ? "Une page n'a pas pu être chargée." : "\(missing) pages n'ont pas pu être chargées.") }
+        }
+        items.removeAll { $0.id == id }
+        finished[id] = files
+        save()
+    }
+}
+
+/// Petit repère au bout de la ligne d'un chapitre.
+struct ChapterTranslationBadge: View {
+    let id: String
+    @ObservedObject private var translator = ChapterTranslator.shared
+
+    var body: some View {
+        if let item = translator.item(id) {
+            HStack(spacing: 4) {
+                switch item.phase {
+                    case .waiting:
+                        Image(systemName: "character.bubble").foregroundStyle(.tertiary)
+                    case .running:
+                        if item.total > 0 {
+                            Text("\(item.done)/\(item.total)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        Image(systemName: "character.bubble").foregroundStyle(.tint)
+                    case .failed:
+                        Image(systemName: "exclamationmark.bubble").foregroundStyle(.orange)
+                }
+            }
+            .imageScale(.small)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Traduction à l'avance, \(item.done) sur \(item.total)")
+        } else if translator.finished[id] != nil {
+            Image(systemName: "character.bubble.fill")
+                .imageScale(.small)
+                .foregroundStyle(.tertiary)
+                .accessibilityLabel("Chapitre traduit à l'avance")
+        }
+    }
+}
+
+/// Entrée du menu d'un chapitre.
+struct ChapterTranslationButton: View {
+    let manga: AidokuRunner.Manga
+    let chapter: AidokuRunner.Chapter
+    private var translator: ChapterTranslator { .shared }
+
+    var body: some View {
+        let id = ChapterTranslator.id(manga, chapter)
+        let item = translator.item(id)
+        if let item, item.phase == .waiting || item.phase == .running {
+            Button { translator.remove(id) } label: {
+                Label("Arrêter la traduction", systemImage: "stop.circle")
+            }
+        } else {
+            Button { translator.add(manga, [chapter]) } label: {
+                Label(item == nil ? "Traduire à l'avance" : "Reprendre la traduction", systemImage: "character.bubble")
+            }
+        }
+    }
+}
+
+/// Avancement de tous les chapitres, dans les réglages de traduction.
+struct ChapterTranslationSection: View {
+    @ObservedObject private var translator = ChapterTranslator.shared
+
+    var body: some View {
+        if !translator.items.isEmpty {
+            Section {
+                ForEach(translator.items) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(item.manga.title).lineLimit(1)
+                        Text(item.chapter.formattedTitle()).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                        switch item.phase {
+                            case .waiting: Text("En attente").font(.footnote).foregroundStyle(.secondary)
+                            case .running:
+                                ProgressView(value: item.progress)
+                                Text("\(item.done) sur \(item.total)").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                            case .failed(let message):
+                                Text(message).font(.footnote).foregroundStyle(.orange)
+                                Button("Reprendre") { translator.add(item.manga, [item.chapter]) }.buttonStyle(.borderless)
+                        }
+                    }
+                    .swipeActions {
+                        Button("Arrêter", role: .destructive) { translator.remove(item.id) }
+                    }
+                }
+                Button("Tout arrêter", role: .destructive) { translator.removeAll() }
+            } header: {
+                Text("Traduction à l'avance")
+            } footer: {
+                Text("Garde l'app ouverte à l'écran : iOS met la traduction en pause dès que tu la quittes, et elle reprend à ton retour.")
+            }
+        }
+    }
+}

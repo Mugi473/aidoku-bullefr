@@ -19,6 +19,9 @@ enum SelfTest {
         let environment = ProcessInfo.processInfo.environment
         guard environment["AIDOKU_FR_TEST"] != nil else { return }
         Task {
+            await prepareLibrary()
+            await webtoon()
+            save()
             await openChapter()
             save()
             if isReaderOpen { await translate(code: environment["AIDOKU_FR_CODE"] ?? "") }
@@ -58,28 +61,115 @@ enum SelfTest {
         try? image.jpegData(compressionQuality: 0.7)?.write(to: documents.appendingPathComponent("vue-\(name).jpg"))
     }
 
-    private static func openChapter() async {
+    private static func find(_ title: String) async -> (manga: AidokuRunner.Manga, chapter: AidokuRunner.Chapter)? {
+        guard
+            let manga = await LocalFileDataManager.shared.fetchLocalSeries().first(where: { $0.title.contains(title) }),
+            let chapter = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key).first
+        else { return nil }
+        return (manga, chapter)
+    }
+
+    private static func open(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter? = nil) {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-_.")
+        let path = [manga.key, chapter?.key].compactMap { $0 }
+            .map { $0.addingPercentEncoding(withAllowedCharacters: allowed) ?? $0 }
+            .joined(separator: "/")
+        if let url = URL(string: "aidoku://local/\(path)\(chapter == nil ? "" : "?action=read")") {
+            UIApplication.shared.appDelegate?.handleUrl(url: url)
+        }
+    }
+
+    /// Webtoon : chapitre traduit à l'avance, lu en défilement, avec une bulle à cheval corrigée.
+    private static func webtoon() async {
+        guard let (manga, chapter) = await find("Webtoon") else { return }
+        let id = ChapterTranslator.id(manga, chapter)
+        let translator = ChapterTranslator.shared
+        let center = TranslationCenter.shared
+        UserDefaults.standard.set("webtoon", forKey: "Reader.readingMode.\(manga.identifier)")
+        open(manga)
+        await pause(3)
+        var start = Date()
+        translator.add(manga, [chapter])
+        _ = await wait(90) { (translator.item(id)?.done ?? 0) >= 2 || translator.item(id) == nil }
+        photo("w0-avance")
+        result["avance"] = await wait(240) {
+            if case .failed(let message) = translator.item(id)?.phase { result["avance-message"] = message }
+            return translator.finished[id] != nil
+        }
+        result["avance-secondes"] = Date().timeIntervalSince(start).rounded()
+        await pause(1)
+        photo("w1-pret")
+        save()
+
+        open(manga, chapter)
+        _ = await wait(20) { isReaderOpen && !(reader?.pages.isEmpty ?? true) }
+        guard let reader, let controller = ReaderTranslationController.active else { return }
+        await pause(2)
+        guard let strip = reader.reader as? ReaderWebtoonViewController else { return }
+        result["webtoon"] = true
+        photo("w2-anglais")
+        func done(_ index: Int) -> Bool {
+            guard let page = reader.pages[safe: index], case .translated = center.state(of: page.translationID) else { return false }
+            return true
+        }
+        start = Date()
+        controller.toggle()
+        result["avance-reprise"] = await wait(25) { done(0) && done(1) && done(2) }
+        result["avance-reprise-secondes"] = Date().timeIntervalSince(start)
+        await pause(2)
+        photo("w3-francais")
+        for step in 1...3 {
+            strip.scrollView.setContentOffset(CGPoint(x: 0, y: strip.scrollView.contentOffset.y + strip.scrollView.bounds.height * 0.9), animated: false)
+            await pause(2)
+            photo("w4-suite-\(step)")
+        }
+        strip.scrollView.setContentOffset(.zero, animated: false)
+        await pause(1.5)
+
+        // correction d'une bulle coupée entre deux images : les deux doivent changer
+        reader.setCurrentPage(1)
+        controller.toggleDialogues()
+        _ = await wait(30) { PageDialoguesModel.current?.phase == .ready }
+        await pause(1.5)
+        if let model = PageDialoguesModel.current, let last = model.bubbles.indices.last {
+            let position = max(0, model.position - 1)
+            let ids = [position - 1, position + 1].compactMap { reader.pages[safe: $0]?.translationID }
+            let before = ids.map { center.revisions[$0] ?? 0 }
+            for index in [0, last] {
+                model.bubbles[index].french = "Phrase corrigée à la main, numéro \(index + 1) !"
+                model.type(model.bubbles[index].id, french: true)
+            }
+            result["couture"] = await wait(30) { ids.map { center.revisions[$0] ?? 0 } != before }
+            await pause(2)
+        }
+        photo("w5-corrige")
+        controller.closeDialogues()
+        await pause(2)
+        photo("w6-ferme")
+        controller.toggle()
+        await pause(1.5)
+        photo("w7-original")
+        reader.close()
+        await pause(2)
+        save()
+    }
+
+    private static func prepareLibrary() async {
         result["nom"] = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? ""
         _ = await SourceManager.shared.getLoadedSources()
         if !SourceManager.shared.store.localSourceInstalled {
             _ = await SourceManager.shared.createCustomSource(.local)
         }
         await LocalFileManager.shared.scanLocalFiles()
-        guard
-            let manga = await LocalFileDataManager.shared.fetchLocalSeries().first,
-            let chapter = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key).first
-        else { return }
-        result["pages"] = await LocalFileManager.shared.fetchPages(mangaId: manga.key, chapterId: chapter.key).count
         await pause(2)
         photo("0-accueil")
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-_.")
-        let path = [manga.key, chapter.key]
-            .map { $0.addingPercentEncoding(withAllowedCharacters: allowed) ?? $0 }
-            .joined(separator: "/")
-        if let url = URL(string: "aidoku://local/\(path)?action=read") {
-            UIApplication.shared.appDelegate?.handleUrl(url: url)
-        }
+    }
+
+    private static func openChapter() async {
+        guard let (manga, chapter) = await find("Essai") else { return }
+        result["pages"] = await LocalFileManager.shared.fetchPages(mangaId: manga.key, chapterId: chapter.key).count
+        open(manga, chapter)
         result["lecteur"] = await wait(20) { isReaderOpen }
         await pause(2)
     }

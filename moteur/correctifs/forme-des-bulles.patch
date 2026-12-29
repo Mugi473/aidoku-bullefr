@@ -1,6 +1,6 @@
 diff -ru a/app.mjs b/app.mjs
 --- a/app.mjs	2026-12-28 21:35:58.722514191 +0100
-+++ b/app.mjs	2026-12-28 21:39:49.140887325 +0100
++++ b/app.mjs	2026-12-29 05:01:24.257755050 +0100
 @@ -166,10 +166,34 @@
  // choix : bulle, puis série, puis police reconnue
  const fontOf = (b, ch) => { const c = b.fsel || series[skey(ch?.serie)]?.font || 'auto'; return c === 'auto' ? [b.font || 'comic', b.ital || 0] : [c, b.ital || 0]; };
@@ -36,17 +36,46 @@ diff -ru a/app.mjs b/app.mjs
    let r; for (let s = max; ; s = Math.max(min, s * .96)) {
      g.font = FONT(s); const W = b.w, sp = g.measureText(' ').width, lines = []; let l = '', lw = 0, wide = 0, cut = false;
      for (let w of words) { let ww = g.measureText(w).width;
-@@ -186,8 +210,8 @@
+@@ -178,6 +202,8 @@
+     if (l) { lines.push(l); wide = Math.max(wide, lw); }
+     r = { s, lines, lh: s * (b.upper ? 1.02 : 1.1) / cz }; const ok = wide <= W + 1 && lines.length * r.lh <= b.h + s * .15; if (ok || s <= min) { r.tight = b.k === 1 && (!ok || s < Math.min(max, ideal) * .66); return r; }
+   } }
++// un webtoon est coupé n'importe où : seule sa largeur compte pour la taille du texte
++const pageW = p => p.ch?.mode === 'w' ? p.w : Math.min(p.w, p.h * .75);
+ async function render(p, cv, fr = true) {
+   const im = await createImageBitmap(p.blob); p.w = cv.width = im.width; p.h = cv.height = im.height; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, p.w, p.h); g.drawImage(im, 0, 0); im.close(); if (!fr) return;
+   for (const b of p.bubbles) { const q = await createImageBitmap(b.patch); g.drawImage(q, b.px, b.py); q.close(); }
+@@ -185,9 +211,9 @@
+   for (const b of p.bubbles) drawText(g, p, b);
  }
  function drawText(g, p, b) { g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; const F = fontOf(b, p.ch), cr = capOf(g, F);
-   const L = layout(g, b, Math.min(p.w, p.h * .75), F); if (!L) { b.tight = false; return null; } b.tight = !!L.tight; g.font = spec(F[0], F[1], L.s); const cx = b.x + b.w / 2, cap = L.s * cr, tot = (L.lines.length - 1) * L.lh + cap; let y = b.y + b.h / 2 - tot / 2 + cap;
+-  const L = layout(g, b, Math.min(p.w, p.h * .75), F); if (!L) { b.tight = false; return null; } b.tight = !!L.tight; g.font = spec(F[0], F[1], L.s); const cx = b.x + b.w / 2, cap = L.s * cr, tot = (L.lines.length - 1) * L.lh + cap; let y = b.y + b.h / 2 - tot / 2 + cap;
 -    y = Math.max(cap + 2, Math.min(y, p.h - tot + cap - 2));
 -    for (const t of L.lines) { const hw = g.measureText(t).width / 2, x = Math.max(hw + 2, Math.min(cx, p.w - hw - 2)); if (b.halo) { g.strokeStyle = b.halo; g.lineWidth = L.s * .22; g.strokeText(t, x, y); } g.fillStyle = g.strokeStyle = b.color; if (F[0] === 'comic' && !b.font) { g.lineWidth = L.s * .035; g.strokeText(t, x, y); } g.fillText(t, x, y); y += L.lh; } return L; }
-+    y = L.cx ? L.y0 : Math.max(cap + 2, Math.min(y, p.h - tot + cap - 2));
++  const L = layout(g, b, pageW(p), F); if (!L) { b.tight = false; return null; } b.tight = !!L.tight; g.font = spec(F[0], F[1], L.s); const cx = b.x + b.w / 2, cap = L.s * cr, tot = (L.lines.length - 1) * L.lh + cap; let y = b.y + b.h / 2 - tot / 2 + cap;
++    y = L.cx ? L.y0 : b.bord ? y : Math.max(cap + 2, Math.min(y, p.h - tot + cap - 2));
 +    for (const t of L.lines) { const hw = g.measureText(t).width / 2, x = Math.max(hw + 2, Math.min(L.cx || cx, p.w - hw - 2)); if (b.halo) { g.strokeStyle = b.halo; g.lineWidth = L.s * .22; g.strokeText(t, x, y); } g.fillStyle = g.strokeStyle = b.color; if (F[0] === 'comic' && !b.font) { g.lineWidth = L.s * .035; g.strokeText(t, x, y); } g.fillText(t, x, y); y += L.lh; } return L; }
  // Une bulle seule sur fond transparent, pour la poser sur un site
  async function piece(p, b) { const q = await createImageBitmap(b.patch), m = b.lineH * 1.5, x = Math.max(0, Math.floor(Math.min(b.px, b.x - m))), y = Math.max(0, Math.floor(Math.min(b.py, b.y - m))), w = Math.ceil(Math.max(b.px + q.width, b.x + b.w + m)) - x, h = Math.ceil(Math.max(b.py + q.height, b.y + b.h + m)) - y, c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.translate(-x, -y); g.drawImage(q, b.px, b.py); q.close(); drawText(g, p, b); return { x, y, w, h, png: c.toDataURL('image/png').split(',')[1] }; }
  let rq = 0, rlock = Promise.resolve();
+@@ -210,7 +236,7 @@
+ const loadWords = async () => { words ??= new Set((await (await fetch('words.txt')).text()).split('\n')); };
+ // Conversion en pieds, pouces... inutile en français : la note et son astérisque disparaissent
+ const dropUnits = p => { const u = p.bubbles.filter(b => b.unit); if (!u.length) return; for (const b of p.bubbles) if (b.unit) b.fr = ''; else if (u.length === 1 && (b.en.match(/\*/g) || []).length === 1) b.fr = b.fr.replace(/\s*\*/g, ''); };
+-function fit(p) { if (p.w) for (const b of p.bubbles) b.tight = !!layout(mc, b, Math.min(p.w, p.h * .75), fontOf(b, p.ch))?.tight; }
++function fit(p) { if (p.w) for (const b of p.bubbles) b.tight = !!layout(mc, b, pageW(p), fontOf(b, p.ch))?.tight; }
+ async function flush(g) {
+   if (!g.length) return; const ens = [], pg = []; g.forEach((p, k) => { p.at = ens.length; for (const b of p.raw || p.bubbles) { ens.push(b.en); pg.push(k + 1); } });
+   let t; try { t = await translate(g[0], ens, undefined, pg); } catch (e) { if (e.halt) { halted = true; for (const p of g) { p.st = p.bubbles.length ? 'ok' : ''; delete p.raw; mark(p); } return; } if (e.split) { const h = g.length >> 1; await flush(g.slice(0, h)); return flush(g.slice(h)); } for (const p of g) { p.st = 'err'; delete p.raw; mark(p); } console.error(e); return; }
+@@ -428,7 +454,7 @@
+ async function translateLive(p, auto) {
+   if (busy) throw Error('attends la fin du travail en cours.'); if (conf.model && !keys[prov()]) { keyDlg(); throw Error('il manque une clé pour ' + NAME[prov()] + '.'); }
+   busy = true; lock(); try { await engines(); claudeOff = relay = null; if (liveCap !== conf.cap) { liveCap = conf.cap; live0 = spent; } budget = live0 + conf.cap; strict = !!auto && !!conf.model;
+-    const b = await createImageBitmap(p.blob), H0 = Math.min(b.height, b.width * 1.45); p.raw = await build(order(await vision.call({ bitmap: b }, [b]), p, H0), []);
++    const b = await createImageBitmap(p.blob), H0 = Math.min(b.height, b.width * 1.45); p.raw = await build(order(p.lire ? await p.lire(b) : await vision.call({ bitmap: b }, [b]), p, H0), []);
+     if (p.areas?.length) p.raw = p.raw.filter(b => { const x = b.x + b.w / 2, y = b.oy + (b.pitch || b.lineH) * (b.lines - 1) / 2 + b.lineH / 2, end = b.oy + (b.pitch || b.lineH) * (b.lines - 1) + b.lineH, m = b.lineH * .4; return p.areas.some(a => x > a.x && x < a.x + a.w && y > a.y && y < a.y + a.h && !(a.top && b.oy - a.y < m) && !(a.bot && a.y + a.h - end < m)); });
+     if (!p.raw.length) { delete p.raw; return MOBILE ? 'Aucun dialogue trouvé. Essaie en zoomant un peu plus, ou un peu moins.' : 'Aucun dialogue trouvé. Agrandis la page sur le site (Ctrl et +) si le texte est petit.'; }
+     const t = await translate(p, p.raw.map(x => x.en)); p.raw.forEach((x, i) => x.fr = t.fr[i]); p.bubbles = p.raw; delete p.raw; dropUnits(p);
 diff -ru a/vision.worker.mjs b/vision.worker.mjs
 --- a/vision.worker.mjs	2026-12-28 21:36:01.189543745 +0100
 +++ b/vision.worker.mjs	2026-12-28 21:39:49.139770291 +0100

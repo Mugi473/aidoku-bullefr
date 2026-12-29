@@ -19,6 +19,7 @@ struct TranslationSettingsView: View {
 
     var body: some View {
         List {
+            ChapterTranslationSection()
             translatorSection
             Section {
                 Button("Scanner le code du PC", systemImage: "qrcode.viewfinder", action: scan)
@@ -99,6 +100,7 @@ struct TranslationSettingsView: View {
                     Button("Effacer", role: .destructive) {
                         Task {
                             await TranslationCenter.shared.store.removeAll()
+                            ChapterTranslator.shared.forgetAll()
                             TranslationCenter.shared.settingsDidChange()
                             size = await TranslationCenter.shared.store.size()
                         }
@@ -123,7 +125,7 @@ struct TranslationSettingsView: View {
             errorMessage = (error as? TranslationError)?.message ?? "Le moteur de traduction n'a pas démarré."
         }
         isLoading = false
-        if ReaderTranslationController.active == nil { TranslationEngine.shared.releaseWhenIdle() }
+        if ReaderTranslationController.active == nil, !ChapterTranslator.shared.isRunning { TranslationEngine.shared.releaseWhenIdle() }
     }
 
     private func choose(_ translator: TranslationEngine.Translator) {

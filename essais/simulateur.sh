@@ -8,15 +8,15 @@ one() { local nom=$1 T RT D C; shift
   read -r T RT < <(python3 essais/choix.py "$@"); [ -n "${T:-}" ] && D=$(xcrun simctl create "essai-$nom" "$T" "$RT")
   [ -n "${D:-}" ] || { echo "$nom : aucun simulateur"; ok=1; return; }; echo "$nom : $T sur $RT"
   xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" >/dev/null; xcrun simctl install "$D" "$APP" || { ok=1; return; }
-  C=$(xcrun simctl get_app_container "$D" $ID data); mkdir -p "$C/Documents/Local/Essai"; cp "essais/Essai 001.cbz" "$C/Documents/Local/Essai/"
+  C=$(xcrun simctl get_app_container "$D" $ID data); mkdir -p "$C/Documents/Local/Essai" "$C/Documents/Local/Webtoon"; cp "essais/Essai 001.cbz" "$C/Documents/Local/Essai/"; cp "essais/Webtoon 001.cbz" "$C/Documents/Local/Webtoon/"
   pc; SIMCTL_CHILD_AIDOKU_FR_CODE="$(code)" SIMCTL_CHILD_AIDOKU_FR_TEST=1 xcrun simctl launch "$D" $ID
-  for _ in $(seq 1 180); do sleep 2; [ -f "$C/Documents/test.json" ] && break
+  for _ in $(seq 1 330); do sleep 2; [ -f "$C/Documents/test.json" ] && break
     [ -f "$C/Documents/couper-le-pc" ] && { kill $A $P; sleep 1; rm "$C/Documents/couper-le-pc"; }; done
   kill $A $P 2>/dev/null; xcrun simctl io "$D" screenshot "out/essais/$nom.png" >/dev/null 2>&1
   for f in "$C"/Documents/vue-*.jpg; do [ -f "$f" ] && cp "$f" "out/essais/$nom-$(basename "$f")"; done
   cat "$C/Documents/test.json" 2>/dev/null > "out/essais/$nom.json" || cp "$C/Documents/encours.json" "out/essais/$nom.json"; cat "out/essais/$nom.json"; echo
   python3 -c "
-import json,sys;d=json.load(open(sys.argv[1]));m=[k for k in('lecteur','traduite','suivantes','reprise','dialogues','corrections','gardee','rouvert','refaite','barre','gemma','panne','secours','fini') if not d.get(k)]
+import json,sys;d=json.load(open(sys.argv[1]));m=[k for k in('avance','webtoon','avance-reprise','couture','lecteur','traduite','suivantes','reprise','dialogues','corrections','gardee','rouvert','refaite','barre','gemma','panne','secours','fini') if not d.get(k)]
 print('manque :',m) if m else print('tout est bon');sys.exit(bool(m))" "out/essais/$nom.json" || { ok=1; xcrun simctl spawn "$D" log show --last 8m --predicate 'process == "Aidoku"' 2>/dev/null | grep -iE "Traduction :|error|fault|crash" | tail -40 > "out/essais/$nom.log"; }
   vm_stat | head -4 > "out/essais/$nom-memoire.txt"; xcrun simctl shutdown "$D"; xcrun simctl delete "$D"; }
 [[ "${2:-tous}" = iphone ]] || one ipad '^iPad Pro .12.9-inch. .5th' '^iPad Pro .*(12.9|13)-inch'

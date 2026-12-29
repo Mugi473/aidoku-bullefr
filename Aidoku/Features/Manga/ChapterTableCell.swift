@@ -17,6 +17,7 @@ struct ChapterTableCell: View {
     let downloadStatus: DownloadStatus
     var downloadProgress: Float?
     let displayMode: ChapterTitleDisplayMode
+    var translationID: String?
 
     var downloaded: Bool {
         downloadStatus == .finished
@@ -60,6 +61,9 @@ struct ChapterTableCell: View {
                 }
             }
             Spacer(minLength: 0)
+            if let translationID {
+                ChapterTranslationBadge(id: translationID)
+            }
             if downloaded {
                 Image(systemName: "arrow.down.circle.fill")
                     .imageScale(.small)

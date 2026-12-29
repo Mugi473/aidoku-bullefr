@@ -36,8 +36,20 @@ final class TranslationCenter {
         /// Plus petit, plus urgent.
         var priority: Int
         var again = false
+        /// Demandée par « Traduire à l'avance » : elle passe après les pages en cours de lecture, et survit au lecteur.
+        var isAhead = false
+        /// Webtoon : images voisines dans le chapitre.
+        var before: Neighbour?
+        var after: Neighbour?
         let load: () async -> Data?
     }
+
+    struct Neighbour {
+        let id: String
+        let load: () async -> Data?
+    }
+
+    private static let aheadPriority = 90
 
     private(set) var states: [String: State] = [:]
     /// Augmente à chaque correction : l'image change alors que le fichier garde son nom.
@@ -46,6 +58,9 @@ final class TranslationCenter {
     private var queue: [Job] = []
     private var worker: Task<Void, Never>?
     private var signatures: [String: String] = [:]
+    /// Webtoon : dernière demande de chaque image, pour reporter une correction dans les voisines.
+    private var webtoonJobs: [String: Job] = [:]
+    private var waiters: [String: [CheckedContinuation<State?, Never>]] = [:]
     /// Change à chaque nouveau réglage : un résultat commencé avant est ignoré.
     private var generation = 0
     /// Choisi quand le traducteur ne répond pas : hors ligne jusqu'à la fermeture du lecteur.
@@ -64,6 +79,7 @@ final class TranslationCenter {
         for job in jobs {
             if let index = queue.firstIndex(where: { $0.id == job.id }) {
                 queue[index].priority = min(queue[index].priority, job.priority)
+                queue[index].isAhead = queue[index].isAhead || job.isAhead
                 continue
             }
             switch states[job.id] {
@@ -81,32 +97,73 @@ final class TranslationCenter {
         start()
     }
 
+    /// Traduit une page demandée à l'avance et attend le résultat. Rien si les réglages ont changé entre-temps.
+    func prepare(_ job: Job) async -> State? {
+        switch states[job.id] {
+            case .translated(let url) where FileManager.default.fileExists(atPath: url.path): return .translated(url)
+            case .empty: return .empty
+            default: break
+        }
+        if let blockingError { return .failed(blockingError) }
+        var job = job
+        job.isAhead = true
+        job.priority = Self.aheadPriority
+        return await withCheckedContinuation { continuation in
+            waiters[job.id, default: []].append(continuation)
+            enqueue([job])
+        }
+    }
+
+    private func answer(_ id: String, _ state: State?) {
+        for waiter in waiters.removeValue(forKey: id) ?? [] { waiter.resume(returning: state) }
+    }
+
+    private func answerAll() {
+        for id in Array(waiters.keys) { answer(id, nil) }
+    }
+
     /// Réordonne la file. Une page sans priorité est abandonnée.
     func reprioritize(_ priority: (Job) -> Int?) {
         queue = queue.compactMap { job in
-            guard let value = priority(job) else {
+            let value = priority(job)
+            var job = job
+            if job.isAhead {
+                job.priority = value.flatMap { $0 < 5 ? $0 : nil } ?? Self.aheadPriority
+                return job
+            }
+            guard let value else {
                 states[job.id] = nil
                 return nil
             }
-            var job = job
             job.priority = value
             return job
         }
     }
 
     func stop() {
-        for job in queue { states[job.id] = nil }
-        queue = []
+        for job in queue where !job.isAhead { states[job.id] = nil }
+        queue = queue.filter(\.isAhead)
+        for index in queue.indices { queue[index].priority = Self.aheadPriority }
+    }
+
+    /// La page demandée à l'avance n'est plus voulue.
+    func cancelAhead() {
+        for job in queue where job.isAhead && job.priority == Self.aheadPriority { states[job.id] = nil }
+        queue = queue.filter { !$0.isAhead || $0.priority != Self.aheadPriority }
+        for index in queue.indices { queue[index].isAhead = false }
+        answerAll()
     }
 
     /// Fin de lecture : la file se vide et le moteur rendra sa mémoire.
     func endSession() {
         stop()
         states = [:]
-        isOffline = false
+        webtoonJobs = [:]
         blockingError = nil
+        guard !ChapterTranslator.shared.isRunning else { return }
+        isOffline = false
         TranslationEngine.shared.releaseWhenIdle()
-        Task { await store.trim() }
+        Task { ChapterTranslator.shared.forget(await store.trim()) }
     }
 
     func retry(offline: Bool) {
@@ -115,6 +172,7 @@ final class TranslationCenter {
         generation += 1
         signatures = [:]
         states = states.filter { if case .failed = $0.value { false } else { true } }
+        answerAll()
         NotificationCenter.default.post(name: .translationDidChange, object: nil)
     }
 
@@ -126,11 +184,16 @@ final class TranslationCenter {
         queue = []
         blockingError = nil
         isOffline = false
+        answerAll()
         NotificationCenter.default.post(name: .translationDidChange, object: nil)
     }
 
     private func set(_ state: State, for id: String) {
         states[id] = state
+        switch state {
+            case .waiting, .running: break
+            default: answer(id, state)
+        }
         NotificationCenter.default.post(name: .translationDidChange, object: id)
     }
 
@@ -140,6 +203,40 @@ final class TranslationCenter {
         let url = try await store.save(image, bubbles: change.bubbles, hash, signature: TranslationStore.correction)
         revisions[id, default: 0] += 1
         set(.translated(url), for: id)
+        if let job = webtoonJobs[id] { await propagate(job, change.bubbles) }
+    }
+
+    /// Une bulle à cheval doit rester la même des deux côtés de la coupure.
+    private func propagate(_ job: Job, _ source: String) async {
+        for (neighbour, isAbove) in [(job.before, false), (job.after, true)] {
+            let edge = "\"bord\":\(isAbove ? 1 : -1)"
+            guard
+                let neighbour, case .translated(let url) = states[neighbour.id],
+                let bubbles = await store.bubbles(beside: url),
+                source.contains(edge) || bubbles.contains("\"bord\":\(isAbove ? -1 : 1)"),
+                let data = await neighbour.load(),
+                let result = try? await TranslationEngine.shared.graft(.init(
+                    data: data,
+                    type: data.imageMimeType,
+                    series: job.series,
+                    chapter: job.chapter,
+                    index: job.index + (isAbove ? 1 : -1),
+                    total: job.total,
+                    mode: job.mode,
+                    offline: false,
+                    again: false
+                ), bubbles: bubbles, from: source, isAbove: isAbove),
+                case .translated(url) = states[neighbour.id],
+                (try? await store.replace(url, with: result.image, bubbles: result.bubbles)) != nil
+            else { continue }
+            revisions[neighbour.id, default: 0] += 1
+            set(.translated(url), for: neighbour.id)
+        }
+    }
+
+    private func neighbour(_ neighbour: Neighbour?) async -> TranslationEngine.Neighbour? {
+        guard let neighbour, let data = await neighbour.load() else { return nil }
+        return .init(data: data, bubbles: await bubbles(for: neighbour.id))
     }
 
     func bubbles(for id: String) async -> String? {
@@ -158,11 +255,12 @@ final class TranslationCenter {
         }
     }
 
-    private func signature(for series: String) async throws -> String {
-        if let known = signatures[series] { return known }
+    private func signature(for series: String, mode: String) async throws -> String {
+        let key = mode == "w" ? "w|" + series : series
+        if let known = signatures[key] { return known }
         let generation = generation
-        let value = try await TranslationEngine.shared.signature(series: series, offline: isOffline)
-        if generation == self.generation { signatures[series] = value }
+        let value = try await TranslationEngine.shared.signature(series: series, mode: mode, offline: isOffline)
+        if generation == self.generation { signatures[key] = value }
         return value
     }
 
@@ -175,15 +273,20 @@ final class TranslationCenter {
             }
             let hash = await Task.detached { SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined() }.value
             hashes[job.id] = hash
+            if job.mode == "w" { webtoonJobs[job.id] = job }
             if job.again {
                 await store.removeCorrection(hash)
             } else {
-                let signature = try await signature(for: job.series)
+                let signature = try await signature(for: job.series, mode: job.mode)
                 if let saved = await store.find(hash, signature: signature) {
                     if generation == self.generation { set(saved.isEmpty ? .empty : .translated(saved.url), for: job.id) }
                     return
                 }
             }
+            let before = await neighbour(job.before)
+            let after = await neighbour(job.after)
+            // une voisine illisible : la page est montrée, mais sera refaite la prochaine fois
+            let isWhole = (job.before == nil) == (before == nil) && (job.after == nil) == (after == nil)
             let output = try await TranslationEngine.shared.translate(.init(
                 data: data,
                 type: data.imageMimeType,
@@ -193,14 +296,17 @@ final class TranslationCenter {
                 total: job.total,
                 mode: job.mode,
                 offline: isOffline,
-                again: job.again
+                again: job.again,
+                before: before,
+                after: after
             ))
             lastTexts = output.texts
             // un résultat partiel est montré, mais sera redemandé la prochaine fois
-            let url = try await store.save(output.image, bubbles: output.bubbles, hash, signature: output.isReliable ? output.signature : "partiel")
+            let url = try await store.save(output.image, bubbles: output.bubbles, hash, signature: output.isReliable && isWhole ? output.signature : "partiel")
             guard generation == self.generation else { return }
             revisions[job.id, default: 0] += 1
             set(output.image == nil ? .empty : .translated(url), for: job.id)
+            if job.again, job.mode == "w", let bubbles = output.bubbles { await propagate(job, bubbles) }
         } catch {
             guard generation == self.generation else { return }
             let failure = error as? TranslationError
@@ -265,6 +371,12 @@ actor TranslationStore {
         return url
     }
 
+    /// Met à jour une page déjà gardée, sans changer son nom.
+    func replace(_ url: URL, with data: Data, bubbles: String) throws {
+        try Data(bubbles.utf8).write(to: url.deletingPathExtension().appendingPathExtension("json"), options: .atomic)
+        try data.write(to: url, options: .atomic)
+    }
+
     private func files() -> [(url: URL, size: Int, date: Date)] {
         let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey]
         let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []
@@ -276,7 +388,9 @@ actor TranslationStore {
 
     func size() -> Int { files().reduce(0) { $0 + $1.size } }
 
-    func trim() {
+    /// Renvoie le nom des pages effacées.
+    func trim() -> Set<String> {
+        var removed: Set<String> = []
         let limit = UserDefaults.standard.object(forKey: Self.limitKey) as? Int ?? Self.defaultLimit
         let files = files().sorted { $0.date < $1.date }
         var total = files.reduce(0) { $0 + $1.size }
@@ -284,7 +398,9 @@ actor TranslationStore {
         for file in files where total > limit * 1_000_000 && !file.url.lastPathComponent.contains("-\(Self.correction).") {
             try? FileManager.default.removeItem(at: file.url)
             total -= file.size
+            removed.insert(file.url.lastPathComponent)
         }
+        return removed
     }
 
     func removeAll() {

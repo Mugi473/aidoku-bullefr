@@ -135,7 +135,7 @@ final class PageTranslation: NSObject {
     }
 
     /// Mêmes réglages d'image que pour la page d'origine.
-    private static func load(_ url: URL, skipProcessing: Bool) async -> UIImage? {
+    static func load(_ url: URL, skipProcessing: Bool) async -> UIImage? {
         let downsample = DownsampleProcessor(width: UIScreen.main.bounds.width)
         return await Task.detached(priority: .userInitiated) { () -> UIImage? in
             guard let data = try? Data(contentsOf: url), var image = UIImage(data: data) else { return nil }

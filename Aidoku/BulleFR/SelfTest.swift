@@ -366,6 +366,11 @@ enum SelfTest {
         result["apple-ia"] = DeviceTranslators.intelligenceProblem ?? "prête"
         result["lignes"] = DeviceTranslators.parse("1. Un\n2) Deux\n\n4: Quatre", count: 4) == [0: "Un", 1: "Deux", 3: "Quatre"]
         center.retry(offline: false)
+        if DeviceTranslators.intelligenceProblem == nil {
+            let bubbles = ["Give me a break!", "I'll sleep on it.", "Over my dead body!"].enumerated().map { ["id": $0.offset, "en": $0.element] as [String: Any] }
+            let request = try? JSONSerialization.data(withJSONObject: ["cmd": "traduire", "model": DeviceTranslators.appleIntelligenceID, "bubbles": bubbles])
+            result["apple-ia-reponse"] = await DeviceTranslators.answer(request.flatMap { String(data: $0, encoding: .utf8) } ?? "")
+        }
         if (try? await engine.select(DeviceTranslators.appleID)) == true {
             center.settingsDidChange()
             result["apple-page"] = await wait(90) { done(0) || center.blockingError != nil }
@@ -458,6 +463,11 @@ enum SelfTest {
         let again = await find("Essai")?.chapter.key
         let count = try? await LocalFileManager.shared.fetchPages(mangaId: essai.key, chapterId: chapter.key).count
         result["nuage-relu"] = again == chapter.key && count == 3
+        result["nuage-detail"] = [
+            "avant \(essai.key) \(chapter.key)", "après \(await find("Essai")?.manga.key ?? "-") \(again ?? "-")", "pages \(count ?? -1)",
+            "chemin \(await LocalFileDataManager.shared.fetchChapterArchivePath(mangaId: essai.key, chapterId: chapter.key) ?? "-")",
+            "chapitres \(await LocalFileDataManager.shared.fetchChapters(mangaId: essai.key).map(\.key))"
+        ]
         let own = (try? FileManager.default.contentsOfDirectory(atPath: progress.path)) ?? []
         result["nuage-fichiers"] = own.filter { $0.hasPrefix("avance-") }.count == 2 && own.filter { $0.hasPrefix("bibliotheque-") }.count == 2
         result["nuage-bibliotheque"] = await inLibrary(cloudManga, category: "Essais")

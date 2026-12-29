@@ -130,6 +130,12 @@ actor CloudFolder {
             .map { try read(folder.appendingPathComponent($0)) { try Data(contentsOf: $0) } }
     }
 
+    /// Dernier fichier écrit par cet appareil.
+    func ownFile(_ kind: String) -> Data? {
+        guard let url = try? progressFolderURL().appendingPathComponent("\(kind)-\(CloudSync.device).json") else { return nil }
+        return try? read(url) { try Data(contentsOf: $0) }
+    }
+
     func saveDeviceFile(_ kind: String, _ data: Data) throws {
         let folder = try progressFolderURL()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -153,6 +159,14 @@ actor CloudFolder {
             if !comics.isEmpty { result[name] = Set(comics) }
         }
         return result
+    }
+
+    /// CBZ d'une série en ce moment. Rien si le dossier n'est pas accessible.
+    func archives(in series: String) -> Set<String>? {
+        guard let folder = try? folder() else { return nil }
+        let url = folder.appendingPathComponent(series, isDirectory: true)
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return (try? names(in: url)).map { Set($0.filter { LocalFileManager.allowedFileExtensions.contains($0.pathExtension().lowercased()) }) }
     }
 
     /// Couverture rangée à côté des CBZ, s'il y en a une.
@@ -412,7 +426,11 @@ final class CloudSync: ObservableObject {
             let others = try await CloudFolder.pages.deviceFiles("avance")
             let decoder = JSONDecoder()
             // un fichier abîmé ou d'une version future est ignoré
-            let records = others.compactMap { try? decoder.decode(File.self, from: $0) }.flatMap(\.records)
+            var records = others.compactMap { try? decoder.decode(File.self, from: $0) }.flatMap(\.records)
+            // un CBZ retiré puis remis change d'identifiant : son avance se retrouve par son nom
+            if let data = await CloudFolder.pages.ownFile("avance"), let own = try? decoder.decode(File.self, from: data) {
+                records += own.records.filter { $0.source == LocalSourceRunner.sourceKey && $0.removed != true }
+            }
             let removed = Self.removed
             let files = await Self.localFiles()
             let result = await CoreDataManager.shared.container.performBackgroundTask { context in

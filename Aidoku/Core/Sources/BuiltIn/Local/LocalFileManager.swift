@@ -693,12 +693,16 @@ extension LocalFileManager {
                 } else {
                     // add missing chapters
                     let cbzFileNames = Set(cbzFiles.map { $0.lastPathComponent })
+                    // listed after the local files: an archive being moved to the cloud is copied, then removed,
+                    // so it's always seen on one side or the other
+                    let cloudFolder = cloud?[mangaId]?.key ?? mangaId
+                    let cloudFiles = cloud == nil ? nil : await CloudFolder.shared.archives(in: cloudFolder)
 
                     let dbChapterFileNames = await LocalFileDataManager.shared.removeMissingChapters(
                         mangaId: mangaId,
                         availableChapters: cbzFileNames,
-                        cloudFolder: cloud?[mangaId]?.key ?? mangaId,
-                        cloudChapters: cloud.map { $0[mangaId]?.value ?? [] }
+                        cloudFolder: cloudFolder,
+                        cloudChapters: cloudFiles
                     )
 
                     // add chapters for new cbz files
@@ -775,6 +779,8 @@ extension LocalFileManager {
 
     /// The archive was copied to the cloud folder: the local one is removed, and the chapter keeps its history.
     func replaceWithCloudFile(_ url: URL, path: String, by cloudPath: String) async {
+        // a scan in progress works with an older list of files
+        await scanTask?.value
         suppressFileEvents = true
         defer { suppressFileEvents = false }
         guard await LocalFileDataManager.shared.move(path, to: cloudPath) else { return }

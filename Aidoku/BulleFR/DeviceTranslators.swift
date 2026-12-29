@@ -36,12 +36,10 @@ enum DeviceTranslators {
     private static let french = Locale.Language(identifier: "fr")
 
     /// Traducteurs utilisables maintenant, ou après un simple téléchargement proposé par iOS.
-    static var available: [String] {
+    static func available() async -> [String] {
         var list: [String] = []
-        if #available(iOS 26.0, *) {
-            list.append(appleID)
-            if intelligenceProblem == nil { list.append(appleIntelligenceID) }
-        }
+        if await appleStatus() != .unavailable { list.append(appleID) }
+        if intelligenceProblem == nil { list.append(appleIntelligenceID) }
         return list + LocalModel.allCases.filter { LocalModelStore.shared.isInstalled($0) }.map(\.rawValue)
     }
 
@@ -70,7 +68,7 @@ enum DeviceTranslators {
         guard let request = try? JSONDecoder().decode(Request.self, from: Data(text.utf8)) else {
             return encode(["kind": "moteur", "msg": "Demande illisible."])
         }
-        if request.cmd == "liste" { return encode(["modeles": available]) }
+        if request.cmd == "liste" { return encode(["modeles": await available()]) }
         do {
             let result = try await translate(request)
             return encode([

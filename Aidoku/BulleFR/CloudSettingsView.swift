@@ -20,7 +20,10 @@ struct CloudSettingsView: View {
                 if let name = CloudFolder.name {
                     LabeledContent("Dossier", value: name)
                     LabeledContent("État") {
-                        Label(sync.status.title, systemImage: sync.status.symbol)
+                        HStack(spacing: 6) {
+                            Image(systemName: sync.status.symbol).accessibilityHidden(true)
+                            Text(sync.status.title)
+                        }
                     }
                     if let date = sync.lastDate {
                         LabeledContent("Dernière synchro", value: date.formatted(date: .abbreviated, time: .shortened))

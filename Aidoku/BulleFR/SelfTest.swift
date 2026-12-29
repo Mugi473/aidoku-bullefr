@@ -396,14 +396,17 @@ enum SelfTest {
         let series = folder.appendingPathComponent("Série du nuage", isDirectory: true)
         let progress = folder.appendingPathComponent("Yomibulle", isDirectory: true)
         for url in [series, progress] { try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
-        let source = documents.appendingPathComponent("Local/Essai/Essai 001.cbz")
+        // l'essai a pu trouver « Essai » ou « Mon Essai »
+        guard let path = await LocalFileDataManager.shared.fetchChapterArchivePath(mangaId: essai.key, chapterId: chapter.key) else { return }
+        let name = path.lastPathComponent()
+        let source = documents.appendingPathComponent(path)
         try? FileManager.default.copyItem(at: source, to: series.appendingPathComponent("Chapitre 007.cbz"))
         let date = Date().addingTimeInterval(60).timeIntervalSinceReferenceDate
         func record(_ manga: String, _ chapter: String, _ page: Int) -> [String: Any] {
             ["source": "local", "manga": manga, "chapter": chapter, "page": page, "total": 3, "date": date, "completed": false]
         }
         let other: [String: Any] = ["version": 1, "device": "autre", "records": [
-            record("Essai", "Essai 001.cbz", 2), record("Série du nuage".normalized, "Chapitre 007.cbz", 3)
+            record(essai.key, name, 2), record("Série du nuage".normalized, "Chapitre 007.cbz", 3)
         ]]
         try? JSONSerialization.data(withJSONObject: other).write(to: progress.appendingPathComponent("avance-autre.json"))
 
@@ -431,7 +434,7 @@ enum SelfTest {
         // l'autre appareil a lu « après » (date dans le futur) : sa lecture revient, ce qui est voulu
         await sync.uploadLocalFiles()
         result["nuage-envoi"] = sync.uploadMessage ?? ""
-        result["nuage-place"] = !source.exists && folder.appendingPathComponent("Essai/Essai 001.cbz").exists
+        result["nuage-place"] = !source.exists && folder.appendingPathComponent("\(essai.key)/\(name)").exists
         await LocalFileManager.shared.scanLocalFiles()
         let again = await find("Essai")?.chapter.key
         let count = try? await LocalFileManager.shared.fetchPages(mangaId: essai.key, chapterId: chapter.key).count

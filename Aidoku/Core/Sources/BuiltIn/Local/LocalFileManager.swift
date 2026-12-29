@@ -16,6 +16,7 @@ actor LocalFileManager {
 
     private var lastScanTime = Date.distantPast
     private var scanTask: Task<Void, Never>?
+    private var needsRescan = false
 
     static let allowedFileExtensions = Set(["cbz", "zip"])
     static let allowedImageExtensions = Set(["jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "jxl"])
@@ -632,99 +633,106 @@ extension LocalFileManager {
 
         // ensure only one scan is running at a time
         guard scanTask == nil else {
+            // files may have changed since it started: it runs once more before it ends
+            needsRescan = true
             await scanTask?.value
             return
         }
 
         scanTask = Task {
-            let fileManager = FileManager.default
-            let documentsDir = fileManager.documentDirectory
-            let localFolder = documentsDir.appendingPathComponent("Local", isDirectory: true)
-            localFolder.createDirectory()
-
-            // series kept in the cloud folder have a local folder too, that only holds their cover
-            let cloudSeries = await CloudFolder.shared.series()
-            let cloud = cloudSeries.map { series in
-                Dictionary(series.map { ($0.key.normalized, $0) }) { first, _ in first }
-            }
-            if let cloud {
-                for id in cloud.keys { localFolder.appendingPathComponent(id, isDirectory: true).createDirectory() }
-                for folder in localFolder.contents where folder.isDirectory && cloud[folder.lastPathComponent.normalized] == nil {
-                    let hasArchive = folder.contents.contains { Self.allowedFileExtensions.contains($0.pathExtension.lowercased()) }
-                    let marker = folder.appendingPathComponent(".nuage")
-                    // the series was removed from the cloud folder
-                    if !hasArchive, marker.exists { try? fileManager.removeItem(at: folder) }
-                }
-            }
-
-            // get all manga folders
-            let mangaFolders = localFolder.contents.filter { $0.isDirectory }
-
-            let (toRemove, toAdd) = await LocalFileDataManager.shared.findMangaDiskChanges(mangaFolders: mangaFolders)
-
-            // remove manga from db that no longer exist on disk
-            for mangaId in toRemove {
-                await removeManga(with: mangaId)
-            }
-
-            // for each manga folder, ensure chapters in db match local files
-            for folder in mangaFolders {
-                let mangaId = folder.lastPathComponent.normalized
-
-                // find cbz files in this folder
-                let cbzFiles = folder.contents
-                    .filter {
-                        Self.allowedFileExtensions.contains($0.pathExtension.lowercased())
-                    }
-                    .sorted {
-                        $0.path.localizedStandardCompare($1.path) == .orderedAscending
-                    }
-
-                // add manga to db that exist on disk but not in db yet
-                if toAdd.contains(mangaId) {
-                    // add cbz files as chapters
-                    for cbzFile in cbzFiles {
-                        do {
-                            try await uploadFile(from: cbzFile, skipUpload: true, mangaId: mangaId)
-                        } catch {
-                            LogManager.logger.error("Failed to process file \(cbzFile.lastPathComponent) for new manga \(mangaId): \(error)")
-                        }
-                    }
-                } else {
-                    // add missing chapters
-                    let cbzFileNames = Set(cbzFiles.map { $0.lastPathComponent })
-                    // listed after the local files: an archive being moved to the cloud is copied, then removed,
-                    // so it's always seen on one side or the other
-                    let cloudFolder = cloud?[mangaId]?.key ?? mangaId
-                    let cloudFiles = cloud == nil ? nil : await CloudFolder.shared.archives(in: cloudFolder)
-
-                    let dbChapterFileNames = await LocalFileDataManager.shared.removeMissingChapters(
-                        mangaId: mangaId,
-                        availableChapters: cbzFileNames,
-                        cloudFolder: cloudFolder,
-                        cloudChapters: cloudFiles
-                    )
-
-                    // add chapters for new cbz files
-                    let chaptersToAdd = cbzFiles.filter { !dbChapterFileNames.contains($0.lastPathComponent) }
-                    for cbzFile in chaptersToAdd {
-                        do {
-                            try await uploadFile(from: cbzFile, skipUpload: true, mangaId: mangaId)
-                        } catch {
-                            LogManager.logger.error("Failed to process file \(cbzFile.lastPathComponent) for manga \(mangaId): \(error)")
-                        }
-                    }
-                }
-            }
-
-            for (mangaId, series) in cloud ?? [:] {
-                await addCloudChapters(mangaId: mangaId, folder: series.key, files: series.value)
-            }
-
-            // clear running task (complete)
+            repeat {
+                needsRescan = false
+                await scanOnce()
+            } while needsRescan
             scanTask = nil
         }
         await scanTask?.value
+    }
+
+    private func scanOnce() async {
+        let fileManager = FileManager.default
+        let documentsDir = fileManager.documentDirectory
+        let localFolder = documentsDir.appendingPathComponent("Local", isDirectory: true)
+        localFolder.createDirectory()
+
+        // series kept in the cloud folder have a local folder too, that only holds their cover
+        let cloudSeries = await CloudFolder.shared.series()
+        let cloud = cloudSeries.map { series in
+            Dictionary(series.map { ($0.key.normalized, $0) }) { first, _ in first }
+        }
+        if let cloud {
+            for id in cloud.keys { localFolder.appendingPathComponent(id, isDirectory: true).createDirectory() }
+            for folder in localFolder.contents where folder.isDirectory && cloud[folder.lastPathComponent.normalized] == nil {
+                let hasArchive = folder.contents.contains { Self.allowedFileExtensions.contains($0.pathExtension.lowercased()) }
+                let marker = folder.appendingPathComponent(".nuage")
+                // the series was removed from the cloud folder
+                if !hasArchive, marker.exists { try? fileManager.removeItem(at: folder) }
+            }
+        }
+
+        // get all manga folders
+        let mangaFolders = localFolder.contents.filter { $0.isDirectory }
+
+        let (toRemove, toAdd) = await LocalFileDataManager.shared.findMangaDiskChanges(mangaFolders: mangaFolders)
+
+        // remove manga from db that no longer exist on disk
+        for mangaId in toRemove {
+            await removeManga(with: mangaId)
+        }
+
+        // for each manga folder, ensure chapters in db match local files
+        for folder in mangaFolders {
+            let mangaId = folder.lastPathComponent.normalized
+
+            // find cbz files in this folder
+            let cbzFiles = folder.contents
+                .filter {
+                    Self.allowedFileExtensions.contains($0.pathExtension.lowercased())
+                }
+                .sorted {
+                    $0.path.localizedStandardCompare($1.path) == .orderedAscending
+                }
+
+            // add manga to db that exist on disk but not in db yet
+            if toAdd.contains(mangaId) {
+                // add cbz files as chapters
+                for cbzFile in cbzFiles {
+                    do {
+                        try await uploadFile(from: cbzFile, skipUpload: true, mangaId: mangaId)
+                    } catch {
+                        LogManager.logger.error("Failed to process file \(cbzFile.lastPathComponent) for new manga \(mangaId): \(error)")
+                    }
+                }
+            } else {
+                // add missing chapters
+                let cbzFileNames = Set(cbzFiles.map { $0.lastPathComponent })
+                // listed after the local files: an archive being moved to the cloud is copied, then removed,
+                // so it's always seen on one side or the other
+                let cloudFolder = cloud?[mangaId]?.key ?? mangaId
+                let cloudFiles = cloud == nil ? nil : await CloudFolder.shared.archives(in: cloudFolder)
+
+                let dbChapterFileNames = await LocalFileDataManager.shared.removeMissingChapters(
+                    mangaId: mangaId,
+                    availableChapters: cbzFileNames,
+                    cloudFolder: cloudFolder,
+                    cloudChapters: cloudFiles
+                )
+
+                // add chapters for new cbz files
+                let chaptersToAdd = cbzFiles.filter { !dbChapterFileNames.contains($0.lastPathComponent) }
+                for cbzFile in chaptersToAdd {
+                    do {
+                        try await uploadFile(from: cbzFile, skipUpload: true, mangaId: mangaId)
+                    } catch {
+                        LogManager.logger.error("Failed to process file \(cbzFile.lastPathComponent) for manga \(mangaId): \(error)")
+                    }
+                }
+            }
+        }
+
+        for (mangaId, series) in cloud ?? [:] {
+            await addCloudChapters(mangaId: mangaId, folder: series.key, files: series.value)
+        }
     }
 }
 

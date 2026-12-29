@@ -30,6 +30,8 @@ enum DeviceTranslators {
         var vary: Bool?
     }
 
+    /// Dernière erreur de l'IA d'Apple, pour l'essai automatique.
+    private(set) static var intelligenceError = ""
     static let appleID = "apple"
     static let appleIntelligenceID = "apple-ia"
     private static let english = Locale.Language(identifier: "en")
@@ -179,7 +181,10 @@ enum DeviceTranslators {
         } catch {
             // refus du modèle : le traducteur d'Apple prend le relais pour ces bulles
             LogManager.logger.info("IA d'Apple : \(error)")
-            return ""
+            let text = "\(error)"
+            intelligenceError = text
+            if ["guardrail", "refus", "sensitive"].contains(where: text.lowercased().contains) { return "" }
+            throw TranslationFailure(kind: "local", message: "L'IA d'Apple n'a pas répondu. Vérifie qu'Apple Intelligence est bien activé, en français.")
         }
         #else
         return ""

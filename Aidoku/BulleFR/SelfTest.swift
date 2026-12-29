@@ -318,6 +318,17 @@ enum SelfTest {
         }
         photo("4-liaison")
         await dismiss()
+        if let state = try? await TranslationEngine.shared.translators(), state.selected.isEmpty {
+            // Mac surchargé : la première recherche du PC a pu échouer
+            result["liaison-reprise"] = true
+            reader.present(TranslationDialogViewController(.computer) { center.settingsDidChange() }, animated: true)
+            await pause(8)
+            await dismiss()
+            if let gemma = try? await TranslationEngine.shared.translators().list.first(where: { $0.id.hasPrefix("pc:") }) {
+                _ = try? await TranslationEngine.shared.select(gemma.id)
+                center.settingsDidChange()
+            }
+        }
         result["gemma"] = await wait(60) { done(0) && center.lastTexts.contains { $0.last?.contains("Pour de vrai") == true } }
         result["gemma-texte"] = center.lastTexts
         await pause(1.5)
@@ -370,6 +381,7 @@ enum SelfTest {
             let bubbles = ["Give me a break!", "I'll sleep on it.", "Over my dead body!"].enumerated().map { ["id": $0.offset, "en": $0.element] as [String: Any] }
             let request = try? JSONSerialization.data(withJSONObject: ["cmd": "traduire", "model": DeviceTranslators.appleIntelligenceID, "bubbles": bubbles])
             result["apple-ia-reponse"] = await DeviceTranslators.answer(request.flatMap { String(data: $0, encoding: .utf8) } ?? "")
+            result["apple-ia-erreur"] = DeviceTranslators.intelligenceError
         }
         if (try? await engine.select(DeviceTranslators.appleID)) == true {
             center.settingsDidChange()

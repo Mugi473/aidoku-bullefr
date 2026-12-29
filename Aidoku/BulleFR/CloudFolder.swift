@@ -572,6 +572,7 @@ final class CloudSync: ObservableObject {
             }
             upload = (index + 1, files.count)
         }
+        await LocalFileManager.shared.scanLocalFiles()
         UIApplication.shared.isIdleTimerDisabled = ChapterTranslator.shared.isRunning
         upload = nil
         uploadMessage = problems.first ?? "Tout est dans iCloud. L'envoi se termine en arrière-plan."

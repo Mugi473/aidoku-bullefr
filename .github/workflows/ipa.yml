@@ -11,7 +11,7 @@ concurrency: { group: "ipa-${{ inputs.machine }}", cancel-in-progress: true }
 jobs:
   ipa:
     runs-on: ${{ inputs.machine }}
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

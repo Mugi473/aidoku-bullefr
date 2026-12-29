@@ -14,7 +14,11 @@ enum NativeVision {
     private static let side = 1024
     private static let lineHeight = 48
     private static let widths = [320, 960]
-    private static let lock = NSLock()
+    private static let loadLock = NSLock()
+    /// Un verrou par modèle : une page peut chercher ses bulles pendant qu'une autre lit les siennes.
+    private static let detectorLock = NSLock()
+    private static let readerLock = NSLock()
+    private static let noteLock = NSLock()
     private static var detector: MLModel?
     /// Pour l'essai automatique.
     private(set) static var calls = 0
@@ -42,10 +46,8 @@ enum NativeVision {
     }
 
     private static func answer(_ kind: Int, _ input: UnsafeBufferPointer<UInt8>) -> Data? {
-        lock.lock()
-        defer { lock.unlock() }
         do {
-            if kind > 0 { calls += 1 }
+            if kind > 0 { noteLock.withLock { calls += 1 } }
             switch kind {
                 case 0:
                     try loadModels()
@@ -55,7 +57,7 @@ enum NativeVision {
                 default: return nil
             }
         } catch {
-            failures = failures.suffix(4) + ["\(error)"]
+            noteLock.withLock { failures = failures.suffix(4) + ["\(error)"] }
             LogManager.logger.error("Lecture native des bulles : \(error)")
             return nil
         }
@@ -78,6 +80,8 @@ enum NativeVision {
     }
 
     private static func loadModels() throws {
+        loadLock.lock()
+        defer { loadLock.unlock() }
         if detector == nil { detector = try load("Detecteur") }
         for width in widths where readers[width] == nil { readers[width] = try load("Lecteur\(width)") }
     }
@@ -119,7 +123,7 @@ enum NativeVision {
                 fill(base + channel * count, from: pixels + channel, count: count, scale: 1 / 255, offset: 0)
             }
         }
-        let output = try run(detector, "images", array)
+        let output = try detectorLock.withLock { try run(detector, "images", array) }
         let blocks = try values(output, "blocs")
         var mask = try values(output, "masque")
         guard mask.count == count, blocks.count % 7 == 0 else { throw Failure("résultat de taille inattendue") }
@@ -159,14 +163,14 @@ enum NativeVision {
         }
         let lines = try number(at: 0)
         var offset = 4
-        var result: [Float] = []
+        var inputs: [(width: Int, provider: MLFeatureProvider)] = []
         for _ in 0..<lines {
             let width = try number(at: offset)
             offset += 4
             let size = width * lineHeight * 4
             guard
                 size > 0, offset + size <= input.count,
-                let modelWidth = widths.first(where: { $0 >= width }), let model = readers[modelWidth]
+                let modelWidth = widths.first(where: { $0 >= width })
             else { throw Failure("ligne de taille inattendue") }
             let array = try MLMultiArray(shape: [1, 3, NSNumber(value: lineHeight), NSNumber(value: modelWidth)], dataType: .float32)
             array.withUnsafeMutableBytes { bytes, _ in
@@ -186,7 +190,23 @@ enum NativeVision {
                 }
             }
             offset += size
-            let output = try run(model, "x", array)
+            inputs.append((modelWidth, try MLDictionaryFeatureProvider(dictionary: ["x": array])))
+        }
+
+        // les lignes de même largeur partent ensemble : la puce les enchaîne sans attendre
+        var outputs = [MLFeatureProvider?](repeating: nil, count: inputs.count)
+        for width in widths {
+            let positions = inputs.indices.filter { inputs[$0].width == width }
+            guard !positions.isEmpty else { continue }
+            guard let model = readers[width] else { throw Failure("modèle absent") }
+            let batch = MLArrayBatchProvider(array: positions.map { inputs[$0].provider })
+            let answers = try readerLock.withLock { try model.predictions(fromBatch: batch) }
+            for (index, position) in positions.enumerated() { outputs[position] = answers.features(at: index) }
+        }
+
+        var result: [Float] = []
+        for output in outputs {
+            guard let output else { throw Failure("ligne sans réponse") }
             let ranks = try values(output, "rang")
             let confidences = try values(output, "confiance")
             let highest = try values(output, "maximum")

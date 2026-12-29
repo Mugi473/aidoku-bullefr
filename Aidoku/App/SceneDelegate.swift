@@ -71,6 +71,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidBecomeActive(_ scene: UIScene) {
         contentHideView.removeFromSuperview()
+        CloudSync.shared.appDidOpen()
 
         Task {
             await YearInReviewManager.shared.generateIfAvailable()
@@ -78,6 +79,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        CloudSync.shared.appDidClose()
         if AppSettings.general.incognitoMode.get() {
             (scene as? UIWindowScene)?.windows.first?.addSubview(contentHideView)
         }

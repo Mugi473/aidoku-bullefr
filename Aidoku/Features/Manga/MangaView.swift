@@ -627,6 +627,10 @@ extension MangaView {
             rightNavbarButton
         }
 
+        ToolbarItemGroup(placement: .topBarLeading) {
+            if editMode == .inactive { YomibulleBarButtons() }
+        }
+
         ToolbarItem(placement: .topBarLeading) {
             if editMode == .active {
                 // the downloaded chapters section is selectable too, so it has to be counted here

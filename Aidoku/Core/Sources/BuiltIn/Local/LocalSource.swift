@@ -65,7 +65,7 @@ final class LocalSourceRunner: AidokuRunner.Runner {
     }
 
     func getPageList(manga: AidokuRunner.Manga, chapter: AidokuRunner.Chapter) async throws -> [AidokuRunner.Page] {
-        await LocalFileManager.shared.fetchPages(mangaId: manga.key, chapterId: chapter.key)
+        try await LocalFileManager.shared.fetchPages(mangaId: manga.key, chapterId: chapter.key)
     }
 
     func getMangaList(listing: AidokuRunner.Listing, page: Int) async throws -> AidokuRunner.MangaPageResult {

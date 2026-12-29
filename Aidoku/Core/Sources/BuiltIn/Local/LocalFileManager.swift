@@ -121,10 +121,17 @@ extension LocalFileManager {
 
 extension LocalFileManager {
     // fetch pages for a chapter from file system
-    func fetchPages(mangaId: String, chapterId: String) async -> [AidokuRunner.Page] {
+    func fetchPages(mangaId: String, chapterId: String) async throws -> [AidokuRunner.Page] {
         guard let cbzPath = await LocalFileDataManager.shared.fetchChapterArchivePath(mangaId: mangaId, chapterId: chapterId)
         else { return [] }
 
+        if cbzPath.hasPrefix(CloudFolder.prefix) {
+            // kept in the cloud folder: downloaded for the time it's being read
+            let archiveURL = try await CloudFolder.shared.file(cbzPath)
+            let pages = readPages(from: archiveURL)
+            await addMissingCover(mangaId: mangaId, pages: pages)
+            return pages
+        }
         let documentsDir = FileManager.default.documentDirectory
         let archiveURL = documentsDir.appendingPathComponent(cbzPath)
         return readPages(from: archiveURL)
@@ -633,6 +640,21 @@ extension LocalFileManager {
             let localFolder = documentsDir.appendingPathComponent("Local", isDirectory: true)
             localFolder.createDirectory()
 
+            // series kept in the cloud folder have a local folder too, that only holds their cover
+            let cloudSeries = await CloudFolder.shared.series()
+            let cloud = cloudSeries.map { series in
+                Dictionary(series.map { ($0.key.normalized, $0) }) { first, _ in first }
+            }
+            if let cloud {
+                for id in cloud.keys { localFolder.appendingPathComponent(id, isDirectory: true).createDirectory() }
+                for folder in localFolder.contents where folder.isDirectory && cloud[folder.lastPathComponent.normalized] == nil {
+                    let hasArchive = folder.contents.contains { Self.allowedFileExtensions.contains($0.pathExtension.lowercased()) }
+                    let marker = folder.appendingPathComponent(".nuage")
+                    // the series was removed from the cloud folder
+                    if !hasArchive, marker.exists { try? fileManager.removeItem(at: folder) }
+                }
+            }
+
             // get all manga folders
             let mangaFolders = localFolder.contents.filter { $0.isDirectory }
 
@@ -672,7 +694,9 @@ extension LocalFileManager {
 
                     let dbChapterFileNames = await LocalFileDataManager.shared.removeMissingChapters(
                         mangaId: mangaId,
-                        availableChapters: cbzFileNames
+                        availableChapters: cbzFileNames,
+                        cloudFolder: cloud?[mangaId]?.key ?? mangaId,
+                        cloudChapters: cloud.map { $0[mangaId]?.value ?? [] }
                     )
 
                     // add chapters for new cbz files
@@ -687,10 +711,73 @@ extension LocalFileManager {
                 }
             }
 
+            for (mangaId, series) in cloud ?? [:] {
+                await addCloudChapters(mangaId: mangaId, folder: series.key, files: series.value)
+            }
+
             // clear running task (complete)
             scanTask = nil
         }
         await scanTask?.value
+    }
+}
+
+// MARK: Cloud Files
+extension LocalFileManager {
+    /// Adds the chapters that are only in the cloud folder, without downloading them.
+    private func addCloudChapters(mangaId: String, folder: String, files: Set<String>) async {
+        let known = await LocalFileDataManager.shared.archiveNames(mangaId: mangaId)
+        let missing = files.subtracting(known).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        guard !missing.isEmpty else { return }
+
+        let mangaFolder = FileManager.default.documentDirectory
+            .appendingPathComponent("Local", isDirectory: true)
+            .appendingPathComponent(mangaId, isDirectory: true)
+        try? Data().write(to: mangaFolder.appendingPathComponent(".nuage"))
+        if await !LocalFileDataManager.shared.hasSeries(id: mangaId) {
+            let coverURL = mangaFolder.appendingPathComponent("cover.jpg")
+            if !coverURL.exists, let cover = await CloudFolder.shared.cover(of: folder) { try? cover.write(to: coverURL) }
+            await LocalFileDataManager.shared.createManga(
+                url: mangaFolder,
+                id: mangaId,
+                title: folder,
+                cover: coverURL.exists ? coverURL.toAidokuImageUrl()?.absoluteString : nil
+            )
+        }
+        for file in missing {
+            let volume = LocalFileNameParser.getMangaVolumeNumber(from: file)
+            let chapter = LocalFileNameParser.getMangaChapterNumber(from: file)
+            await LocalFileDataManager.shared.createChapter(
+                mangaId: mangaId,
+                url: FileManager.default.documentDirectory.appendingPathComponent("\(CloudFolder.prefix)\(folder)/\(file)"),
+                id: UUID().uuidString,
+                title: file.removingExtension(),
+                volume: volume,
+                chapter: chapter
+            )
+        }
+    }
+
+    /// The first page read becomes the cover of a series that has none.
+    private func addMissingCover(mangaId: String, pages: [AidokuRunner.Page]) async {
+        guard
+            let manga = await LocalFileDataManager.shared.fetchLocalSeries(id: mangaId), manga.cover == nil,
+            case .zipFile(let url, let filePath) = pages.first?.content,
+            let archive = try? Archive(url: url, accessMode: .read), let entry = archive[filePath]
+        else { return }
+        var data = Data()
+        _ = try? archive.extract(entry) { data.append($0) }
+        guard let image = PlatformImage(data: data) else { return }
+        _ = await setCover(for: mangaId, image: image)
+    }
+
+    /// The archive was copied to the cloud folder: the local one is removed, and the chapter keeps its history.
+    func replaceWithCloudFile(_ url: URL, path: String, by cloudPath: String) async {
+        suppressFileEvents = true
+        defer { suppressFileEvents = false }
+        guard await LocalFileDataManager.shared.move(path, to: cloudPath) else { return }
+        try? Data().write(to: url.deletingLastPathComponent().appendingPathComponent(".nuage"))
+        try? FileManager.default.removeItem(at: url)
     }
 }
 

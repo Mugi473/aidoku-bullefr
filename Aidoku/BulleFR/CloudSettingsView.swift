@@ -1,0 +1,190 @@
+//
+//  CloudSettingsView.swift
+//  Yomibulle
+//
+//  Réglages de la synchronisation, et boutons « Synchronisation » et « Traduction » toujours visibles.
+//
+
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct CloudSettingsView: View {
+    @ObservedObject private var sync = CloudSync.shared
+    @State private var isChoosing = false
+    @State private var confirmsUpload = false
+    @State private var confirmsForget = false
+
+    var body: some View {
+        List {
+            Section {
+                if let name = CloudFolder.name {
+                    LabeledContent("Dossier", value: name)
+                    LabeledContent("État") {
+                        Label(sync.status.title, systemImage: sync.status.symbol)
+                    }
+                    if let date = sync.lastDate {
+                        LabeledContent("Dernière synchro", value: date.formatted(date: .abbreviated, time: .shortened))
+                    }
+                    Button("Synchroniser maintenant", systemImage: "arrow.triangle.2.circlepath") { Task { await sync.sync() } }
+                        .disabled(sync.status == .running)
+                    Button("Changer de dossier", systemImage: "folder") { isChoosing = true }
+                } else {
+                    Button("Choisir un dossier iCloud Drive", systemImage: "folder.badge.plus") { isChoosing = true }
+                }
+            } footer: {
+                Text("Choisis le même dossier sur l'iPad et l'iPhone. L'avance de lecture se synchronise à l'ouverture de l'app et peu après chaque lecture. iCloud peut mettre un moment à la transmettre à l'autre appareil.")
+            }
+            if CloudFolder.name != nil {
+                Section {
+                    if let upload = sync.upload {
+                        ProgressView(value: Double(upload.done), total: Double(upload.total)) {
+                            Text("Envoi : \(upload.done) sur \(upload.total)")
+                        }
+                    } else {
+                        Button("Déplacer mes CBZ dans iCloud", systemImage: "icloud.and.arrow.up") { confirmsUpload = true }
+                            .confirmationDialog("Déplacer tous les CBZ de cet appareil dans iCloud ?", isPresented: $confirmsUpload, titleVisibility: .visible) {
+                                Button("Déplacer") { Task { await sync.uploadLocalFiles() } }
+                            } message: {
+                                Text("Chaque fichier n'est retiré de l'appareil qu'une fois sa copie vérifiée.")
+                            }
+                    }
+                    if let message = sync.uploadMessage { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                } header: {
+                    Text("CBZ dans iCloud")
+                } footer: {
+                    Text("Un dossier par série, avec ses CBZ dedans. Un chapitre se télécharge quand tu l'ouvres, et seuls les six derniers restent sur l'appareil. Pour supprimer un CBZ, efface-le dans l'app Fichiers.")
+                }
+                Section {
+                    Button("Arrêter la synchronisation", role: .destructive) { confirmsForget = true }
+                        .confirmationDialog("Arrêter la synchronisation sur cet appareil ?", isPresented: $confirmsForget, titleVisibility: .visible) {
+                            Button("Arrêter", role: .destructive) { Task { await sync.forget() } }
+                        } message: {
+                            Text("Rien n'est effacé dans iCloud.")
+                        }
+                }
+            }
+        }
+        .navigationTitle("Synchronisation iCloud")
+        .navigationBarTitleDisplayMode(.inline)
+        .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { Task { await sync.choose(url) } }
+        }
+    }
+}
+
+extension CloudSettingsView {
+    static func present(from host: UIViewController?) {
+        guard let host else { return }
+        let view = NavigationStack {
+            CloudSettingsView()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("OK") { [weak host] in host?.dismiss(animated: true) }
+                    }
+                }
+        }
+        host.present(UIHostingController(rootView: view), animated: true)
+    }
+}
+
+extension CloudSync.Status {
+    var symbol: String {
+        switch self {
+            case .off: "icloud.slash"
+            case .pending: "icloud"
+            case .running: "arrow.triangle.2.circlepath.icloud"
+            case .done: "checkmark.icloud"
+            case .failed: "exclamationmark.icloud"
+        }
+    }
+
+    var title: String {
+        switch self {
+            case .off: "Pas encore réglée"
+            case .pending: "À synchroniser"
+            case .running: "En cours…"
+            case .done: "À jour"
+            case .failed(let message): message
+        }
+    }
+}
+
+extension CloudSync {
+    /// Un appui sur le bouton : synchronise, ou ouvre les réglages s'il manque quelque chose.
+    func tap() {
+        let host = UIApplication.shared.appDelegate?.topViewController
+        switch status {
+            case .off, .failed: CloudSettingsView.present(from: host)
+            case .running: break
+            case .pending, .done: Task { await sync() }
+        }
+    }
+}
+
+/// Les deux boutons, à gauche des onglets sur tous les écrans, sauf les réglages et la lecture.
+@MainActor
+enum YomibulleBar {
+    private static let tag = 8318
+
+    static func items() -> [UIBarButtonItem] {
+        let translation = TranslationSettingsView.barButton()
+        translation.tag = tag
+        let sync = UIBarButtonItem(primaryAction: UIAction { _ in CloudSync.shared.tap() })
+        sync.tag = tag + 1
+        sync.menu = UIMenu(children: [
+            UIDeferredMenuElement.uncached { completion in
+                let status = CloudSync.shared.status
+                completion([
+                    UIAction(title: "Synchroniser", subtitle: status.title, image: UIImage(systemName: status.symbol)) { _ in
+                        if status == .off { CloudSync.shared.tap() } else { Task { await CloudSync.shared.sync() } }
+                    },
+                    UIAction(title: "Réglages iCloud", image: UIImage(systemName: "gear")) { _ in
+                        CloudSettingsView.present(from: UIApplication.shared.appDelegate?.topViewController)
+                    }
+                ])
+            }
+        ])
+        update(sync)
+        NotificationCenter.default.addObserver(forName: .cloudStatusDidChange, object: nil, queue: .main) { [weak sync] _ in
+            MainActor.assumeIsolated { if let sync { update(sync) } }
+        }
+        return [translation, sync]
+    }
+
+    private static func update(_ item: UIBarButtonItem) {
+        let status = CloudSync.shared.status
+        item.image = UIImage(systemName: status.symbol)
+        item.accessibilityLabel = "Synchronisation : \(status.title)"
+        if case .failed = status { item.tintColor = .systemOrange } else { item.tintColor = nil }
+    }
+
+    static func isInstalled(in item: UINavigationItem) -> Bool {
+        item.leftBarButtonItems?.contains { $0.tag == tag } == true
+    }
+
+    /// Ajoute les boutons après le bouton retour. La page d'un manga et la bibliothèque gèrent les leurs.
+    static func install(in controller: UIViewController) {
+        guard
+            !(controller is MangaViewController), !(controller is LibraryViewController),
+            !isInstalled(in: controller.navigationItem)
+        else { return }
+        controller.navigationItem.leftItemsSupplementBackButton = true
+        controller.navigationItem.leftBarButtonItems = (controller.navigationItem.leftBarButtonItems ?? []) + items()
+    }
+}
+
+/// Les mêmes boutons, pour les écrans SwiftUI.
+struct YomibulleBarButtons: View {
+    @ObservedObject private var sync = CloudSync.shared
+
+    var body: some View {
+        Button {
+            TranslationSettingsView.present(from: UIApplication.shared.appDelegate?.topViewController)
+        } label: {
+            Label("Réglages de traduction", systemImage: "character.bubble")
+        }
+        Button { sync.tap() } label: {
+            Label("Synchronisation : \(sync.status.title)", systemImage: sync.status.symbol)
+        }
+    }
+}

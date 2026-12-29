@@ -70,7 +70,9 @@ final class TranslationCenter {
     /// `queue` attend la lecture, `pages` attend le texte.
     private var queue: [Job] = []
     private var pages: [ReadPage] = []
-    private var reading: Task<Void, Never>?
+    private var readers = 0
+    /// Deux pages sont lues en même temps : pendant que la puce cherche les bulles de l'une, l'autre se prépare.
+    private static let maxReaders = 2
     private var translating: Task<Void, Never>?
     private var losses = 0
     private var signatures: [String: [String]] = [:]
@@ -307,9 +309,10 @@ final class TranslationCenter {
 
     private func start() {
         guard blockingError == nil else { return }
-        if reading == nil, canRead {
+        while readers < min(Self.maxReaders, queue.count), canRead {
             TranslationEngine.shared.keepAlive()
-            reading = Task {
+            readers += 1
+            Task {
                 while
                     blockingError == nil, canRead,
                     let index = queue.indices.min(by: { queue[$0].priority < queue[$1].priority })
@@ -317,7 +320,7 @@ final class TranslationCenter {
                     await read(queue.remove(at: index))
                     start()
                 }
-                reading = nil
+                readers -= 1
             }
         }
         if translating == nil, !pages.isEmpty {
@@ -414,10 +417,13 @@ final class TranslationCenter {
         guard let first = sorted.first else { return [] }
         var group = [first]
         // la page affichée ne doit pas attendre la traduction de toutes les suivantes
-        let limit = first.job.priority == 0 ? first.reading.maxBubbles / 2 : first.reading.maxBubbles
+        let isUrgent = first.job.priority == 0
+        let limit = isUrgent ? first.reading.maxBubbles / 2 : first.reading.maxBubbles
+        // en manga, elle part même seule : c'est elle que l'on attend
+        let maxPages = isUrgent && first.job.mode != "w" ? 1 : first.reading.maxPages
         var count = first.reading.count
         if !first.job.again {
-            for page in sorted.dropFirst() where group.count < first.reading.maxPages {
+            for page in sorted.dropFirst() where group.count < maxPages {
                 guard
                     !page.job.again, page.job.series == first.job.series, page.job.chapter == first.job.chapter,
                     page.reading.signature == first.reading.signature

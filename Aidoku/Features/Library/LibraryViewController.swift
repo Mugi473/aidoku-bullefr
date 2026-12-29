@@ -25,7 +25,7 @@ class LibraryViewController: OldMangaCollectionViewController {
         action: #selector(performToggleLock),
         titleKey: "TOGGLE_LOCK"
     )
-    private lazy var translationBarButton = TranslationSettingsView.barButton()
+    private lazy var yomibulleBarButtons = YomibulleBar.items()
 
     private lazy var moreBarButton =  makeBarButton(
         systemName: "ellipsis",
@@ -557,7 +557,7 @@ extension LibraryViewController {
             }
             items.append(mangaUpdatesButton)
             navigationItem.rightBarButtonItems = items
-            navigationItem.leftBarButtonItem = translationBarButton
+            navigationItem.leftBarButtonItems = yomibulleBarButtons
             Task { @MainActor in
                 if await DownloadManager.shared.hasQueuedDownloads() {
                     let index = (navigationItem.rightBarButtonItems?.count ?? 1) - 1

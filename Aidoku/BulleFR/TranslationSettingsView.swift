@@ -8,9 +8,12 @@ import SwiftUI
 struct TranslationSettingsView: View {
     /// Série en cours de lecture, si l'écran est ouvert depuis le lecteur.
     var series: String?
+    /// Ouvert depuis les réglages de l'app : on peut alors choisir les traducteurs affichés.
+    var isComplete = false
 
     @State private var translators: [TranslationEngine.Translator] = []
     @State private var selected = ""
+    @State private var hidden = HiddenTranslators.ids
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var size = 0
@@ -22,6 +25,7 @@ struct TranslationSettingsView: View {
         List {
             ChapterTranslationSection()
             translatorSection
+            DeviceTranslatorsSection { Task { await reload() } }
             Section {
                 Button("Scanner le code du PC", systemImage: "qrcode.viewfinder", action: scan)
                 Button("État de la liaison, coller un code", systemImage: "desktopcomputer") { open(.computer) }
@@ -51,6 +55,7 @@ struct TranslationSettingsView: View {
                 Text("Plusieurs fichiers à la fois. Les tomes et chapitres sont rangés par série dans ta bibliothèque.")
             }
             storageSection
+            TranslationTimesSection()
         }
         .navigationTitle("Traduction")
         .navigationBarTitleDisplayMode(.inline)
@@ -68,7 +73,7 @@ struct TranslationSettingsView: View {
                 Text(errorMessage)
                 Button("Réessayer") { Task { await reload() } }
             } else {
-                ForEach(translators) { translator in
+                ForEach(translators.filter { $0.id == selected || !hidden.contains($0.id) }) { translator in
                     Button { choose(translator) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -86,6 +91,9 @@ struct TranslationSettingsView: View {
                     }
                     .tint(.primary)
                     .accessibilityAddTraits(translator.id == selected ? .isSelected : [])
+                }
+                if isComplete {
+                    ShownTranslatorsRows(translators: translators, selected: selected) { hidden = HiddenTranslators.ids }
                 }
             }
         } header: {

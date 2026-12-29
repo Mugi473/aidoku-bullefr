@@ -265,6 +265,7 @@ extension SettingsView {
                             CoreDataManager.shared.clearHistory(context: context)
                             try? context.save()
                         }
+                        CloudSync.shared.historyWasCleared()
                         NotificationCenter.default.post(name: .updateHistory, object: nil)
                     }
                 }
@@ -432,10 +433,19 @@ extension SettingsView {
     private var translationButton: some View {
         Section {
             Button {
-                path.push(TranslationSettingsView(), title: "Traduction")
+                path.push(TranslationSettingsView(isComplete: true), title: "Traduction")
             } label: {
                 NavigationLink(destination: EmptyView()) {
                     Label("Traduction en français", systemImage: "character.bubble")
+                }
+            }
+            .foregroundStyle(.primary)
+
+            Button {
+                path.push(CloudSettingsView(), title: "Synchronisation iCloud")
+            } label: {
+                NavigationLink(destination: EmptyView()) {
+                    Label("Synchronisation iCloud", systemImage: "icloud")
                 }
             }
             .foregroundStyle(.primary)

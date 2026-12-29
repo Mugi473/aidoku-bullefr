@@ -269,7 +269,10 @@ extension LocalFileDataManager {
     // removes unavailable chapters for a manga and returns a list of file names of chapters remaining in the db
     func removeMissingChapters(
         mangaId: String,
-        availableChapters: Set<String>
+        availableChapters: Set<String>,
+        cloudFolder: String,
+        // nil when the cloud folder can't be read: its chapters are then left as they are
+        cloudChapters: Set<String>?
     ) -> Set<String> {
         // fetch db chapters for the manga
         let dbChapters: [ChapterObject] = {
@@ -286,7 +289,20 @@ extension LocalFileDataManager {
         let chaptersToRemove = dbChapters.filter { chapter in
             guard let path = chapter.fileInfo?.path else { return false }
             let fileName = URL(fileURLWithPath: path).lastPathComponent
-            return !availableChapters.contains(fileName)
+            let isInCloud = path.hasPrefix(CloudFolder.prefix)
+            if isInCloud && cloudChapters == nil { return false }
+            if !isInCloud && availableChapters.contains(fileName) { return false }
+            // the file was moved between the device and the cloud folder
+            if cloudChapters?.contains(fileName) == true {
+                let cloudPath = "\(CloudFolder.prefix)\(cloudFolder)/\(fileName)"
+                if path != cloudPath { chapter.fileInfo?.path = cloudPath }
+                return false
+            }
+            if availableChapters.contains(fileName) {
+                chapter.fileInfo?.path = "Local/\(mangaId)/\(fileName)"
+                return false
+            }
+            return true
         }
         for chapter in chaptersToRemove {
             self.context.delete(chapter)
@@ -302,6 +318,44 @@ extension LocalFileDataManager {
         })
 
         return dbChapterFileNames
+    }
+}
+
+// MARK: Cloud Files
+extension LocalFileDataManager {
+    private func chapters(_ format: String, _ value: String) -> [ChapterObject] {
+        let request = ChapterObject.fetchRequest()
+        request.predicate = NSPredicate(format: "sourceId == %@ AND " + format, LocalSourceRunner.sourceKey, value)
+        return (try? context.fetch(request)) ?? []
+    }
+
+    func archiveNames(mangaId: String) -> Set<String> {
+        Set(chapters("mangaId == %@", mangaId).compactMap { $0.fileInfo?.path?.lastPathComponent() })
+    }
+
+    /// Archives that are stored on the device.
+    func localArchives() -> [(mangaId: String, path: String)] {
+        var paths = Set<String>()
+        return chapters("fileInfo.path BEGINSWITH %@", "Local/")
+            .sorted { ($0.mangaId, $0.sourceOrder) < ($1.mangaId, $1.sourceOrder) }
+            .compactMap { chapter in
+                guard let path = chapter.fileInfo?.path, paths.insert(path).inserted else { return nil }
+                return (chapter.mangaId, path)
+            }
+    }
+
+    func move(_ path: String, to newPath: String) -> Bool {
+        let chapters = chapters("fileInfo.path == %@", path)
+        guard !chapters.isEmpty else { return false }
+        for chapter in chapters { chapter.fileInfo?.path = newPath }
+        do {
+            try context.save()
+            return true
+        } catch {
+            LogManager.logger.error("Failed to move archive \(path): \(error)")
+            context.rollback()
+            return false
+        }
     }
 }
 

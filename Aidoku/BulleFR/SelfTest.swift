@@ -204,7 +204,7 @@ enum SelfTest {
 
     private static func openChapter() async {
         guard let (manga, chapter) = await find("Essai") else { return }
-        result["pages"] = await LocalFileManager.shared.fetchPages(mangaId: manga.key, chapterId: chapter.key).count
+        result["pages"] = try? await LocalFileManager.shared.fetchPages(mangaId: manga.key, chapterId: chapter.key).count
         open(manga, chapter)
         result["lecteur"] = await wait(20) { isReaderOpen }
         await pause(2)
@@ -340,7 +340,111 @@ enum SelfTest {
         await pause(1)
         photo("7-secours")
         save()
+        await deviceTranslators(done)
+        save()
         await icons()
+        await dismiss()
+        save()
+        await cloud()
+    }
+
+    /// Modèle téléchargé, choisi, utilisé puis désinstallé ; et état des outils d'Apple.
+    private static func deviceTranslators(_ done: (Int) -> Bool) async {
+        let center = TranslationCenter.shared
+        let engine = TranslationEngine.shared
+        result["apple"] = "\(await DeviceTranslators.appleStatus())"
+        result["apple-ia"] = DeviceTranslators.intelligenceProblem ?? "prête"
+        result["lignes"] = DeviceTranslators.parse("1. Un\n2) Deux\n\n4: Quatre", count: 4) == [0: "Un", 1: "Deux", 3: "Quatre"]
+        center.retry(offline: false)
+        if (try? await engine.select(DeviceTranslators.appleID)) == true {
+            center.settingsDidChange()
+            result["apple-page"] = await wait(90) { done(0) || center.blockingError != nil }
+            result["apple-message"] = center.blockingError?.message ?? "traduit"
+            result["apple-texte"] = center.lastTexts
+        }
+        guard ProcessInfo.processInfo.environment["AIDOKU_FR_MODELE"] != nil else { return }
+        let store = LocalModelStore.shared
+        let model = LocalModel.translateGemma
+        store.download(model)
+        await pause(1)
+        reader?.present(UIHostingController(rootView: NavigationStack { TranslationSettingsView(isComplete: true) }), animated: false)
+        await pause(3)
+        photo("3b-reglages-complets")
+        result["modele"] = await wait(180) { store.installed.contains(model) || store.problems[model] != nil } && store.installed.contains(model)
+        result["modele-message"] = store.problems[model] ?? ""
+        await dismiss()
+        result["modele-choisi"] = (try? await engine.select(model.rawValue)) == true
+        center.settingsDidChange()
+        result["modele-page"] = await wait(120) { done(0) || center.blockingError != nil } && center.blockingError == nil
+        result["modele-erreur"] = center.blockingError?.message ?? ""
+        result["modele-texte"] = center.lastTexts
+        if let url = Optional(store.file(model)) {
+            result["modele-brut"] = (try? await LocalModelRunner.shared.generate(
+                model, at: url, prompt: DeviceTranslators.number(["Where are you going today?", "I am sure of it."]), lines: 2
+            )) ?? "échec"
+        }
+        await store.remove(model)
+        result["modele-efface"] = !FileManager.default.fileExists(atPath: store.file(model).path)
+        _ = try? await engine.select("")
+        center.settingsDidChange()
+    }
+
+    /// Dossier « iCloud » d'essai : une série à télécharger, l'avance d'un autre appareil, puis l'envoi des fichiers locaux.
+    private static func cloud() async {
+        guard let (essai, chapter) = await find("Essai") else { return }
+        let folder = documents.appendingPathComponent("Nuage", isDirectory: true)
+        let series = folder.appendingPathComponent("Série du nuage", isDirectory: true)
+        let progress = folder.appendingPathComponent("Yomibulle", isDirectory: true)
+        for url in [series, progress] { try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        let source = documents.appendingPathComponent("Local/Essai/Essai 001.cbz")
+        try? FileManager.default.copyItem(at: source, to: series.appendingPathComponent("Chapitre 007.cbz"))
+        let date = Date().addingTimeInterval(60).timeIntervalSinceReferenceDate
+        func record(_ manga: String, _ chapter: String, _ page: Int) -> [String: Any] {
+            ["source": "local", "manga": manga, "chapter": chapter, "page": page, "total": 3, "date": date, "completed": false]
+        }
+        let other: [String: Any] = ["version": 1, "device": "autre", "records": [
+            record("Essai", "Essai 001.cbz", 2), record("Série du nuage".normalized, "Chapitre 007.cbz", 3)
+        ]]
+        try? JSONSerialization.data(withJSONObject: other).write(to: progress.appendingPathComponent("avance-autre.json"))
+
+        reader?.navigationController?.dismiss(animated: false)
+        await pause(2)
+        let sync = CloudSync.shared
+        await sync.choose(folder)
+        result["nuage-etat"] = "\(sync.status)"
+        guard let (cloudManga, cloudChapter) = await find("Série du nuage") else { return result["nuage"] = false }
+        result["nuage"] = true
+        func page(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter) -> Int? {
+            CoreDataManager.shared.getProgress(chapterId: .init(sourceKey: "local", mangaKey: manga.key, chapterKey: chapter.key)).progress
+        }
+        await pause(1)
+        result["nuage-avance"] = [page(essai, chapter) ?? -9, page(cloudManga, cloudChapter) ?? -9]
+        result["nuage-synchro"] = page(essai, chapter) == 2 && page(cloudManga, cloudChapter) == 3
+        result["nuage-lecture"] = (try? await LocalFileManager.shared.fetchPages(mangaId: cloudManga.key, chapterId: cloudChapter.key).count) == 3
+        open(cloudManga)
+        await pause(3)
+        photo("9-manga-nuage")
+
+        await HistoryManager.shared.removeHistory(chapterIds: [.init(sourceKey: "local", mangaKey: essai.key, chapterKey: chapter.key)])
+        await pause(1)
+        await sync.sync()
+        // l'autre appareil a lu « après » (date dans le futur) : sa lecture revient, ce qui est voulu
+        await sync.uploadLocalFiles()
+        result["nuage-envoi"] = sync.uploadMessage ?? ""
+        result["nuage-place"] = !source.exists && folder.appendingPathComponent("Essai/Essai 001.cbz").exists
+        await LocalFileManager.shared.scanLocalFiles()
+        result["nuage-relu"] = await find("Essai")?.chapter.key == chapter.key
+            && (try? await LocalFileManager.shared.fetchPages(mangaId: essai.key, chapterId: chapter.key).count) == 3
+        let own = (try? FileManager.default.contentsOfDirectory(atPath: progress.path)) ?? []
+        result["nuage-fichiers"] = own.count == 2
+        open(essai)
+        await pause(3)
+        photo("9b-manga")
+        let host = UIApplication.shared.appDelegate?.topViewController
+        CloudSettingsView.present(from: host)
+        await pause(2)
+        photo("9c-reglages-nuage")
+        host?.dismiss(animated: false)
     }
 
     /// Sans changer l'icône : iOS affiche alors un message qui bloque l'essai jusqu'à ce qu'on touche OK.

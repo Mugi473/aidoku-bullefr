@@ -135,6 +135,7 @@ extension TranslationEngine {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(WeakMessageHandler(self), name: "bulle")
+        configuration.userContentController.addScriptMessageHandler(DeviceTranslatorHandler(), contentWorld: .page, name: "natif")
         configuration.userContentController.addUserScript(WKUserScript(
             source: """
             window.__incidents = [];
@@ -198,6 +199,8 @@ extension TranslationEngine {
         webView?.configuration.userContentController.removeAllScriptMessageHandlers()
         webView = nil
         loading = nil
+        // le modèle de traduction rend aussi sa mémoire
+        Task { await LocalModelRunner.shared.unload() }
         finishLoading(TranslationError(kind: "moteur", message: "Le moteur de traduction s'est arrêté."))
     }
 
@@ -610,6 +613,18 @@ extension TranslationEngine: WKScriptMessageHandler {
             case "converti": Task { await storeConverted() }
             default: break
         }
+    }
+}
+
+/// Traductions faites par l'appareil, demandées par la page.
+private final class DeviceTranslatorHandler: NSObject, WKScriptMessageHandlerWithReply {
+    func userContentController(
+        _ controller: WKUserContentController,
+        didReceive message: WKScriptMessage,
+        replyHandler: @escaping @MainActor (Any?, String?) -> Void
+    ) {
+        guard message.frameInfo.isMainFrame, let text = message.body as? String else { return replyHandler(nil, "refusé") }
+        Task { @MainActor in replyHandler(await DeviceTranslators.answer(text), nil) }
     }
 }
 

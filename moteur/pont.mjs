@@ -12,7 +12,7 @@ $('#dlg').addEventListener('close', () => { if (document.body.classList.contains
 const lkExport = exportDone; exportDone = (...a) => document.body.classList.contains('convertir') ? native({ cmd: 'converti' }) : lkExport(...a);
 let LP = null, lkN = 0; const LR = new Map();
 // Taille d'un groupe de pages : une demande a un coût fixe (consignes, contexte), autant le partager
-const lkLot = local => { const m = local ? '' : conf.model; return !m ? { pages: 1, bulles: 99 } : ['pc', 'local'].includes(models[m]?.provider) ? { pages: 6, bulles: 18 } : { pages: MAXP[m] || 6, bulles: 45 }; };
+const lkLot = local => { const m = local ? '' : conf.model; return m === 'apple' ? { pages: 3, bulles: 40 } : surPuce(m) ? { pages: 1, bulles: 24 } : !m ? { pages: 1, bulles: 99 } : ['pc', 'local'].includes(models[m]?.provider) ? { pages: 6, bulles: 18 } : { pages: MAXP[m] || 6, bulles: 45 }; };
 const lkChap = o => { const k = o.serie + '\u0001' + o.chap; let c = LK.get(k); if (!c) { LK.set(k, c = { serie: o.serie, chap: o.chap, mode: o.mode, notes: '', pages: [] }); if (LK.size > 4) LK.delete(LK.keys().next().value); } c.mode = o.mode; return c; };
 const lkPut = (c, p) => { c.pages = [...c.pages.filter(q => q.i !== p.i), p].sort((a, b) => a.i - b.i); };
 const lkBlob = async o => (await fetch('data:' + o.type + ';base64,' + o.b64)).blob();
@@ -34,8 +34,8 @@ async function lkRead(p, cur, o) { try {
       // l'image voisine est déjà traduite : même bulle, même texte
       if (j?.bords?.[1 - k] && j.h === im.height) p.greffes.push(...(await lkUnpack(j.bubbles.filter(b => b.bord === -d))).map(b => ({ ...lkShift(b, d < 0 ? -im.height : H), bord: d })));
       // sinon la coupure est lue une seule fois, et sert aux deux images
-      else { const up = d < 0 ? o.i - 1 : o.i, s = d < 0 ? 0 : H; let l = C.seams.get(up); if (!l) { l = []; const [A, B] = d < 0 ? [im, cur] : [cur, im], a = Math.min(A.height, W * .7 | 0), b = Math.min(B.height, W * .7 | 0);
-          if (!lkFlat(A, A.height - 6, 6) || !lkFlat(B, 0, 6)) for (const r of await see(lkPiece(W, [[A, A.height - a, a], [B, 0, b]]), -a)) if (r.py < -3 && r.py + r.patch.height > 3) l.push({ ...r, sid: up + ':' + l.length }); C.seams.set(up, l); }
+      else { const up = d < 0 ? o.i - 1 : o.i, s = d < 0 ? 0 : H; let l = C.seams.get(up); if (!l) { let ok; C.seams.set(up, new Promise(r => ok = r)); l = []; try { const [A, B] = d < 0 ? [im, cur] : [cur, im], a = Math.min(A.height, W * .7 | 0), b = Math.min(B.height, W * .7 | 0);
+          if (!lkFlat(A, A.height - 6, 6) || !lkFlat(B, 0, 6)) for (const r of await see(lkPiece(W, [[A, A.height - a, a], [B, 0, b]]), -a)) if (r.py < -3 && r.py + r.patch.height > 3) l.push({ ...r, sid: up + ':' + l.length }); } finally { ok(l); } } l = await l;
         for (const r of l) seam.push({ ...lkShift(r, s), bord: d }); }
       p.bords[k] = true; } finally { im.close(); } }
   // image très haute : lue par fenêtres qui se recouvrent, chaque bulle étant prise là où elle est entière
@@ -80,8 +80,8 @@ window.lecteur = {
   async fermerPage() { if (LP) { LP.blob = null; for (const b of LP.bubbles) b.patch = null; LP = null; } return true; },
   async pret() { await confOK; await seriesReady(); await memOK; return true; },
   // État des réglages, pour l'écran de l'app
-  async etat() { await this.pret(); const l = [{ id: '', nom: 'Hors ligne, gratuit', service: '', cle: true }, ...Object.keys(LABEL).filter(m => models[m] && models[m].provider !== 'local').map(m => ({ id: m, nom: LABEL[m], service: NAME[models[m].provider], cle: !!keys[models[m].provider] }))]; return { traducteurs: l, choisi: conf.model }; },
-  async choisir(m) { await this.pret(); if (m && !keys[models[m]?.provider]) return false; conf.model = $('#eng').value = m; await saveConf(); return true; },
+  async etat() { await this.pret(); await reModels(); const l = [{ id: '', nom: 'Hors ligne, gratuit', service: '', cle: true }, ...Object.keys(LABEL).filter(m => models[m] && models[m].provider !== 'local').map(m => ({ id: m, nom: LABEL[m], service: NAME[models[m].provider], cle: !!keys[models[m].provider] }))]; return { traducteurs: l, choisi: conf.model }; },
+  async choisir(m) { await this.pret(); await reModels(); if (m && !keys[models[m]?.provider]) return false; conf.model = $('#eng').value = m; await saveConf(); return true; },
   async signature(o) { await this.pret(); const v = vite; try { vite = !!o.vite; const l = [lkSign(o.serie, o.local, o.mode)]; vite = false; const s = lkSign(o.serie, o.local, o.mode); return s === l[0] ? l : [...l, s]; } finally { vite = v; } },
   // Travail à la chaîne : lire (image), traduireLot (texte, plusieurs pages à la fois), rendre (image finie). Les trois avancent en même temps, sur des pages différentes.
   async lire(o) { return lkTry(async () => { await this.pret(); await fontsOK; vite = !!o.vite; if (!o.local && conf.model && !keys[prov()]) throw { kind: 'cle', msg: `Il manque une clé pour ${NAME[prov()]}.` };

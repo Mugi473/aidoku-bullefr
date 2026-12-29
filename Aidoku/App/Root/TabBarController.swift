@@ -107,9 +107,10 @@ class TabBarController: UITabBarController {
         }
         self.settingsPath = settingsPath
 
-        // bulle « Traduction », à gauche des onglets (la bibliothèque gère la sienne)
-        for controller in [browseViewController, historyViewController] {
-            controller.viewControllers.first?.navigationItem.leftBarButtonItem = TranslationSettingsView.barButton()
+        // boutons « Traduction » et « Synchronisation », à gauche des onglets
+        for controller in [libraryViewController, browseViewController, historyViewController, searchViewController] {
+            controller.showsYomibulleBar = true
+            if let root = controller.viewControllers.first { YomibulleBar.install(in: root) }
         }
 
         libraryViewController.navigationBar.prefersLargeTitles = true

@@ -1,16 +1,43 @@
 diff -ru a/app.mjs b/app.mjs
 --- a/app.mjs	2026-12-29 13:26:42.523150464 +0100
-+++ b/app.mjs	2026-12-29 13:36:30.255988573 +0100
-@@ -21,7 +21,7 @@
++++ b/app.mjs	2026-12-29 18:51:27.609367121 +0100
+@@ -19,22 +19,30 @@
+ function engine(url) { let w, n = 0; const p = new Map();
+   const call = (m, tr = []) => new Promise((ok, ko) => { if (!w) { w = new Worker(url, { type: 'module' }); w.onmessage = ({ data }) => { const q = p.get(data.id); p.delete(data.id); data.err ? q[1](Error(data.err)) : q[0](data.r); }; w.onerror = e => { for (const q of p.values()) q[1](Error(e.message || 'moteur arrêté')); p.clear(); }; } const id = ++n; p.set(id, [ok, ko]); w.postMessage({ ...m, id }, tr); });
    let ready; return { ready: () => ready ??= call({ init: 1 }).catch(e => { ready = null; throw e; }), call }; }
- const vision = engine('vision.worker.mjs'), mt = engine('mt.worker.mjs');
+-const vision = engine('vision.worker.mjs'), mt = engine('mt.worker.mjs');
++// deux pages lues en même temps : chaque demande va à l'ouvrier le moins occupé
++function pool(url, n) { const l = Array.from({ length: n }, () => ({ e: engine(url), k: 0 })); return { ready: () => Promise.all(l.map(x => x.e.ready())), call: async (m, tr) => { if (m.font) return Promise.all(l.map(x => x.e.call({ font: { ...m.font, buf: m.font.buf.slice(0) } }))); const x = l.reduce((a, b) => b.k < a.k ? b : a); x.k++; try { return await x.e.call(m, tr); } finally { x.k--; } } }; }
++const NATIF = window.webkit?.messageHandlers?.natif, vision = NATIF ? pool('vision.worker.mjs', 2) : engine('vision.worker.mjs'), mt = engine('mt.worker.mjs');
  const ufSent = new Set();
 -const engines = async () => { await Promise.all([vision.ready(), mt.ready()]); await userFonts; for (const f of uf) if (!ufSent.has(f.id)) { ufSent.add(f.id); await vision.call({ font: { ...f, buf: f.buf.slice(0) } }).catch(() => {}); } };
 +const engines = async () => { await Promise.all([vision.ready(), conf.model ? 0 : mt.ready()]); await userFonts; for (const f of uf) if (!ufSent.has(f.id)) { ufSent.add(f.id); await vision.call({ font: { ...f, buf: f.buf.slice(0) } }).catch(() => {}); } };
  
  // --- Traducteurs en ligne
  const H = { 'X-Token': TOKEN }, usd = v => (v < .01 ? 'moins de 0,01' : v.toFixed(2).replace('.', ',')) + ' $';
-@@ -45,7 +45,9 @@
+ const conf = { model: '', cap: 1 }, keys = {}; let models = {}, spent = 0, claudeOff = null, budget = Infinity;
+-const NAME = { deepl: 'DeepL', gemini: 'Gemini', openai: 'ChatGPT', claude: 'Claude', local: 'IA sur ce PC', pc: 'Mon PC' }, OWNER = { deepl: 'DeepL', gemini: 'Google', openai: 'OpenAI', claude: 'Anthropic' };
++const NAME = { deepl: 'DeepL', gemini: 'Gemini', openai: 'ChatGPT', claude: 'Claude', local: 'IA sur ce PC', pc: 'Mon PC', apple: 'Apple', ia: 'IA sur cet appareil' }, OWNER = { deepl: 'DeepL', gemini: 'Google', openai: 'OpenAI', claude: 'Anthropic' };
+ const LABEL = { deepl: 'DeepL', 'gemini-3.8-flash': 'Gemini 3.8 Flash', 'gemini-3.5-flash-lite': 'Gemini 3.5 Flash-Lite', 'gpt-6.2-sol': 'ChatGPT (GPT-6.2 Sol)', 'gpt-6-luna': 'ChatGPT (GPT-6 Luna)', 'claude-sonnet-5-6': 'Claude Sonnet 5.6', 'claude-haiku-5-5': 'Claude Haiku 5.5', 'gemma4:12b-it-qat': 'Gemma 4 12B, sur ce PC', 'gemma4:26b-a4b-it-qat': 'Gemma 4 26B, sur ce PC', 'gemma4:31b-it-qat': 'Gemma 4 31B, sur ce PC (lent)' };
+ for (const m of Object.keys(LABEL)) if (m.startsWith('gemma')) LABEL['pc:' + m] = LABEL[m].replace('ce PC', 'mon PC');
+-const isLocal = (m = conf.model) => ['local', 'pc'].includes(models[m]?.provider), isHere = () => models[conf.model]?.provider === 'local'; // gratuit ; sur ce PC même
++Object.assign(LABEL, { apple: 'Traducteur d\'Apple', 'apple-ia': 'IA d\'Apple', 'ia:translategemma': 'TranslateGemma, sur cet appareil', 'ia:gemma4': 'Gemma 4 E2B, sur cet appareil' });
++const surPuce = m => ['apple', 'ia'].includes(models[m]?.provider);
++const isLocal = (m = conf.model) => ['local', 'pc', 'apple', 'ia'].includes(models[m]?.provider), isHere = () => models[conf.model]?.provider === 'local'; // gratuit ; sur ce PC même
+ const prov = () => models[conf.model]?.provider, avg = {}; // coût moyen par page, affiné à l'usage
+ const guessCost = m => { const x = models[m]; return x.provider === 'deepl' ? 350 * x.in / 1e6 : (1200 * x.in + 900 * x.out) / 1e6; };
+ const fillEng = () => { const s = $('#eng'); s.replaceChildren(el('option', { value: '', textContent: 'Hors ligne, gratuit' }), ...Object.keys(NAME).map(p => { const g = el('optgroup', { label: NAME[p] }); g.append(...Object.keys(LABEL).filter(m => models[m]?.provider === p).map(m => el('option', { value: m, textContent: LABEL[m] }))); return g; })); s.value = conf.model; };
+ const saveConf = () => fetch('api/conf', { method: 'PUT', headers: H, body: JSON.stringify(conf) }).catch(() => {});
+-async function api(path, method, body) { let r; try { r = await fetch(path, { method, headers: H, body }); } catch { throw { kind: 'reseau', msg: 'BulleFR ne répond plus.' }; } if (r.ok) return r.json(); let e; try { e = await r.json(); } catch { e = { kind: 'autre', msg: 'Erreur ' + r.status }; } throw e; }
++// traducteurs de l'appareil : l'app répond elle-même
++async function puce(q) { const r = await NATIF.postMessage(JSON.stringify(q)).then(JSON.parse, () => ({ kind: 'moteur', msg: 'L\'app n\'a pas répondu.' })); if (r.msg) throw r; return r; }
++async function api(path, method, body) { if (NATIF && path === 'api/translate') { const q = JSON.parse(body); if (surPuce(q.model)) return puce({ cmd: 'traduire', ...q }); }
++  if (NATIF && path === 'api/conf' && method === 'GET') { const r = await (await fetch(path, { headers: H })).json(), l = await puce({ cmd: 'liste' }); for (const m of l.modeles) r.models[m] = { provider: m.startsWith('ia:') ? 'ia' : 'apple', in: 0, out: 0 }; r.keys.apple = r.keys.ia = true; return r; }
++  let r; try { r = await fetch(path, { method, headers: H, body }); } catch { throw { kind: 'reseau', msg: 'BulleFR ne répond plus.' }; } if (r.ok) return r.json(); let e; try { e = await r.json(); } catch { e = { kind: 'autre', msg: 'Erreur ' + r.status }; } throw e; }
+ // --- Réglages par série : lexique et sens de lecture
+ let series = {}; const skey = s => clean(s || '').toLowerCase(), sget = s => series[skey(s)] ??= { terms: [] };
+ let sk; const saveSeries = () => { clearTimeout(sk); sk = setTimeout(() => fetch('api/series', { method: 'PUT', headers: H, body: JSON.stringify(series) }).catch(() => toast('Le lexique n\'a pas pu être enregistré.')), 400); };
+@@ -45,7 +53,9 @@
  const memOK = TOKEN ? fetch('api/mem', { headers: H }).then(r => r.text()).then(t => { for (const l of t.split('\n')) if (l) try { const [k, v] = JSON.parse(l); mem.set(k, v); } catch {} }).catch(() => {}) : Promise.resolve();
  const norm = s => s.toLowerCase().replace(/[^\p{L}\p{N}!?]+/gu, ' ').trim(), hash = s => { let h = 5381; for (const c of s) h = (h * 33 ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
  const sheet = ch => { const S = series[skey(ch.serie)] || {}, chars = (S.chars || []).filter(x => x.n), has = n => chars.some(x => x.n === n); return { people: chars.map(x => ({ nom: x.n, genre: { h: 'homme', f: 'femme' }[x.g] || '', details: x.d || '' })), rel: (S.rel || []).filter(r => has(r.a) && has(r.b) && r.a !== r.b).map(r => r.t === 'tu' ? `${r.a} et ${r.b} se tutoient` : r.t === 'vous' ? `${r.a} et ${r.b} se vouvoient` : `${r.a} vouvoie ${r.b}, mais ${r.b} tutoie ${r.a}`) }; };
@@ -21,8 +48,12 @@ diff -ru a/app.mjs b/app.mjs
  const remember = (k, fr) => { if (mem.get(k) === fr) return; mem.set(k, fr); memNew.push([k, fr]); clearTimeout(memT); memT = setTimeout(() => { const l = memNew; memNew = []; fetch('api/mem', { method: 'POST', headers: H, body: JSON.stringify(l), keepalive: l.length < 200 }).catch(() => {}); }, 800); };
  // Suite de l'histoire : dernières répliques avant cette page, y compris à la fin du chapitre d'avant
  const tailOf = (c, end, n = 14) => { const l = []; for (let i = end; i >= 0 && i > end - 3 && l.length < n; i--) l.unshift(...c.pages[i].bubbles.filter(b => b.fr).slice(l.length - n).map(b => ({ en: b.en, fr: b.fr }))); return l; };
-@@ -62,7 +64,7 @@
-     const st = story(p), m = relay?.model || conf.model, dl = m === 'deepl', key = memKey(m, p.ch), known = i => !fresh && mem.has(key(ens[i]));
+@@ -59,10 +69,10 @@
+   if (conf.model && !isLocal() && !claudeOff && ens.length && spent >= budget) claudeOff = { kind: 'plafond', msg: `Plafond de ${usd(budget)} atteint.` };
+   await memOK;
+   while (conf.model && !claudeOff && ens.length) {
+-    const st = story(p), m = relay?.model || conf.model, dl = m === 'deepl', key = memKey(m, p.ch), known = i => !fresh && mem.has(key(ens[i]));
++    const st = story(p), m = relay?.model || conf.model, dl = m === 'deepl' || surPuce(m), key = memKey(m, p.ch), known = i => !fresh && mem.has(key(ens[i]));
      const lost = idx.filter(i => out[i] == null && !known(i)), long = lost.some(i => norm(ens[i]).length > 11), ask = idx.filter(i => out[i] == null && (!known(i) || (long && norm(ens[i]).length < 6))); for (const i of idx) if (out[i] == null && !ask.includes(i)) out[i] = mem.get(key(ens[i]));
      if (!ask.length) { used = m; break; }
 -    try { const r = await api('api/translate', 'POST', JSON.stringify({ model: m, serie: p.ch.serie, notes: st.notes, previous: dl ? st.previous.map(x => ({ ...x, en: plain(x.en) })) : st.previous, ...sheet(p.ch), style: conf.style, bubbles: ens.map((en, id) => ({ id, page: pg ? pg[id] : 0, en: dl ? plain(en) : en })), only: ask.length < ens.length ? ask : [], terms: dl ? [] : terms }));
@@ -30,7 +61,16 @@ diff -ru a/app.mjs b/app.mjs
        spent += r.cost; if (!only) { const n = pg ? new Set(pg).size : 1, v = avg[m] ??= { c: guessCost(m), n: 1 }; v.c = (v.c * v.n + r.cost) / (v.n + n); v.n += n; p.ch.notes = (r.notes || p.ch.notes || '').slice(0, 800); }
        for (const t of r.t) if (ask.includes(t.id) && t.fr?.trim()) { out[t.id] = post(t.fr.replace(/\s+/g, ' ')); remember(key(ens[t.id]), out[t.id]); } used = m;
      } catch (e) { spent += e.cost || 0;
-@@ -166,10 +168,34 @@
+@@ -75,7 +85,7 @@
+   return { fr: out, engine: used };
+ }
+ // Autres versions d'une seule bulle
+-async function variants(p, b) { const terms = termsOf(p.ch), plain = en => subst(prep(en), terms), i = p.bubbles.indexOf(b), m = conf.model, dl = m === 'deepl', st = story(p), l = [];
++async function variants(p, b) { const terms = termsOf(p.ch), plain = en => subst(prep(en), terms), i = p.bubbles.indexOf(b), m = conf.model, dl = m === 'deepl' || surPuce(m), st = story(p), l = [];
+   if (m) { const r = await api('api/translate', 'POST', JSON.stringify({ model: m, serie: p.ch.serie, ...st, ...sheet(p.ch), style: conf.style, bubbles: p.bubbles.map((x, id) => ({ id, page: 0, en: dl ? plain(x.en) : x.en })), only: [i], terms: dl ? [] : terms, vary: true, now: b.fr })); spent += r.cost; l.push(...(r.v || []), ...(r.t || []).map(t => t.fr)); }
+   if (!m || dl) { await mt.ready(); l.push(...await mt.call({ texts: [terms.length ? plain(b.en) : b.en] })); }
+   const seen = new Set([norm(b.fr)]); return l.map(x => post(x.replace(/\s+/g, ' ').trim())).filter(x => x && !seen.has(norm(x)) && seen.add(norm(x))).slice(0, 4); }
+@@ -166,10 +176,34 @@
  // choix : bulle, puis série, puis police reconnue
  const fontOf = (b, ch) => { const c = b.fsel || series[skey(ch?.serie)]?.font || 'auto'; return c === 'auto' ? [b.font || 'comic', b.ital || 0] : [c, b.ital || 0]; };
  const caps = {}; const capOf = (g, f) => caps[f] ??= (g.font = spec(f[0], f[1], 200), g.measureText('H').actualBoundingBoxAscent / 200 || .68);
@@ -65,7 +105,7 @@ diff -ru a/app.mjs b/app.mjs
    let r; for (let s = max; ; s = Math.max(min, s * .96)) {
      g.font = FONT(s); const W = b.w, sp = g.measureText(' ').width, lines = []; let l = '', lw = 0, wide = 0, cut = false;
      for (let w of words) { let ww = g.measureText(w).width;
-@@ -178,6 +204,8 @@
+@@ -178,6 +212,8 @@
      if (l) { lines.push(l); wide = Math.max(wide, lw); }
      r = { s, lines, lh: s * (b.upper ? 1.02 : 1.1) / cz }; const ok = wide <= W + 1 && lines.length * r.lh <= b.h + s * .15; if (ok || s <= min) { r.tight = b.k === 1 && (!ok || s < Math.min(max, ideal) * .66); return r; }
    } }
@@ -74,7 +114,7 @@ diff -ru a/app.mjs b/app.mjs
  async function render(p, cv, fr = true) {
    const im = await createImageBitmap(p.blob); p.w = cv.width = im.width; p.h = cv.height = im.height; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, p.w, p.h); g.drawImage(im, 0, 0); im.close(); if (!fr) return;
    for (const b of p.bubbles) { const q = await createImageBitmap(b.patch); g.drawImage(q, b.px, b.py); q.close(); }
-@@ -185,9 +213,9 @@
+@@ -185,9 +221,9 @@
    for (const b of p.bubbles) drawText(g, p, b);
  }
  function drawText(g, p, b) { g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round'; const F = fontOf(b, p.ch), cr = capOf(g, F);
@@ -87,7 +127,7 @@ diff -ru a/app.mjs b/app.mjs
  // Une bulle seule sur fond transparent, pour la poser sur un site
  async function piece(p, b) { const q = await createImageBitmap(b.patch), m = b.lineH * 1.5, x = Math.max(0, Math.floor(Math.min(b.px, b.x - m))), y = Math.max(0, Math.floor(Math.min(b.py, b.y - m))), w = Math.ceil(Math.max(b.px + q.width, b.x + b.w + m)) - x, h = Math.ceil(Math.max(b.py + q.height, b.y + b.h + m)) - y, c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.translate(-x, -y); g.drawImage(q, b.px, b.py); q.close(); drawText(g, p, b); return { x, y, w, h, png: c.toDataURL('image/png').split(',')[1] }; }
  let rq = 0, rlock = Promise.resolve();
-@@ -210,7 +238,7 @@
+@@ -210,7 +246,7 @@
  const loadWords = async () => { words ??= new Set((await (await fetch('words.txt')).text()).split('\n')); };
  // Conversion en pieds, pouces... inutile en français : la note et son astérisque disparaissent
  const dropUnits = p => { const u = p.bubbles.filter(b => b.unit); if (!u.length) return; for (const b of p.bubbles) if (b.unit) b.fr = ''; else if (u.length === 1 && (b.en.match(/\*/g) || []).length === 1) b.fr = b.fr.replace(/\s*\*/g, ''); };
@@ -96,7 +136,7 @@ diff -ru a/app.mjs b/app.mjs
  async function flush(g) {
    if (!g.length) return; const ens = [], pg = []; g.forEach((p, k) => { p.at = ens.length; for (const b of p.raw || p.bubbles) { ens.push(b.en); pg.push(k + 1); } });
    let t; try { t = await translate(g[0], ens, undefined, pg); } catch (e) { if (e.halt) { halted = true; for (const p of g) { p.st = p.bubbles.length ? 'ok' : ''; delete p.raw; mark(p); } return; } if (e.split) { const h = g.length >> 1; await flush(g.slice(0, h)); return flush(g.slice(h)); } for (const p of g) { p.st = 'err'; delete p.raw; mark(p); } console.error(e); return; }
-@@ -428,7 +456,7 @@
+@@ -428,7 +464,7 @@
  async function translateLive(p, auto) {
    if (busy) throw Error('attends la fin du travail en cours.'); if (conf.model && !keys[prov()]) { keyDlg(); throw Error('il manque une clé pour ' + NAME[prov()] + '.'); }
    busy = true; lock(); try { await engines(); claudeOff = relay = null; if (liveCap !== conf.cap) { liveCap = conf.cap; live0 = spent; } budget = live0 + conf.cap; strict = !!auto && !!conf.model;
@@ -105,7 +145,7 @@ diff -ru a/app.mjs b/app.mjs
      if (p.areas?.length) p.raw = p.raw.filter(b => { const x = b.x + b.w / 2, y = b.oy + (b.pitch || b.lineH) * (b.lines - 1) / 2 + b.lineH / 2, end = b.oy + (b.pitch || b.lineH) * (b.lines - 1) + b.lineH, m = b.lineH * .4; return p.areas.some(a => x > a.x && x < a.x + a.w && y > a.y && y < a.y + a.h && !(a.top && b.oy - a.y < m) && !(a.bot && a.y + a.h - end < m)); });
      if (!p.raw.length) { delete p.raw; return MOBILE ? 'Aucun dialogue trouvé. Essaie en zoomant un peu plus, ou un peu moins.' : 'Aucun dialogue trouvé. Agrandis la page sur le site (Ctrl et +) si le texte est petit.'; }
      const t = await translate(p, p.raw.map(x => x.en)); p.raw.forEach((x, i) => x.fr = t.fr[i]); p.bubbles = p.raw; delete p.raw; dropUnits(p);
-@@ -440,7 +468,7 @@
+@@ -440,7 +476,7 @@
  const site = setupSite({ isMobile: () => MOBILE, el, api, toast, translateLive, piece, engines, leave, HOME, conf, saveConf, $, models: () => [['', 'Hors ligne', 1], ...Object.keys(LABEL).filter(m => models[m]).map(m => [m, LABEL[m], keys[models[m].provider] ? 1 : 0])], setModel(m) { if (m && !keys[models[m]?.provider]) return; conf.model = m; $('#eng').value = m; saveConf(); } });
  const live = setupLive({ $, el, toast, translateLive, H, site: site.ui }); live.setRender(render);
  function view(v) { $('#live').hidden = v !== 'live'; $('#conv').hidden = v !== 'conv'; $('#tc').setAttribute('aria-pressed', v === 'conv'); document.body.classList.toggle('vc', v === 'conv'); if (v === 'conv') conv.draw(); $('#tl').setAttribute('aria-pressed', v === 'live'); $('#add').hidden = $('#go').hidden = $('#exp').hidden = v === 'live' || v === 'conv'; $('#work').hidden = v !== 'work'; $('#browse').hidden = v !== 'browse'; $('#tw').setAttribute('aria-pressed', v === 'work'); $('#tb').setAttribute('aria-pressed', v === 'browse'); if (v === 'browse') browse.open(); else if (cur?.w) { size(); boxes(); } }

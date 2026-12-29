@@ -25,7 +25,8 @@ final class BubblePickerViewController: UIViewController {
     static func present(_ image: UIImage, onPick: @escaping (CGRect) -> Void) {
         let picker = BubblePickerViewController(image, onPick: onPick)
         let navigation = UINavigationController(rootViewController: picker)
-        navigation.modalPresentationStyle = .fullScreen
+        // par-dessus, sans retirer ce qu'il y a dessous : sur iPhone, le panneau des dialogues se fermerait et emporterait cet écran
+        navigation.modalPresentationStyle = .overFullScreen
         UIApplication.shared.appDelegate?.topViewController?.present(navigation, animated: true)
     }
 

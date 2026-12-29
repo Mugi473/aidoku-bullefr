@@ -282,6 +282,8 @@ enum SelfTest {
                 photo("2e-ajout")
                 if let image = await model.pageImage() { BubblePickerViewController.present(image) { _ in } }
                 await pause(1.5)
+                let top = UIApplication.shared.appDelegate?.topViewController as? UINavigationController
+                result["entourer"] = top?.topViewController is BubblePickerViewController && controller.isShowingDialogues
                 photo("2f-entourer")
                 UIApplication.shared.appDelegate?.topViewController?.dismiss(animated: false)
                 await pause(1)
@@ -341,26 +343,12 @@ enum SelfTest {
         await icons()
     }
 
-    /// En dernier : iOS affiche un message à chaque changement d'icône.
+    /// Sans changer l'icône : iOS affiche alors un message qui bloque l'essai jusqu'à ce qu'on touche OK.
     private static func icons() async {
         reader?.present(UINavigationController(rootViewController: UIHostingController(rootView: AppIconSettingsView())), animated: false)
         await pause(1.5)
         photo("8-icones")
-        result["icones-ecran"] = true
-        save()
-        var isGood = UIApplication.shared.supportsAlternateIcons
-        for icon in AppIcon.allCases where isGood && icon.image == nil { isGood = false }
-        Task {
-            do {
-                try await UIApplication.shared.setAlternateIconName(AppIcon.livre.name)
-            } catch {
-                result["icones-message"] = "\(error)"
-            }
-        }
-        result["icones-images"] = isGood
-        save()
-        let hasChanged = await wait(15) { AppIcon.current == .livre }
-        result["icones"] = isGood && hasChanged
+        result["icones"] = UIApplication.shared.supportsAlternateIcons && AppIcon.allCases.allSatisfy { $0.image != nil }
     }
 
     private static func dismiss() async {

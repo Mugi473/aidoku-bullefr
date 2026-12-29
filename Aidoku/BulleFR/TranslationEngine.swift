@@ -36,6 +36,7 @@ final class TranslationEngine: NSObject {
     /// Durée des dernières étapes, en millièmes de seconde.
     private(set) var durations: [String: [Int]] = [:]
     weak var dialogHost: TranslationDialogViewController?
+    private(set) var lastConversion: (added: Int, failed: Int)?
 
     override private init() {
         super.init()
@@ -421,6 +422,7 @@ extension TranslationEngine {
         let message: String
     }
 
+    /// Une page sans bulle s'ouvre aussi, pour en ajouter une.
     func change(_ operation: String, bubble: Int, value: Any? = nil) async throws -> Change {
         var options: [String: Any] = ["op": operation, "k": bubble]
         if let value { options["v"] = value }
@@ -500,6 +502,7 @@ extension TranslationEngine {
         case computer = "pc"
         case glossary = "lexique"
         case characters = "persos"
+        case convert = "convertir"
     }
 
     func open(_ dialog: Dialog, series: String = "", code: String? = nil) async throws {
@@ -510,6 +513,27 @@ extension TranslationEngine {
     }
 
     func prepare() async throws { _ = try await ready() }
+
+    /// Range les fichiers convertis dans les fichiers locaux et la bibliothèque.
+    func storeConverted() async {
+        let folder = Self.folder.appendingPathComponent("Documents/Traduits", isDirectory: true)
+        let result = await LocalFileManager.shared.importConverted(from: folder)
+        let message = switch (result.added, result.failed) {
+            case (0, _): "Les fichiers convertis n'ont pas pu être rangés. Vérifie la place libre."
+            case (1, 0): "C'est rangé dans ta bibliothèque."
+            case (let added, 0): "\(added) fichiers rangés dans ta bibliothèque."
+            case (let added, let failed): "\(added) rangés dans ta bibliothèque, \(failed) en échec. Vérifie la place libre."
+        }
+        lastConversion = result
+        guard let dialogHost, dialogHost.presentedViewController == nil else { return }
+        let alert = UIAlertController(title: result.added > 0 ? "Conversion terminée" : nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        dialogHost.present(alert, animated: true)
+    }
+
+    #if targetEnvironment(simulator)
+    func debug(_ script: String) async -> Any? { try? await call(script) }
+    #endif
 
     func closeDialog() {
         webView?.evaluateJavaScript("window.lecteur.fermer()", completionHandler: nil)
@@ -579,9 +603,13 @@ extension TranslationEngine: WKScriptMessageHandler {
         guard
             message.frameInfo.isMainFrame,
             let body = message.body as? [String: Any],
-            body["cmd"] as? String == "ferme"
+            let command = body["cmd"] as? String
         else { return }
-        dialogHost?.dismiss(animated: true)
+        switch command {
+            case "ferme": dialogHost?.dismiss(animated: true)
+            case "converti": Task { await storeConverted() }
+            default: break
+        }
     }
 }
 

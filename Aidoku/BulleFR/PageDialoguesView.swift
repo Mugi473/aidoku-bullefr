@@ -20,6 +20,8 @@ struct PageDialogues {
         var detectedFont: String
         var isItalic: Bool
         var warning: String
+        /// Place du texte dans l'image, en pixels.
+        var box: CGRect
     }
 
     var service: String
@@ -36,7 +38,8 @@ struct PageDialogues {
                 font: $0["police"] as? String ?? "",
                 detectedFont: $0["reconnue"] as? String ?? "",
                 isItalic: $0["ital"] as? Bool ?? false,
-                warning: $0["alerte"] as? String ?? ""
+                warning: $0["alerte"] as? String ?? "",
+                box: ($0["boite"] as? [Double]).flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil } ?? .zero
             )
         }
     }
@@ -58,6 +61,7 @@ final class PageDialoguesModel: ObservableObject {
     @Published var position = 0
     @Published var busyBubble: UUID?
     @Published var notice = ""
+    @Published var isAdding = false
     @Published var versions: [UUID: [String]] = [:]
 
     private weak var controller: ReaderTranslationController?
@@ -140,7 +144,9 @@ final class PageDialoguesModel: ObservableObject {
     }
 
     private func load(_ job: TranslationCenter.Job) async throws -> PageDialogues {
-        guard let bubbles = await TranslationCenter.shared.bubbles(for: job.id), let data = await job.load() else {
+        let center = TranslationCenter.shared
+        let isEmpty = if case .empty = center.state(of: job.id) { true } else { false }
+        guard let bubbles = isEmpty ? "" : await center.bubbles(for: job.id), let data = await job.load() else {
             throw TranslationError(kind: "page", message: "Les dialogues de cette page ne sont pas gardés. Touche « Refaire cette page ».")
         }
         return try await TranslationEngine.shared.openPage(.init(
@@ -224,12 +230,50 @@ final class PageDialoguesModel: ObservableObject {
     }
 
     /// Si le système a arrêté la page web entre-temps, on la rouvre une fois.
-    private func perform(_ job: TranslationCenter.Job, _ operation: String, _ index: Int, _ value: String?) async throws -> TranslationEngine.Change {
+    private func perform(_ job: TranslationCenter.Job, _ operation: String, _ index: Int, _ value: Any?) async throws -> TranslationEngine.Change {
         do {
             return try await TranslationEngine.shared.change(operation, bubble: index, value: value)
         } catch let error as TranslationError where error.kind == "page" {
             _ = try await load(job)
             return try await TranslationEngine.shared.change(operation, bubble: index, value: value)
+        }
+    }
+
+    /// Une page peut recevoir une bulle dès qu'elle est traduite, même si aucun dialogue n'y a été trouvé.
+    var canAdd: Bool {
+        guard let job else { return false }
+        return switch TranslationCenter.shared.state(of: job.id) {
+            case .translated, .empty: true
+            default: false
+        }
+    }
+
+    /// Image à montrer pour entourer le texte oublié : la page telle qu'elle est affichée.
+    func pageImage() async -> UIImage? {
+        guard let job else { return nil }
+        if case .translated(let url) = TranslationCenter.shared.state(of: job.id) {
+            return await Task.detached { UIImage(contentsOfFile: url.path) }.value
+        }
+        guard let data = await job.load() else { return nil }
+        return UIImage(data: data)
+    }
+
+    func add(_ region: CGRect) {
+        guard let job else { return }
+        inOrder { [self] in
+            guard self.job?.id == job.id else { return }
+            isAdding = true
+            defer { isAdding = false }
+            do {
+                // une page sans dialogue n'est pas encore ouverte dans le moteur
+                if phase != .ready { _ = try await load(job) }
+                let value = ["x": region.minX, "y": region.minY, "w": region.width, "h": region.height].mapValues { Double($0) }
+                let result = try await perform(job, "ajouter", 0, value)
+                try await TranslationCenter.shared.saveCorrection(result, for: job.id)
+                notice = result.message
+            } catch {
+                notice = (error as? TranslationError)?.message ?? "La bulle n'a pas pu être ajoutée. Réessaie."
+            }
         }
     }
 
@@ -330,6 +374,20 @@ struct PageDialoguesView: View {
                     ForEach(model.positions, id: \.self) { Text("Page \($0)").tag($0) }
                 }
                 .pickerStyle(.segmented)
+            }
+            if model.canAdd {
+                HStack(spacing: 10) {
+                    Button("Ajouter une bulle oubliée", systemImage: "plus.bubble") {
+                        Task {
+                            guard let image = await model.pageImage() else { return }
+                            BubblePickerViewController.present(image) { model.add($0) }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(model.isAdding)
+                    if model.isAdding { ProgressView().controlSize(.small) }
+                }
             }
             if !model.notice.isEmpty {
                 Text(model.notice).font(.footnote).foregroundStyle(.orange)

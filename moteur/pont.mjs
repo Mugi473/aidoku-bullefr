@@ -8,6 +8,8 @@ const lkClosed = () => { document.body.classList.remove('lecteur'); native({ cmd
 const lkWait = async () => { for (let i = 0; busy && i < 1200; i++) await new Promise(r => setTimeout(r, 100)); if (busy) throw { kind: 'occupe', msg: 'Le moteur est déjà occupé.' }; };
 $('#dlg').addEventListener('close', () => { if (document.body.classList.contains('lecteur')) lkClosed(); });
 // --- Dialogues de la page : une seule page ouverte à la fois
+// Convertisseur : l'app range elle-même les fichiers finis
+const lkExport = exportDone; exportDone = (...a) => document.body.classList.contains('convertir') ? native({ cmd: 'converti' }) : lkExport(...a);
 let LP = null, lkN = 0; const LR = new Map();
 // Taille d'un groupe de pages : une demande a un coût fixe (consignes, contexte), autant le partager
 const lkLot = local => { const m = local ? '' : conf.model; return !m ? { pages: 1, bulles: 99 } : ['pc', 'local'].includes(models[m]?.provider) ? { pages: 6, bulles: 18 } : { pages: MAXP[m] || 6, bulles: 45 }; };
@@ -65,7 +67,8 @@ window.lecteur = {
       case 'vu': b.vu = true; break;
       case 'retraduire': { const t = await online(() => { fresh = true; return translate(p, p.bubbles.map(x => x.en), [o.k]); }); b.fr = t.fr[o.k]; b.ed = false; b.vu = false; msg = why(); break; }
       case 'versions': return { versions: await online(() => variants(p, b)) };
-      case 'ajouter': { const l = await online(async () => { const bm = await createImageBitmap(p.blob), res = await vision.call({ bitmap: bm, region: o.v }, [bm]); return res.length ? addManual(p, res) : []; }); if (!l.length) throw { kind: 'vide', msg: 'Aucun texte lisible à cet endroit.' }; p.bubbles.push(...l); msg = why(); break; }
+      case 'ajouter': { const v = o.v, m = Math.max(v.w, v.h) * .6 + 60, y0 = Math.max(0, Math.floor(v.y - m)), y1 = Math.min(p.h, Math.ceil(v.y + v.h + m)); // seule la bande utile est lue : une image de webtoon peut être immense
+        const l = await online(async () => { const bm = await createImageBitmap(p.blob, 0, y0, p.w, y1 - y0), res = (await vision.call({ bitmap: bm, region: { ...v, y: v.y - y0 } }, [bm])).map(r => lkShift(r, y0)); return res.length ? addManual(p, res) : []; }); if (!l.length) throw { kind: 'vide', msg: 'Aucun texte lisible à cet endroit.' }; if (!p.bubbles.length && conf.model && !claudeOff) p.engine = conf.model; p.bubbles = order([...p.bubbles, ...l], p, p.w * 1.45); msg = why(); break; }
       default: throw Error('commande inconnue'); }
     return lkOut(p, msg); }); },
   // Une bulle à cheval sur deux images a changé dans la voisine : on la reprend telle quelle ici. o.d : -1 si la voisine est au-dessus, 1 si elle est en dessous.
@@ -104,9 +107,9 @@ window.lecteur = {
   // Une page d'un seul coup. Ne lève jamais d'exception : les erreurs reviennent en clair.
   async traduire(o) { const a = await this.lire(o); if (a.err || !a.n) return a; const b = await this.traduireLot({ cles: [a.cle], local: o.local, refaire: o.refaire, vite: o.vite }); if (b.err) { LR.delete(a.cle); return b; } return this.rendre({ cle: a.cle, texte: o.texte }); },
   // Ouvre une fenêtre de réglages de BulleFR en plein écran
-  async ouvrir(q, serie, code) { await this.pret(); await lkWait(); const d = $('#dlg'); if (d.open) { document.body.classList.remove('lecteur'); d.close(); await new Promise(r => setTimeout(r, 60)); } document.body.classList.add('lecteur'); const c = { serie, chap: '', pages: [] };
+  async ouvrir(q, serie, code) { await this.pret(); if (q === 'convertir') { document.body.classList.add('convertir'); view('conv'); return true; } await lkWait(); const d = $('#dlg'); if (d.open) { document.body.classList.remove('lecteur'); d.close(); await new Promise(r => setTimeout(r, 60)); } document.body.classList.add('lecteur'); const c = { serie, chap: '', pages: [] };
     const open = chapters.length; if (serie) for (const x of LK.values()) if (x.serie === serie) chapters.push(x); d.addEventListener('close', () => { chapters.length = open; }, { once: true });
     if (q === 'cles') keyDlg(); if (q === 'lexique') lexDlg(c); if (q === 'persos') castDlg(c);
     for (const e of d.querySelectorAll('p.dim')) if (e.textContent.startsWith('Les pages déjà traduites')) e.textContent = 'Les pages déjà traduites de cette série seront refaites.';
     if (q === 'pc') { await pcDlg(code); const l = d.querySelectorAll('ol li'); if (l.length > 1) l[1].textContent = 'Ferme cette fenêtre, puis touche « Scanner le code du PC ».'; } return true; },
-  fermer() { const d = $('#dlg'); if (d.open) d.close(); return true; } };
+  fermer() { if (document.body.classList.contains('convertir')) { stop = true; document.body.classList.remove('convertir'); $('#conv').hidden = true; } const d = $('#dlg'); if (d.open) d.close(); return true; } };

@@ -94,7 +94,8 @@ enum SelfTest {
         open(manga)
         await pause(3)
         var start = Date()
-        translator.add(manga, [chapter])
+        ChapterTranslator.isTesting = true
+        translator.add(manga, [chapter], exports: true)
         _ = await wait(90) { (translator.item(id)?.done ?? 0) >= 2 || translator.item(id) == nil }
         photo("w0-avance")
         result["avance"] = await wait(240) {
@@ -102,6 +103,12 @@ enum SelfTest {
             return translator.finished[id] != nil
         }
         result["avance-secondes"] = Date().timeIntervalSince(start).rounded()
+        _ = await wait(20) { !translator.exported.isEmpty }
+        if let file = translator.exported.first {
+            result["export"] = LocalFileManager.shared.readPages(from: file).count == 6
+            result["export-nom"] = file.lastPathComponent
+        }
+        await convert()
         await pause(1)
         photo("w1-pret")
         save()
@@ -158,6 +165,30 @@ enum SelfTest {
         reader.close()
         await pause(2)
         save()
+    }
+
+    /// Convertit un faux tome de trois images, puis vérifie qu'il est rangé.
+    private static func convert() async {
+        let engine = TranslationEngine.shared
+        TranslationDialogViewController.presentConverter(from: UIApplication.shared.appDelegate?.topViewController)
+        await pause(4)
+        _ = await engine.debug("""
+        const l = [];
+        for (let i = 1; i < 4; i++) { const c = new OffscreenCanvas(900, 1300), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 900, 1300); g.fillStyle = '#345'; g.fillRect(120, 150, 660, 1000); g.fillStyle = '#fff'; g.font = '90px sans-serif'; g.fillText('Page ' + i, 300, 600);
+          const f = new File([await c.convertToBlob({ type: 'image/jpeg' })], `p${i}.jpg`, { type: 'image/jpeg' }); Object.defineProperty(f, 'webkitRelativePath', { value: 'Mon Essai/Mon Essai T02/' + f.name }); l.push(f); }
+        await window.bulleConv(l); return 1;
+        """)
+        await pause(1.5)
+        photo("c1-liste")
+        _ = await engine.debug("document.querySelector('#conv .go').click(); return 1;")
+        result["conversion"] = await wait(40) { engine.lastConversion?.added == 1 }
+        await pause(1.5)
+        photo("c2-fini")
+        let series = await LocalFileDataManager.shared.fetchLocalSeries(id: "Mon Essai")
+        result["conversion-serie"] = await LocalFileDataManager.shared.fetchChapters(mangaId: "Mon Essai").map { "tome \($0.volumeNumber ?? 0), \($0.title ?? "sans titre")" }
+        result["conversion"] = result["conversion"] as? Bool == true && series?.cover != nil
+        window?.rootViewController?.dismiss(animated: false)
+        await pause(2)
     }
 
     private static func prepareLibrary() async {
@@ -237,6 +268,24 @@ enum SelfTest {
                 result["gardee"] = url.lastPathComponent.contains("corrige")
             }
             result["rouvert"] = await wait(20) { model.phase == .ready }
+            // une bulle remise en anglais, puis entourée à la main comme si elle avait été oubliée
+            if let bubble = model.bubbles.first {
+                let count = model.bubbles.count
+                let box = bubble.box.insetBy(dx: -6, dy: -6)
+                model.change(bubble.id, "original")
+                _ = await wait(20) { model.bubbles.count == count - 1 }
+                await pause(1)
+                model.add(box)
+                result["ajout"] = await wait(30) { model.phase == .ready && model.bubbles.count == count }
+                result["ajout-texte"] = model.bubbles.map(\.english)
+                await pause(1)
+                photo("2e-ajout")
+                if let image = await model.pageImage() { BubblePickerViewController.present(image) { _ in } }
+                await pause(1.5)
+                photo("2f-entourer")
+                UIApplication.shared.appDelegate?.topViewController?.dismiss(animated: false)
+                await pause(1)
+            }
             controller.translateAgain()
             await pause(1)
             _ = await wait(60) { done(0) }

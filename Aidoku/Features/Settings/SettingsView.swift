@@ -441,6 +441,13 @@ extension SettingsView {
             .foregroundStyle(.primary)
 
             Button {
+                TranslationDialogViewController.presentConverter(from: UIApplication.shared.appDelegate?.topViewController)
+            } label: {
+                Label("Convertir en CBZ", systemImage: "arrow.triangle.2.circlepath.doc.on.clipboard")
+            }
+            .foregroundStyle(.primary)
+
+            Button {
                 path.push(AppIconSettingsView(), title: "Icône de l'application")
             } label: {
                 NavigationLink(destination: EmptyView()) {

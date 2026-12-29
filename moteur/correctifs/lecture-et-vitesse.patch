@@ -1,6 +1,6 @@
 diff -ru a/app.mjs b/app.mjs
 --- a/app.mjs	2026-12-29 13:26:42.523150464 +0100
-+++ b/app.mjs	2026-12-29 13:28:17.976042682 +0100
++++ b/app.mjs	2026-12-29 13:36:30.255988573 +0100
 @@ -21,7 +21,7 @@
    let ready; return { ready: () => ready ??= call({ init: 1 }).catch(e => { ready = null; throw e; }), call }; }
  const vision = engine('vision.worker.mjs'), mt = engine('mt.worker.mjs');
@@ -105,9 +105,39 @@ diff -ru a/app.mjs b/app.mjs
      if (p.areas?.length) p.raw = p.raw.filter(b => { const x = b.x + b.w / 2, y = b.oy + (b.pitch || b.lineH) * (b.lines - 1) / 2 + b.lineH / 2, end = b.oy + (b.pitch || b.lineH) * (b.lines - 1) + b.lineH, m = b.lineH * .4; return p.areas.some(a => x > a.x && x < a.x + a.w && y > a.y && y < a.y + a.h && !(a.top && b.oy - a.y < m) && !(a.bot && a.y + a.h - end < m)); });
      if (!p.raw.length) { delete p.raw; return MOBILE ? 'Aucun dialogue trouvé. Essaie en zoomant un peu plus, ou un peu moins.' : 'Aucun dialogue trouvé. Agrandis la page sur le site (Ctrl et +) si le texte est petit.'; }
      const t = await translate(p, p.raw.map(x => x.en)); p.raw.forEach((x, i) => x.fr = t.fr[i]); p.bubbles = p.raw; delete p.raw; dropUnits(p);
+@@ -440,7 +468,7 @@
+ const site = setupSite({ isMobile: () => MOBILE, el, api, toast, translateLive, piece, engines, leave, HOME, conf, saveConf, $, models: () => [['', 'Hors ligne', 1], ...Object.keys(LABEL).filter(m => models[m]).map(m => [m, LABEL[m], keys[models[m].provider] ? 1 : 0])], setModel(m) { if (m && !keys[models[m]?.provider]) return; conf.model = m; $('#eng').value = m; saveConf(); } });
+ const live = setupLive({ $, el, toast, translateLive, H, site: site.ui }); live.setRender(render);
+ function view(v) { $('#live').hidden = v !== 'live'; $('#conv').hidden = v !== 'conv'; $('#tc').setAttribute('aria-pressed', v === 'conv'); document.body.classList.toggle('vc', v === 'conv'); if (v === 'conv') conv.draw(); $('#tl').setAttribute('aria-pressed', v === 'live'); $('#add').hidden = $('#go').hidden = $('#exp').hidden = v === 'live' || v === 'conv'; $('#work').hidden = v !== 'work'; $('#browse').hidden = v !== 'browse'; $('#tw').setAttribute('aria-pressed', v === 'work'); $('#tb').setAttribute('aria-pressed', v === 'browse'); if (v === 'browse') browse.open(); else if (cur?.w) { size(); boxes(); } }
+-const conv = setupConvert({ $, el, H, TOKEN, toast, clean, coll, exportDone, save, isMobile: () => MOBILE, DEVICE: () => DEVICE, stopped: () => stop, setOut: l => { lastOut = l; }, begin() { if (busy || batching) { toast('Attends la fin du travail en cours.'); return false; } busy = true; stop = false; lock(); $('#prog').hidden = false; $('.bar i').style.width = 0; $('#ptxt').textContent = 'Préparation…'; return true; }, end() { busy = false; $('#prog').hidden = true; lock(); } });
++const conv = setupConvert({ $, el, H, TOKEN, toast, clean, coll, exportDone: (...a) => exportDone(...a), save, isMobile: () => MOBILE, DEVICE: () => DEVICE, stopped: () => stop, setOut: l => { lastOut = l; }, begin() { if (busy || batching) { toast('Attends la fin du travail en cours.'); return false; } busy = true; stop = false; lock(); $('#prog').hidden = false; $('.bar i').style.width = 0; $('#ptxt').textContent = 'Préparation…'; return true; }, end() { busy = false; $('#prog').hidden = true; lock(); } });
+ window.bulleConv = conv.add; $('#tc').onclick = () => view('conv'); $('#tw').onclick = () => view('work'); $('#tb').onclick = () => view('browse'); $('#tl').onclick = () => view('live');
+ 
+ // --- Commandes
+diff -ru a/convert.mjs b/convert.mjs
+--- a/convert.mjs	2026-12-29 13:26:42.523839712 +0100
++++ b/convert.mjs	2026-12-29 13:36:30.256791206 +0100
+@@ -50,7 +50,7 @@
+     return el('li', {}, el('div', { className: 'cn dim', textContent: x.name }), el('div', { className: 'cf' }, S, N), pw || '', el('div', { className: 'cb' }, x.stEl, x.bad || x.lock ? '' : el('label', { className: 'chk' }, el('input', { type: 'checkbox', checked: x.web, disabled: working, onchange: e => { setWeb(x, e.target.checked); draw(); } }), 'Webtoon'), x.bad || x.lock ? '' : el('button', { textContent: 'Aperçu', disabled: working, onclick: () => preview(x) }), el('button', { className: 'lnk', textContent: 'Retirer', disabled: working, onclick: () => { items.splice(items.indexOf(x), 1); draw(); } }))); }
+   const box = (k, t) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', checked: opt[k], disabled: working, onchange: e => { opt[k] = e.target.checked; } }), t);
+   function draw() { const top = root.scrollTop; const btns = el('div', { className: 'row big' }, el('button', { className: items.length ? '' : 'main', textContent: items.length ? 'Ajouter des fichiers' : 'Choisir des fichiers', disabled: working, onclick: () => pick() }), el('button', { textContent: 'Choisir un dossier', disabled: working, onclick: () => pick(true) }), items.length ? el('button', { className: 'lnk', textContent: 'Vider la liste', disabled: working, onclick: () => { items.length = 0; draw(); } }) : '');
+-    root.replaceChildren(el('div', { className: 'cwrap' }, el('h1', { textContent: 'Convertir en CBZ' }), el('p', { textContent: 'Prépare tes mangas pour Tachimanga sans les traduire : marges coupées page par page, tomes rangés par série. Les webtoons sont reconnus : leur bande n\'est jamais coupée en haut ni en bas.' }), btns, el('p', { className: 'dim cnote', textContent: adding ? 'Lecture des fichiers…' : items.length ? '' : 'PDF, CBZ, ZIP, CBR, RAR, CB7, 7Z, CBT, TAR, EPUB, ou un dossier d\'images. Plusieurs à la fois.' }),
++    root.replaceChildren(el('div', { className: 'cwrap' }, el('h1', { textContent: 'Convertir en CBZ' }), el('p', { textContent: 'Transforme tes fichiers en CBZ, sans les traduire, et les range dans ta bibliothèque : marges coupées page par page, tomes classés par série. Les webtoons sont reconnus : leur bande n\'est jamais coupée en haut ni en bas.' }), btns, el('p', { className: 'dim cnote', textContent: adding ? 'Lecture des fichiers…' : items.length ? '' : 'PDF, CBZ, ZIP, CBR, RAR, CB7, 7Z, CBT, TAR, EPUB, ou un dossier d\'images. Plusieurs à la fois.' }),
+       ...(items.length ? [el('ul', { className: 'conv' }, ...items.map(row)), el('div', { className: 'copt' }, box('crop', 'Rogner les marges quand une page en a'), box('blank', 'Retirer les pages blanches (sauf webtoons)'), box('dup', 'Retirer la couverture en double (sauf webtoons)')), el('button', { className: 'main go' })] : []))); refresh(); const b = root.querySelector('.go'); if (b) b.onclick = go; root.scrollTop = top; }
+ 
+   // --- Conversion, un fichier après l'autre, une page à la fois
+@@ -66,7 +66,7 @@
+     if (old.length && !confirm(`${old.length > 1 ? old.length + ' fichiers existent déjà' : '« ' + old[0].serie + ', ' + old[0].title + ' » existe déjà'} dans tes exports. Remplacer ?`)) { list = list.filter(x => !old.includes(x)); if (!list.length) return; }
+     if (!begin()) return; working = true; draw(); const out = []; let dir = '', k = 0; const tot = list.reduce((a, x) => a + x.n, 0); let base = 0;
+     for (const x of list) { if (stopped()) break; const S = clean(x.serie), name = clean(x.title); k++; x.st = 'En cours…'; x.fail = ''; refresh(); try { const r = await one(x, S, name, (i, n, t) => { $('.bar i').style.width = (base + i) / tot * 100 + '%'; $('#ptxt').textContent = `${list.length > 1 ? `Fichier ${k} sur ${list.length} · ` : ''}${x.title} : ${t || `page ${i} sur ${n}`}`; }, !await has(S, 'cover.jpg')); if (r.cover) await save(S, 'cover.jpg', r.cover.blob); if (!await has(S, 'details.json')) await save(S, 'details.json', new Blob([JSON.stringify({ title: x.serie.trim(), genre: x.web ? ['Webtoon'] : [], status: '0' }, null, 2)])); dir = r.path.replace(/[\\/][^\\/]*$/, '').replace(/[\\/][^\\/]*$/, ''); x.st = 'ok'; x.res = 'Converti : ' + r.res; out.push([S, name]); } catch (e) { x.st = ''; if (stopped()) { refresh(); break; } if (e instanceof NeedPassword) x.lock = true; else x.fail = e.message; } base += x.n; refresh(); }
+-    working = false; end(); draw(); if (!out.length) { toast(stopped() ? 'Conversion arrêtée.' : 'Aucun fichier converti.', 6000); return; } setOut(out); const ko = list.filter(x => x.fail).length; exportDone(dir, el('h2', { textContent: 'C\'est prêt pour Tachimanga' }), el('p', { textContent: `${out.length} fichier(s) converti(s)` + (ko ? `, ${ko} en échec (détail dans la liste).` : '.') + (stopped() ? ' La suite a été arrêtée.' : '') })); }
++    working = false; end(); draw(); if (!out.length) { toast(stopped() ? 'Conversion arrêtée.' : 'Aucun fichier converti.', 6000); return; } setOut(out); const ko = list.filter(x => x.fail).length; exportDone(dir, el('h2', { textContent: 'C\'est converti' }), el('p', { textContent: `${out.length} fichier(s) converti(s)` + (ko ? `, ${ko} en échec (détail dans la liste).` : '.') + (stopped() ? ' La suite a été arrêtée.' : '') })); }
+   // --- Glisser-déposer, dossiers compris
+   async function drop(dt) { const walk = async (e, path) => { if (e.isFile) { const f = await new Promise((a, b) => e.file(a, b)); if (path) Object.defineProperty(f, 'webkitRelativePath', { value: path + f.name }); return [f]; } const r = e.createReader(), out = []; for (;;) { const l = await new Promise((a, b) => r.readEntries(a, b)); if (!l.length) break; for (const x of l) out.push(...await walk(x, path + e.name + '/')); } return out; }; const en = [...dt.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean), fs = [...dt.files]; add(en.length ? (await Promise.all(en.map(e => walk(e, '')))).flat() : fs); }
+   return { draw, add, drop }; }
 diff -ru a/vision.worker.mjs b/vision.worker.mjs
 --- a/vision.worker.mjs	2026-12-29 13:26:42.727221640 +0100
-+++ b/vision.worker.mjs	2026-12-29 13:28:17.974901477 +0100
++++ b/vision.worker.mjs	2026-12-29 13:37:46.431902630 +0100
 @@ -3,15 +3,18 @@
  import { FONTS, loadFonts, spec, addUserFont } from './fonts.mjs';
  ort.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
@@ -237,7 +267,20 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
  // --- Police la plus proche : on réécrit la même ligne dans chaque police et on compare l'encre
  const FH = 36, STY = Object.keys(FONTS).flatMap(id => [[id, 0], [id, 1]]);
  const tcv = new OffscreenCanvas(1400, 110), tg = tcv.getContext('2d', { willReadFrequently: true }), ncv = new OffscreenCanvas(700, FH), ng = ncv.getContext('2d', { willReadFrequently: true });
-@@ -214,10 +258,17 @@
+@@ -204,7 +248,11 @@
+   const jobs = [];
+   if (region) {
+     const p = Math.max(region.w, region.h) * .25, x = Math.max(0, region.x - p), y = Math.max(0, region.y - p), w = Math.min(W, region.x + region.w + p) - x, h = Math.min(H, region.y + region.h + p) - y;
+-    const { seg } = await detectTile(cv, x, y, w, h); jobs.push({ box: region, seg });
++    // la zone entourée à la main est large : on se resserre sur le texte trouvé dedans, sans le trait de la bulle
++    const { boxes, seg } = await detectTile(cv, x, y, w, h), inside = nms(boxes.filter(b => { const X = b.x + b.w / 2, Y = b.y + b.h / 2; return X > region.x && Y > region.y && X < region.x + region.w && Y < region.y + region.h; }));
++    if (inside.length) for (const b of inside) jobs.push({ box: b, seg });
++    else { let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (let v = 0; v < S; v += 2) for (let u = 0; u < S; u += 2) { if (seg.data[v * S + u] < .5) continue; const X = seg.x + u / seg.r, Y = seg.y + v / seg.r; if (X < region.x || Y < region.y || X > region.x + region.w || Y > region.y + region.h) continue; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
++      jobs.push({ box: x1 - x0 > 8 && y1 - y0 > 6 ? { ...region, x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : region, seg }); }
+   } else {
+     const tiles = []; const L = Math.max(W, H), s = Math.min(W, H);
+     if (L / s <= 1.9) tiles.push([0, 0, W, H]);
+@@ -214,10 +262,17 @@
      bs = nms(bs); const strong = bs.filter(b => b.s > .35 || b.w * b.h < W * H * .06); bs = strong.slice(); for (const s of segs) for (const x of leftovers(s, bs)) if (!strong.some(b => inter(x, b) > 0)) { bs.push(x); strong.push(x); }
      for (const b of bs) jobs.push({ box: b, seg: b.seg });
    }
@@ -257,7 +300,7 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
      const n = L.reduce((a, l) => a + l.k, 0), conf = n ? L.reduce((a, l) => a + l.conf * l.k, 0) / n : 0, foreign = L.reduce((a, l) => a + l.foreign, 0);
      const en = joinLines(L.map(l => l.text));
      if (!region && /all rights reserved|copyright|https?:|www\.|\.(com|net|org)\b/i.test(en)) continue;
-@@ -231,12 +282,13 @@
+@@ -231,12 +286,13 @@
    styleAll(cv, res); chooseFonts(res);
    for (const r of res) G.putImageData(r.er.patch, r.b.x0, r.b.y0);
    const lumc = c => c[0] * .299 + c[1] * .587 + c[2] * .114;

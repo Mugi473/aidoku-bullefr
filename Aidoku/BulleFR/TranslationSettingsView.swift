@@ -43,6 +43,13 @@ struct TranslationSettingsView: View {
                     Text(series)
                 }
             }
+            Section {
+                Button("Convertir PDF, CBR, EPUB… en CBZ", systemImage: "arrow.triangle.2.circlepath.doc.on.clipboard") {
+                    TranslationDialogViewController.presentConverter(from: host)
+                }
+            } footer: {
+                Text("Plusieurs fichiers à la fois. Les tomes et chapitres sont rangés par série dans ta bibliothèque.")
+            }
             storageSection
         }
         .navigationTitle("Traduction")

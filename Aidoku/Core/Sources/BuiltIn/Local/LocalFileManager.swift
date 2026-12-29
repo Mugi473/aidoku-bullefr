@@ -437,6 +437,80 @@ extension LocalFileManager {
     }
 }
 
+// MARK: Converted Files
+extension LocalFileManager {
+    /// Moves converted files (one folder per series) to the local files, and adds the series to the library.
+    func importConverted(from folder: URL) async -> (added: Int, failed: Int) {
+        let fileManager = FileManager.default
+        let localFolder = fileManager.documentDirectory.appendingPathComponent("Local", isDirectory: true)
+        localFolder.createDirectory()
+        var added = 0
+        var failed = 0
+        for series in folder.contents where series.isDirectory {
+            let name = series.lastPathComponent
+            let id = name.normalized
+            let isNew = await !LocalFileDataManager.shared.hasSeries(id: id)
+            let destination = localFolder.appendingPathComponent(id, isDirectory: true)
+            let files = series.contents
+                .filter { Self.allowedFileExtensions.contains($0.pathExtension.lowercased()) }
+                .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+            guard !files.isEmpty else { continue }
+
+            self.suppressFileEvents = true
+            destination.createDirectory()
+            var moved: [URL] = []
+            for file in files {
+                var target = destination.appendingPathComponent(file.lastPathComponent)
+                var counter = 1
+                while target.exists {
+                    target = destination.appendingPathComponent("\(file.deletingPathExtension().lastPathComponent) (\(counter)).cbz")
+                    counter += 1
+                }
+                do {
+                    try fileManager.moveItem(at: file, to: target)
+                    moved.append(target)
+                } catch {
+                    LogManager.logger.error("Failed to move converted file \(file.lastPathComponent): \(error)")
+                    failed += 1
+                }
+            }
+            let coverURL = series.appendingPathComponent("cover.jpg")
+            let hasCover = Self.allowedImageExtensions.contains { destination.appendingPathComponent("cover.\($0)").exists }
+            if !hasCover, coverURL.exists {
+                try? fileManager.moveItem(at: coverURL, to: destination.appendingPathComponent("cover.jpg"))
+            }
+            for file in moved {
+                let title = file.deletingPathExtension().lastPathComponent
+                let number = title.split(separator: " ").dropFirst().first.flatMap { Float($0) }
+                let isVolume = title.hasPrefix("Tome ") && number != nil
+                let isChapter = title.hasPrefix("Chapitre ") && number != nil
+                do {
+                    try await uploadFile(
+                        from: file,
+                        skipUpload: true,
+                        mangaId: id,
+                        mangaName: name,
+                        chapterName: isVolume || isChapter ? "" : title,
+                        volume: isVolume ? number : nil,
+                        chapter: isChapter ? number : nil
+                    )
+                    added += 1
+                } catch {
+                    LogManager.logger.error("Failed to add converted file \(title): \(error)")
+                    failed += 1
+                }
+            }
+            self.suppressFileEvents = false
+            try? fileManager.removeItem(at: series)
+
+            guard isNew, let manga = await LocalFileDataManager.shared.fetchLocalSeries(id: id) else { continue }
+            let chapters = await LocalFileDataManager.shared.fetchChapters(mangaId: id)
+            await MangaManager.shared.addToLibrary(manga: manga, chapters: chapters)
+        }
+        return (added, failed)
+    }
+}
+
 extension LocalFileManager {
     func setCover(for mangaKey: String, image: PlatformImage) async -> String? {
         let mangaData = await LocalFileDataManager.shared.fetchLocalSeries(id: mangaKey)

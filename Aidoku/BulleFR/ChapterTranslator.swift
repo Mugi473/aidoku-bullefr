@@ -25,6 +25,8 @@ final class ChapterTranslator: ObservableObject {
         var done = 0
         var total = 0
         var phase = Phase.waiting
+        /// Fabrique un CBZ français quand tout est traduit.
+        var exports = false
 
         var id: String { ChapterTranslator.id(manga, chapter) }
         var progress: Double { total == 0 ? 0 : Double(done) / Double(total) }
@@ -34,7 +36,11 @@ final class ChapterTranslator: ObservableObject {
     /// Chapitres prêts, avec le nom des pages gardées.
     @Published private(set) var finished: [String: Set<String>] = [:]
     private var worker: Task<Void, Never>?
+    /// CBZ prêts, proposés ensemble à la fin.
+    private(set) var exported: [URL] = []
     private static let pagesAtOnce = 14
+    /// Pas de feuille de partage pendant l'essai automatique.
+    static var isTesting = false
 
     private static let file = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -58,15 +64,16 @@ final class ChapterTranslator: ObservableObject {
 
     func item(_ id: String) -> Item? { items.first { $0.id == id } }
 
-    func add(_ manga: AidokuRunner.Manga, _ chapters: [AidokuRunner.Chapter]) {
+    func add(_ manga: AidokuRunner.Manga, _ chapters: [AidokuRunner.Chapter], exports: Bool = false) {
         let center = TranslationCenter.shared
         if center.blockingError != nil { center.retry(offline: center.isOffline) }
         for chapter in chapters {
             let id = Self.id(manga, chapter)
             if let index = items.firstIndex(where: { $0.id == id }) {
                 if case .failed = items[index].phase { items[index].phase = .waiting }
+                items[index].exports = items[index].exports || exports
             } else {
-                items.append(Item(manga: manga, chapter: chapter))
+                items.append(Item(manga: manga, chapter: chapter, exports: exports))
             }
         }
         start()
@@ -116,6 +123,7 @@ final class ChapterTranslator: ObservableObject {
             }
             worker = nil
             UIApplication.shared.isIdleTimerDisabled = false
+            shareExports()
             if ReaderTranslationController.active == nil { TranslationCenter.shared.endSession() }
         }
     }
@@ -209,9 +217,37 @@ final class ChapterTranslator: ObservableObject {
         guard missing == 0 else {
             return update(id) { $0.phase = .failed(missing == 1 ? "Une page n'a pas pu être chargée." : "\(missing) pages n'ont pas pu être chargées.") }
         }
-        items.removeAll { $0.id == id }
         finished[id] = files
         save()
+        if self.item(id)?.exports == true {
+            do {
+                exported.append(try await ChapterExport.write(
+                    series: item.manga.title,
+                    chapter: item.chapter,
+                    pages: jobs.indices.map { index in
+                        if case .translated(let url) = results[index] { return .translated(url) }
+                        return .original(jobs[index].load)
+                    }
+                ))
+            } catch {
+                LogManager.logger.error("Export CBZ : \(error)")
+                return update(id) { $0.phase = .failed("Le CBZ n'a pas pu être créé. Vérifie la place libre.") }
+            }
+        }
+        items.removeAll { $0.id == id }
+    }
+}
+
+extension ChapterTranslator {
+    private func shareExports() {
+        let files = exported.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !files.isEmpty, !Self.isTesting, let host = UIApplication.shared.appDelegate?.topViewController else { return }
+        exported = []
+        let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = host.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: host.view.bounds.midX, y: host.view.bounds.midY, width: 0, height: 0)
+        sheet.popoverPresentationController?.permittedArrowDirections = []
+        host.present(sheet, animated: true)
     }
 }
 
@@ -263,6 +299,9 @@ struct ChapterTranslationButton: View {
         } else {
             Button { translator.add(manga, [chapter]) } label: {
                 Label(item == nil ? "Traduire à l'avance" : "Reprendre la traduction", systemImage: "character.bubble")
+            }
+            Button { translator.add(manga, [chapter], exports: true) } label: {
+                Label("Exporter en français (CBZ)", systemImage: "square.and.arrow.up")
             }
         }
     }

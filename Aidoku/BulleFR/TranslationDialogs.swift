@@ -32,6 +32,8 @@ final class TranslationDialogViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.165, green: 0.169, blue: 0.184, alpha: 1)
+        edgesForExtendedLayout = []
+        if dialog == .convert { UIApplication.shared.isIdleTimerDisabled = true }
         spinner.center = view.center
         spinner.autoresizingMask = [
             .flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin, .flexibleRightMargin
@@ -66,8 +68,10 @@ final class TranslationDialogViewController: UIViewController {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         let engine = TranslationEngine.shared
-        guard engine.dialogHost === self else { return }
+        // une alerte ou le choix des fichiers par-dessus ne ferme pas la fenêtre
+        guard engine.dialogHost === self, isBeingDismissed || navigationController?.isBeingDismissed == true || view.window == nil && presentedViewController == nil else { return }
         engine.dialogHost = nil
+        if dialog == .convert { UIApplication.shared.isIdleTimerDisabled = ChapterTranslator.shared.isRunning }
         engine.closeDialog()
         if let webView = engine.webView {
             webView.alpha = 1
@@ -86,6 +90,23 @@ final class TranslationDialogViewController: UIViewController {
         let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in self?.dismiss(animated: true) })
         present(alert, animated: true)
+    }
+}
+
+extension TranslationDialogViewController {
+    /// Convertisseur PDF, CBR, EPUB… vers CBZ.
+    static func presentConverter(from host: UIViewController?) {
+        let controller = TranslationDialogViewController(.convert) {}
+        controller.navigationItem.title = "Convertir en CBZ"
+        controller.navigationItem.rightBarButtonItem = UIBarButtonItem(
+            systemItem: .done,
+            primaryAction: UIAction { [weak controller] _ in controller?.dismiss(animated: true) }
+        )
+        let navigation = UINavigationController(rootViewController: controller)
+        navigation.overrideUserInterfaceStyle = .dark
+        // un glissement involontaire arrêterait la conversion
+        navigation.isModalInPresentation = true
+        host?.present(navigation, animated: true)
     }
 }
 

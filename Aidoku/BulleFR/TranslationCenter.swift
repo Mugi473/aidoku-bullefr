@@ -346,11 +346,12 @@ final class TranslationCenter {
         let failure = error as? TranslationError
             ?? TranslationError(kind: "moteur", message: "Le moteur s'est arrêté. Réessaie.")
         LogManager.logger.error("Traduction : \(failure.kind), \(failure.message), \(error)")
-        for job in jobs { set(.failed(failure), for: job.id) }
-        guard failure.kind != "page" else { return }
-        blockingError = failure
-        for waiting in queue + pages.map(\.job) { set(.failed(failure), for: waiting.id) }
-        clear()
+        // l'arrêt est noté avant de prévenir le lecteur, sinon il redemanderait aussitôt les mêmes pages
+        let isBlocking = failure.kind != "page"
+        if isBlocking { blockingError = failure }
+        let waiting = isBlocking ? queue + pages.map(\.job) : []
+        if isBlocking { clear() }
+        for job in jobs + waiting { set(.failed(failure), for: job.id) }
     }
 
     /// Étape 1 : la page est reprise du disque, ou ses bulles sont lues.
@@ -395,6 +396,11 @@ final class TranslationCenter {
                 return
             }
             guard generation == self.generation else { return TranslationEngine.shared.forget([key]) }
+            if let blockingError {
+                // le traducteur s'est arrêté pendant cette lecture
+                TranslationEngine.shared.forget([key])
+                return set(.failed(blockingError), for: job.id)
+            }
             pages.append(.init(job: job, hash: hash, key: key, reading: result, isWhole: isWhole))
         } catch {
             guard generation == self.generation else { return }

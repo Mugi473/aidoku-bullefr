@@ -346,6 +346,8 @@ enum SelfTest {
         reader?.present(UINavigationController(rootViewController: UIHostingController(rootView: AppIconSettingsView())), animated: false)
         await pause(1.5)
         photo("8-icones")
+        result["icones-ecran"] = true
+        save()
         var isGood = UIApplication.shared.supportsAlternateIcons
         for icon in AppIcon.allCases where isGood && icon.image == nil { isGood = false }
         Task {
@@ -355,6 +357,8 @@ enum SelfTest {
                 result["icones-message"] = "\(error)"
             }
         }
+        result["icones-images"] = isGood
+        save()
         let hasChanged = await wait(15) { AppIcon.current == .livre }
         result["icones"] = isGood && hasChanged
     }

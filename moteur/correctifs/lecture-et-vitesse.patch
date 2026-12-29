@@ -137,8 +137,8 @@ diff -ru a/convert.mjs b/convert.mjs
    return { draw, add, drop }; }
 diff -ru a/vision.worker.mjs b/vision.worker.mjs
 --- a/vision.worker.mjs	2026-12-29 13:26:42.727221640 +0100
-+++ b/vision.worker.mjs	2026-12-29 13:37:46.431902630 +0100
-@@ -3,15 +3,18 @@
++++ b/vision.worker.mjs	2026-12-29 14:44:27.987799791 +0100
+@@ -3,15 +3,19 @@
  import { FONTS, loadFonts, spec, addUserFont } from './fonts.mjs';
  ort.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)) : 1;
@@ -147,9 +147,10 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
  const S = 1024;
  const buf = async f => new Uint8Array(await (await fetch(f)).arrayBuffer());
  
-+const ask = async (k, b) => { const r = await fetch('/api/vision/' + k, { method: 'POST', headers: { 'Content-Type': 'application/x-bulle' }, body: b }); if (!r.ok) throw Error('calcul natif absent'); return r.arrayBuffer(); };
++// un refus passager (app en arrière-plan, mémoire pleine) ne doit pas condamner la puce pour toute la séance
++const ask = async (k, b) => { for (let i = 0; ; i++) { const r = await fetch('/api/vision/' + k, { method: 'POST', headers: { 'Content-Type': 'application/x-bulle' }, body: b }).catch(() => null); if (r?.ok) return r.arrayBuffer(); if (!r || r.status !== 500 || i > 2) throw Error('calcul natif absent'); await new Promise(n => setTimeout(n, 400 * (i + 1))); } };
 +async function sessions() { if (rec) return; const o = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }; det = await ort.InferenceSession.create(await buf('models/detect.onnx'), o); rec = await ort.InferenceSession.create(await buf('models/rec.onnx'), o); }
-+const slow = async () => { native = false; await sessions(); };
++const slow = async () => { try { await sessions(); native = false; } catch { throw Error('La lecture des bulles a échoué. Réessaie dans un instant.'); } };
  async function init() {
    await loadFonts(self.fonts).catch(() => {});
 -  const o = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -161,7 +162,7 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
    chars = await (await fetch('models/chars.json')).json();
    // On ne garde que les caractères utiles à l'anglais
    const ok = new Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!?.,'\"-:;()&%$#*/+~…’‘“”—–éèêÉ");
-@@ -26,15 +29,17 @@
+@@ -26,15 +30,17 @@
    const c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true });
    g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.imageSmoothingQuality = 'high';
    g.drawImage(src, tx, ty, tw, th, 0, 0, w, h);
@@ -184,7 +185,7 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
  }
  // Textes vus par le masque mais hors de tout bloc détecté
  function leftovers(seg, bs) {
-@@ -113,24 +118,35 @@
+@@ -113,24 +119,35 @@
    return { x0, y0, w, h, im, m: useSeg ? m : fg, lines, lineH: median(lines.map(l => l.h)), bg, col };
  }
  
@@ -232,7 +233,7 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
  function joinLines(ls) {
    let s = '';
    for (const t of ls) { if (!t) continue; if (/[A-Za-z]-$/.test(s) && /^[A-Za-z]/.test(t) && !/--$/.test(s)) s = s.slice(0, -1) + t; else s += (s ? ' ' : '') + t; }
-@@ -180,6 +196,34 @@
+@@ -180,6 +197,34 @@
    return { x: nx, y: ny, w: Math.max(t.x + t.w, r - pad) - nx, h: Math.max(t.y + t.h, b - pad) - ny };
  }
  
@@ -267,20 +268,21 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
  // --- Police la plus proche : on réécrit la même ligne dans chaque police et on compare l'encre
  const FH = 36, STY = Object.keys(FONTS).flatMap(id => [[id, 0], [id, 1]]);
  const tcv = new OffscreenCanvas(1400, 110), tg = tcv.getContext('2d', { willReadFrequently: true }), ncv = new OffscreenCanvas(700, FH), ng = ncv.getContext('2d', { willReadFrequently: true });
-@@ -204,7 +248,11 @@
+@@ -204,7 +249,12 @@
    const jobs = [];
    if (region) {
      const p = Math.max(region.w, region.h) * .25, x = Math.max(0, region.x - p), y = Math.max(0, region.y - p), w = Math.min(W, region.x + region.w + p) - x, h = Math.min(H, region.y + region.h + p) - y;
 -    const { seg } = await detectTile(cv, x, y, w, h); jobs.push({ box: region, seg });
 +    // la zone entourée à la main est large : on se resserre sur le texte trouvé dedans, sans le trait de la bulle
 +    const { boxes, seg } = await detectTile(cv, x, y, w, h), inside = nms(boxes.filter(b => { const X = b.x + b.w / 2, Y = b.y + b.h / 2; return X > region.x && Y > region.y && X < region.x + region.w && Y < region.y + region.h; }));
-+    if (inside.length) for (const b of inside) jobs.push({ box: b, seg });
++    if (inside.length > 1) for (const b of inside) jobs.push({ box: b, seg });
 +    else { let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1; for (let v = 0; v < S; v += 2) for (let u = 0; u < S; u += 2) { if (seg.data[v * S + u] < .5) continue; const X = seg.x + u / seg.r, Y = seg.y + v / seg.r; if (X < region.x || Y < region.y || X > region.x + region.w || Y > region.y + region.h) continue; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); }
++      if (inside[0]) { const b = inside[0]; x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); }
 +      jobs.push({ box: x1 - x0 > 8 && y1 - y0 > 6 ? { ...region, x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : region, seg }); }
    } else {
      const tiles = []; const L = Math.max(W, H), s = Math.min(W, H);
      if (L / s <= 1.9) tiles.push([0, 0, W, H]);
-@@ -214,10 +262,17 @@
+@@ -214,10 +264,17 @@
      bs = nms(bs); const strong = bs.filter(b => b.s > .35 || b.w * b.h < W * H * .06); bs = strong.slice(); for (const s of segs) for (const x of leftovers(s, bs)) if (!strong.some(b => inter(x, b) > 0)) { bs.push(x); strong.push(x); }
      for (const b of bs) jobs.push({ box: b, seg: b.seg });
    }
@@ -300,7 +302,7 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
      const n = L.reduce((a, l) => a + l.k, 0), conf = n ? L.reduce((a, l) => a + l.conf * l.k, 0) / n : 0, foreign = L.reduce((a, l) => a + l.foreign, 0);
      const en = joinLines(L.map(l => l.text));
      if (!region && /all rights reserved|copyright|https?:|www\.|\.(com|net|org)\b/i.test(en)) continue;
-@@ -231,12 +286,13 @@
+@@ -231,12 +288,13 @@
    styleAll(cv, res); chooseFonts(res);
    for (const r of res) G.putImageData(r.er.patch, r.b.x0, r.b.y0);
    const lumc = c => c[0] * .299 + c[1] * .587 + c[2] * .114;

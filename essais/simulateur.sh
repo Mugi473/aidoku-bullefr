@@ -21,4 +21,12 @@ print('manque :',m) if m else print('tout est bon');sys.exit(bool(m))" "out/essa
   vm_stat | head -4 > "out/essais/$nom-memoire.txt"; xcrun simctl shutdown "$D"; xcrun simctl delete "$D"; }
 [[ "${2:-tous}" = iphone ]] || one ipad '^iPad Pro .12.9-inch. .5th' '^iPad Pro .*(12.9|13)-inch'
 [[ "${2:-tous}" = ipad ]] || one iphone '^iPhone 14 Pro$' '^iPhone .* Pro$'
-kill $O; cp ~/Library/Logs/DiagnosticReports/{Aidoku,com.apple.WebKit,Jetsam}* out/essais/ 2>/dev/null; exit $ok
+kill $O; cp ~/Library/Logs/DiagnosticReports/{Aidoku,com.apple.WebKit,Jetsam}* out/essais/ 2>/dev/null
+for f in out/essais/Aidoku*.ips; do [ -f "$f" ] && { echo "plantage : $f"; python3 - "$f" <<'P' || head -c 3000 "$f"
+import json,sys
+d=json.loads(open(sys.argv[1]).read().split("\n",1)[1]);print(d.get("exception"),d.get("termination"),d.get("asi"))
+t=d["threads"][d.get("faultingThread",0)]
+for x in t["frames"][:18]:print(" ",d["usedImages"][x["imageIndex"]].get("name"),x.get("symbol"),x.get("sourceFile"),x.get("sourceLine"))
+P
+}; done
+exit $ok

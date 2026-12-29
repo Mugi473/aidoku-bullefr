@@ -90,6 +90,7 @@ final class ReaderTranslationController: NSObject {
         self.reader = reader
         self.store = store
         super.init()
+        NativeVision.warmUp()
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .translationDidChange, object: nil)
     }
 

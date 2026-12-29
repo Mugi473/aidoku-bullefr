@@ -36,6 +36,11 @@ enum NativeVision {
         }
     }
 
+    /// Charge les modèles sans attendre la première page : la toute première fois, iOS les prépare pour la puce.
+    static func warmUp() {
+        DispatchQueue.global(qos: .utility).async { _ = answer(0, UnsafeBufferPointer(start: nil, count: 0)) }
+    }
+
     private static func answer(_ kind: Int, _ input: UnsafeBufferPointer<UInt8>) -> Data? {
         lock.lock()
         defer { lock.unlock() }

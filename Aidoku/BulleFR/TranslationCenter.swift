@@ -11,6 +11,7 @@ import UIKit
 extension Notification.Name {
     /// `object` : identifiant de la page (String), ou nil si toutes les pages sont concernées.
     static let translationDidChange = Notification.Name("BulleFR.translationDidChange")
+    static let translationRelayDidChange = Notification.Name("Yomibulle.translationRelayDidChange")
 }
 
 @MainActor
@@ -49,6 +50,13 @@ final class TranslationCenter {
         let load: () async -> Data?
     }
 
+    /// Réglages avec lesquels une page gardée est encore bonne.
+    private struct Signatures {
+        /// Celle des nouvelles pages.
+        let own: String
+        let accepted: [String]
+    }
+
     private struct ReadPage {
         var job: Job
         let hash: String
@@ -75,14 +83,16 @@ final class TranslationCenter {
     private static let maxReaders = 2
     private var translating: Task<Void, Never>?
     private var losses = 0
-    private var signatures: [String: [String]] = [:]
+    private var signatures: [String: Signatures] = [:]
     /// Webtoon : dernière demande de chaque image, pour reporter une correction dans les voisines.
     private var webtoonJobs: [String: Job] = [:]
     private var waiters: [String: [CheckedContinuation<State?, Never>]] = [:]
     /// Change à chaque nouveau réglage : un résultat commencé avant est ignoré.
     private var generation = 0
-    /// Choisi quand le traducteur ne répond pas : hors ligne jusqu'à la fermeture du lecteur.
-    private(set) var isOffline = false
+    /// Traducteur qui remplace celui des réglages quand il ne répond pas. Vide : le moteur hors ligne.
+    private(set) var relay: String?
+    private var relayDate = Date.distantPast
+    var isOffline: Bool { relay == "" }
     /// Un échec du traducteur arrête la file, pour ne pas répéter la même erreur à chaque page.
     private(set) var blockingError: TranslationError?
     private(set) var lastTexts: [[String]] = []
@@ -94,6 +104,7 @@ final class TranslationCenter {
     func state(of id: String) -> State? { states[id] }
 
     func enqueue(_ jobs: [Job]) {
+        forgetOldRelay()
         for job in jobs {
             if let index = queue.firstIndex(where: { $0.id == job.id }) {
                 queue[index].priority = min(queue[index].priority, job.priority)
@@ -218,19 +229,59 @@ final class TranslationCenter {
         webtoonJobs = [:]
         blockingError = nil
         guard !ChapterTranslator.shared.isRunning else { return }
-        isOffline = false
+        relay = nil
         TranslationEngine.shared.releaseWhenIdle()
         Task { ChapterTranslator.shared.forget(await store.trim()) }
     }
 
     func retry(offline: Bool) {
-        isOffline = offline
+        relay = offline ? "" : nil
+        relayDate = Date()
         blockingError = nil
         generation += 1
         signatures = [:]
-        states = states.filter { if case .failed = $0.value { false } else { true } }
+        keepFinishedPages()
         answerAll()
         NotificationCenter.default.post(name: .translationDidChange, object: nil)
+    }
+
+    /// Une page commencée avec l'ancien traducteur ne reviendra pas : elle sera redemandée.
+    private func keepFinishedPages() {
+        states = states.filter {
+            switch $0.value {
+                case .translated, .empty: true
+                default: false
+            }
+        }
+    }
+
+    /// Le traducteur ne répond pas : le suivant prend la suite, sans rien demander.
+    private func passOn(after failure: TranslationError) -> Bool {
+        guard
+            TranslationRelay.isOn, !["page", "moteur", "perdu", "occupe"].contains(failure.kind),
+            let next = TranslationRelay.next(after: relay, selected: TranslationEngine.shared.selected)
+        else { return false }
+        LogManager.logger.info("Relais de traduction : \(next.isEmpty ? "hors ligne" : next), \(failure.message)")
+        relay = next
+        relayDate = Date()
+        generation += 1
+        signatures = [:]
+        keepFinishedPages()
+        clear()
+        answerAll()
+        NotificationCenter.default.post(name: .translationRelayDidChange, object: nil)
+        NotificationCenter.default.post(name: .translationDidChange, object: nil)
+        return true
+    }
+
+    /// De temps en temps, le traducteur des réglages a une nouvelle chance. Jamais au milieu d'une page.
+    private func forgetOldRelay() {
+        guard
+            TranslationRelay.isOn, relay != nil, relayDate.timeIntervalSinceNow < -600,
+            queue.isEmpty, pages.isEmpty, readers == 0, translating == nil
+        else { return }
+        relay = nil
+        signatures = [:]
     }
 
     /// Réglages modifiés : tout est à revoir, les pages déjà faites avec les mêmes réglages sont reprises du disque.
@@ -240,7 +291,8 @@ final class TranslationCenter {
         states = [:]
         clear()
         blockingError = nil
-        isOffline = false
+        relay = nil
+        TranslationEngine.shared.forgetTranslators()
         answerAll()
         NotificationCenter.default.post(name: .translationDidChange, object: nil)
     }
@@ -255,9 +307,10 @@ final class TranslationCenter {
     }
 
     /// Enregistre une page corrigée à la main. Elle passe avant toute autre version, même si les réglages changent.
-    func saveCorrection(_ change: TranslationEngine.Change, for id: String) async throws {
+    func saveCorrection(_ change: TranslationEngine.Change, for id: String, series: String) async throws {
         guard let hash = hashes[id], let image = change.image else { return }
         let url = try await store.save(image, bubbles: change.bubbles, hash, signature: TranslationStore.correction)
+        share(image, change.bubbles, hash, series: series, signature: TranslationStore.correction)
         revisions[id, default: 0] += 1
         set(.translated(url), for: id)
         if let job = webtoonJobs[id] { await propagate(job, change.bubbles) }
@@ -280,7 +333,7 @@ final class TranslationCenter {
                     index: job.index + (isAbove ? 1 : -1),
                     total: job.total,
                     mode: job.mode,
-                    offline: false,
+                    relay: nil,
                     again: false
                 ), bubbles: bubbles, from: source, isAbove: isAbove),
                 case .translated(url) = states[neighbour.id],
@@ -336,11 +389,17 @@ final class TranslationCenter {
         }
     }
 
-    private func signatures(for series: String, mode: String) async throws -> [String] {
+    private func signatures(for series: String, mode: String) async throws -> Signatures {
         let key = mode == "w" ? "w|" + series : series
         if let known = signatures[key] { return known }
         let generation = generation
-        let value = try await TranslationEngine.shared.signatures(series: series, mode: mode, offline: isOffline)
+        let engine = TranslationEngine.shared
+        if engine.known.isEmpty { _ = try await engine.translators() }
+        let usual = try await engine.signatures(series: series, mode: mode, relay: nil)
+        // pendant un relais, les pages déjà faites par le traducteur habituel restent les meilleures
+        let relayed = relay == nil ? [] : try await engine.signatures(series: series, mode: mode, relay: relay)
+        guard let own = (relayed + usual).first else { throw TranslationError(kind: "moteur", message: "Réponse illisible du moteur.") }
+        let value = Signatures(own: own, accepted: usual + relayed)
         if generation == self.generation { signatures[key] = value }
         return value
     }
@@ -349,6 +408,7 @@ final class TranslationCenter {
         let failure = error as? TranslationError
             ?? TranslationError(kind: "moteur", message: "Le moteur s'est arrêté. Réessaie.")
         LogManager.logger.error("Traduction : \(failure.kind), \(failure.message), \(error)")
+        if passOn(after: failure) { return }
         // l'arrêt est noté avant de prévenir le lecteur, sinon il redemanderait aussitôt les mêmes pages
         let isBlocking = failure.kind != "page"
         if isBlocking { blockingError = failure }
@@ -370,9 +430,14 @@ final class TranslationCenter {
             if job.mode == "w" { webtoonJobs[job.id] = job }
             if job.again {
                 await store.removeCorrection(hash)
+                if CloudOptions.sharesPages { await CloudFolder.pages.removeCorrection(hash, series: job.series) }
             } else {
-                for signature in try await signatures(for: job.series, mode: job.mode) {
-                    guard let saved = await store.find(hash, signature: signature) else { continue }
+                let known = try await signatures(for: job.series, mode: job.mode)
+                var saved: (url: URL, isEmpty: Bool)?
+                for signature in known.accepted where saved == nil { saved = await store.find(hash, signature: signature) }
+                let isCorrected = saved?.url.lastPathComponent.contains("-\(TranslationStore.correction).") == true
+                if !isCorrected, let shared = await sharedPage(hash, job, known, onlyCorrection: saved != nil) { saved = shared }
+                if let saved {
                     if generation == self.generation { set(saved.isEmpty ? .empty : .translated(saved.url), for: job.id) }
                     return
                 }
@@ -388,13 +453,14 @@ final class TranslationCenter {
                 index: job.index,
                 total: job.total,
                 mode: job.mode,
-                offline: isOffline,
+                relay: relay,
                 again: job.again,
                 before: before,
                 after: after
             ))
             guard let key = result.key else {
                 _ = try await store.save(nil, bubbles: nil, hash, signature: isWhole ? result.signature : "partiel")
+                if isWhole { share(nil, nil, hash, series: job.series, signature: result.signature) }
                 if generation == self.generation { set(.empty, for: job.id) }
                 return
             }
@@ -408,6 +474,30 @@ final class TranslationCenter {
         } catch {
             guard generation == self.generation else { return }
             fail([job], error)
+        }
+    }
+
+    /// Page déjà traduite ou corrigée sur un autre appareil. Elle est copiée ici, puis servie comme une page d'ici.
+    private func sharedPage(
+        _ hash: String, _ job: Job, _ signatures: Signatures, onlyCorrection: Bool
+    ) async -> (url: URL, isEmpty: Bool)? {
+        guard CloudOptions.sharesPages else { return nil }
+        let rank = TranslationRelay.rank(relay ?? TranslationEngine.shared.selected)
+        guard let page = await CloudFolder.pages.sharedPage(
+            hash, series: job.series, signatures: signatures.accepted, rank: rank, onlyCorrection: onlyCorrection
+        ) else { return nil }
+        let signature = page.isCorrection ? TranslationStore.correction : page.signature ?? signatures.own
+        guard let url = try? await store.save(page.image, bubbles: page.bubbles, hash, signature: signature) else { return nil }
+        revisions[job.id, default: 0] += 1
+        return (url, page.image == nil)
+    }
+
+    /// Met une page finie à disposition des autres appareils, sans ralentir la suite.
+    private func share(_ image: Data?, _ bubbles: String?, _ hash: String, series: String, signature: String) {
+        guard CloudOptions.sharesPages else { return }
+        let rank = TranslationRelay.rank(relay ?? TranslationEngine.shared.selected)
+        Task.detached(priority: .utility) {
+            await CloudFolder.pages.share(image, bubbles: bubbles, hash: hash, series: series, signature: signature, rank: rank)
         }
     }
 
@@ -442,7 +532,7 @@ final class TranslationCenter {
     private func translate(_ group: [ReadPage]) async {
         let generation = generation
         do {
-            try await TranslationEngine.shared.translate(group.map(\.key), offline: isOffline, again: group.contains(where: \.job.again))
+            try await TranslationEngine.shared.translate(group.map(\.key), relay: relay, again: group.contains(where: \.job.again))
         } catch {
             guard generation == self.generation else { return }
             return again(group.map(\.job), after: error)
@@ -456,6 +546,7 @@ final class TranslationCenter {
                 // un résultat partiel est montré, mais sera redemandé la prochaine fois
                 let isSafe = output.isReliable && page.isWhole
                 let url = try await store.save(output.image, bubbles: output.bubbles, page.hash, signature: isSafe ? output.signature : "partiel")
+                if isSafe { share(output.image, output.bubbles, page.hash, series: job.series, signature: output.signature) }
                 guard generation == self.generation else { return }
                 revisions[job.id, default: 0] += 1
                 set(output.image == nil ? .empty : .translated(url), for: job.id)

@@ -22,6 +22,8 @@ final class ReaderTranslationController: NSObject {
     private let store: ReaderTemporaryPageStore
     private var currentPages = 1...1
     private let status = UIButton(configuration: .filled())
+    /// Message affiché quelques secondes.
+    private var notice: String?
 
     private(set) lazy var button = makeButton("character.bubble", "Traduire en français") { $0.toggle() }
     private(set) lazy var dialoguesButton = makeButton("text.bubble", "Dialogues de la page") { $0.toggleDialogues() }
@@ -92,6 +94,7 @@ final class ReaderTranslationController: NSObject {
         super.init()
         NativeVision.warmUp()
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .translationDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(relayDidChange), name: .translationRelayDidChange, object: nil)
     }
 
     deinit {
@@ -167,6 +170,10 @@ extension ReaderTranslationController {
                 return self.priority(position)
             }
             let last = min(currentPages.upperBound + pagesAhead, pages.count)
+            // vers la fin du chapitre, le suivant se prépare
+            if currentPages.upperBound * 10 >= pages.count * 7, let reader, let next = reader.chapterToPrepare {
+                ChapterTranslator.shared.prepareNext(reader.manga, next)
+            }
             if currentPages.lowerBound >= 1, currentPages.lowerBound <= last {
                 TranslationCenter.shared.enqueue((currentPages.lowerBound...last).compactMap { position in
                     job(in: pages, at: position, priority: priority(position) ?? 5)
@@ -382,6 +389,18 @@ extension ReaderTranslationController {
         }
     }
 
+    /// Un autre traducteur a pris la suite : on le dit, sans arrêter la lecture.
+    @objc private func relayDidChange() {
+        guard Self.active === self, let relay = TranslationCenter.shared.relay else { return }
+        notice = "Relais : " + TranslationRelay.name(relay)
+        updateStatus()
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            self?.notice = nil
+            self?.updateStatus()
+        }
+    }
+
     private var currentStates: [TranslationCenter.State] {
         guard let pages = reader?.pages else { return [] }
         return currentPages.compactMap { position in
@@ -404,12 +423,12 @@ extension ReaderTranslationController {
                 default: false
             }
         }
-        guard isTranslating, currentError != nil || isBusy else {
+        guard isTranslating, currentError != nil || isBusy || notice != nil else {
             status.isHidden = true
             return
         }
-        let text = currentError == nil ? "Traduction…" : "Traduction interrompue, touche ici"
-        status.configuration?.showsActivityIndicator = currentError == nil
+        let text = currentError == nil ? notice ?? "Traduction…" : "Traduction interrompue, touche ici"
+        status.configuration?.showsActivityIndicator = currentError == nil && isBusy
         status.configuration?.image = currentError == nil ? nil : UIImage(systemName: "exclamationmark.triangle.fill")
         status.configuration?.attributedTitle = AttributedString(
             text,

@@ -26,6 +26,7 @@ struct TranslationSettingsView: View {
             ChapterTranslationSection()
             translatorSection
             DeviceTranslatorsSection { Task { await reload() } }
+            TranslationRelaySection(translators: translators, selected: selected)
             Section {
                 Button("Scanner le code du PC", systemImage: "qrcode.viewfinder", action: scan)
                 Button("État de la liaison, coller un code", systemImage: "desktopcomputer") { open(.computer) }
@@ -114,10 +115,11 @@ struct TranslationSettingsView: View {
                 Text("10 Go").tag(10240)
             }
             Button("Effacer les traductions", role: .destructive) { confirmsErase = true }
-                .confirmationDialog("Effacer toutes les pages traduites ?", isPresented: $confirmsErase, titleVisibility: .visible) {
+                .confirmationDialog(CloudOptions.sharesPages ? "Effacer toutes les pages traduites, ici et dans iCloud ?" : "Effacer toutes les pages traduites ?", isPresented: $confirmsErase, titleVisibility: .visible) {
                     Button("Effacer", role: .destructive) {
                         Task {
                             await TranslationCenter.shared.store.removeAll()
+                            if CloudOptions.sharesPages { await CloudFolder.pages.removeSharedPages() }
                             ChapterTranslator.shared.forgetAll()
                             TranslationCenter.shared.settingsDidChange()
                             size = await TranslationCenter.shared.store.size()

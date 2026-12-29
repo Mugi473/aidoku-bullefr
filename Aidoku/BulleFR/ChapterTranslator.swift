@@ -25,6 +25,8 @@ final class ChapterTranslator: ObservableObject {
         var done = 0
         var total = 0
         var phase = Phase.waiting
+        /// Demandé par l'app à la fin du chapitre d'avant : un échec ne dérange pas le lecteur.
+        var isAutomatic = false
         /// Fabrique un CBZ français quand tout est traduit.
         var exports = false
 
@@ -72,10 +74,24 @@ final class ChapterTranslator: ObservableObject {
             if let index = items.firstIndex(where: { $0.id == id }) {
                 if case .failed = items[index].phase { items[index].phase = .waiting }
                 items[index].exports = items[index].exports || exports
+                items[index].isAutomatic = false
             } else {
                 items.append(Item(manga: manga, chapter: chapter, exports: exports))
             }
         }
+        start()
+    }
+
+    /// Prépare le chapitre qui suit celui en cours de lecture.
+    func prepareNext(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter) {
+        let id = Self.id(manga, chapter)
+        let engine = TranslationEngine.shared
+        let isPaid = engine.known.first { $0.id == engine.selected }?.isPaid ?? true
+        guard
+            TranslationRelay.preparesNext, !isPaid || TranslationRelay.preparesNextWhenPaid,
+            TranslationCenter.shared.blockingError == nil, finished[id] == nil, item(id) == nil
+        else { return }
+        items.append(Item(manga: manga, chapter: chapter, isAutomatic: true))
         start()
     }
 
@@ -113,6 +129,12 @@ final class ChapterTranslator: ObservableObject {
         change(&items[index])
     }
 
+    /// Un chapitre préparé tout seul disparaît de la liste au lieu d'afficher une erreur.
+    private func dropAutomatic(_ id: String) {
+        guard let item = item(id), item.isAutomatic, case .failed = item.phase else { return }
+        items.removeAll { $0.id == id }
+    }
+
     private func start() {
         guard worker == nil, items.contains(where: { $0.phase == .waiting }) else { return }
         // un écran qui s'éteint mettrait l'app en pause
@@ -120,6 +142,7 @@ final class ChapterTranslator: ObservableObject {
         worker = Task {
             while let item = items.first(where: { $0.phase == .waiting }) {
                 await translate(item)
+                dropAutomatic(item.id)
             }
             worker = nil
             UIApplication.shared.isIdleTimerDisabled = false

@@ -1025,6 +1025,16 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
         return nil
     }
 
+    /// Next chapter to translate ahead. Unlike `getNextChapter`, it doesn't mark anything.
+    var chapterToPrepare: AidokuRunner.Chapter? {
+        guard let index = chapterList.firstIndex(of: chapter) else { return nil }
+        return chapterList[..<index].last { new in
+            let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: new.key)
+            let isReadable = !new.locked || DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
+            return isReadable && !areDuplicates(new, chapter)
+        }
+    }
+
     func getPreviousChapter() -> AidokuRunner.Chapter? {
         guard
             var index = chapterList.firstIndex(of: chapter)

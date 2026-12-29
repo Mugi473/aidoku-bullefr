@@ -3,7 +3,9 @@
 // --- Yomibulle : pont entre le lecteur (Swift) et le moteur. Ajouté à la fin de app.mjs, il voit donc tout ce qui précède.
 const LK = new Map(); let serieOK;
 const seriesReady = () => serieOK ??= api('api/series', 'GET').then(r => { if (!Object.keys(series).length) series = r; }).catch(() => {});
-const lkSign = (serie, local, mode) => { const c = { serie }, m = local ? '' : conf.model, v = m && viteOn(m) ? ['v'] : []; return hash(JSON.stringify(['forme2', ...(mode === 'w' ? ['w'] : []), ...v, m, m ? conf.style ?? 'libre' : '', termsOf(c), m ? sheet(c) : 0, series[skey(serie)]?.font || ''])); };
+// Traducteur d'une demande : celui des réglages, ou le relais imposé par l'app quand il ne répond pas
+let lkVrai = null, lkGarde = false; const lkMod = o => o.modele ?? lkVrai ?? conf.model;
+const lkSign = (serie, m, mode) => { const c = { serie }, v = m && viteOn(m) ? ['v'] : []; return hash(JSON.stringify(['forme2', ...(mode === 'w' ? ['w'] : []), ...v, m, m ? conf.style ?? 'libre' : '', termsOf(c), m ? sheet(c) : 0, series[skey(serie)]?.font || ''])); };
 const lkClosed = () => { document.body.classList.remove('lecteur'); native({ cmd: 'ferme' }); };
 const lkWait = async () => { for (let i = 0; busy && i < 1200; i++) await new Promise(r => setTimeout(r, 100)); if (busy) throw { kind: 'occupe', msg: 'Le moteur est déjà occupé.' }; };
 $('#dlg').addEventListener('close', () => { if (document.body.classList.contains('lecteur')) lkClosed(); });
@@ -12,7 +14,7 @@ $('#dlg').addEventListener('close', () => { if (document.body.classList.contains
 const lkExport = exportDone; exportDone = (...a) => document.body.classList.contains('convertir') ? native({ cmd: 'converti' }) : lkExport(...a);
 let LP = null, lkN = 0; const LR = new Map();
 // Taille d'un groupe de pages : une demande a un coût fixe (consignes, contexte), autant le partager
-const lkLot = local => { const m = local ? '' : conf.model; return m === 'apple' ? { pages: 3, bulles: 40 } : surPuce(m) ? { pages: 1, bulles: 24 } : !m ? { pages: 1, bulles: 99 } : ['pc', 'local'].includes(models[m]?.provider) ? { pages: 6, bulles: 18 } : { pages: MAXP[m] || 6, bulles: 45 }; };
+const lkLot = m => { return m === 'apple' ? { pages: 3, bulles: 40 } : surPuce(m) ? { pages: 1, bulles: 24 } : !m ? { pages: 1, bulles: 99 } : ['pc', 'local'].includes(models[m]?.provider) ? { pages: 6, bulles: 18 } : { pages: MAXP[m] || 6, bulles: 45 }; };
 const lkChap = o => { const k = o.serie + '\u0001' + o.chap; let c = LK.get(k); if (!c) { LK.set(k, c = { serie: o.serie, chap: o.chap, mode: o.mode, notes: '', pages: [] }); if (LK.size > 4) LK.delete(LK.keys().next().value); } c.mode = o.mode; return c; };
 const lkPut = (c, p) => { c.pages = [...c.pages.filter(q => q.i !== p.i), p].sort((a, b) => a.i - b.i); };
 const lkBlob = async o => (await fetch('data:' + o.type + ';base64,' + o.b64)).blob();
@@ -80,32 +82,32 @@ window.lecteur = {
   async fermerPage() { if (LP) { LP.blob = null; for (const b of LP.bubbles) b.patch = null; LP = null; } return true; },
   async pret() { await confOK; await seriesReady(); await memOK; return true; },
   // État des réglages, pour l'écran de l'app
-  async etat() { await this.pret(); await reModels(); const l = [{ id: '', nom: 'Hors ligne, gratuit', service: '', cle: true }, ...Object.keys(LABEL).filter(m => models[m] && models[m].provider !== 'local').map(m => ({ id: m, nom: LABEL[m], service: NAME[models[m].provider], cle: !!keys[models[m].provider] }))]; return { traducteurs: l, choisi: conf.model }; },
-  async choisir(m) { await this.pret(); await reModels(); if (m && !keys[models[m]?.provider]) return false; conf.model = $('#eng').value = m; await saveConf(); return true; },
-  async signature(o) { await this.pret(); const v = vite; try { vite = !!o.vite; const l = [lkSign(o.serie, o.local, o.mode)]; vite = false; const s = lkSign(o.serie, o.local, o.mode); return s === l[0] ? l : [...l, s]; } finally { vite = v; } },
+  async etat() { await this.pret(); await reModels(); const l = [{ id: '', nom: 'Hors ligne, gratuit', service: '', cle: true }, ...Object.keys(LABEL).filter(m => models[m] && models[m].provider !== 'local').map(m => ({ id: m, nom: LABEL[m], service: NAME[models[m].provider], payant: !isLocal(m), cle: !!keys[models[m].provider] }))]; return { traducteurs: l, choisi: lkVrai ?? conf.model }; },
+  async choisir(m) { await this.pret(); await reModels(); if (m && !keys[models[m]?.provider]) return false; if (lkVrai !== null) { lkVrai = m; lkGarde = true; return true; } conf.model = $('#eng').value = m; await saveConf(); return true; },
+  async signature(o) { await this.pret(); const v = vite; try { vite = !!o.vite; const l = [lkSign(o.serie, lkMod(o), o.mode)]; vite = false; const s = lkSign(o.serie, lkMod(o), o.mode); return s === l[0] ? l : [...l, s]; } finally { vite = v; } },
   // Travail à la chaîne : lire (image), traduireLot (texte, plusieurs pages à la fois), rendre (image finie). Les trois avancent en même temps, sur des pages différentes.
-  async lire(o) { return lkTry(async () => { await this.pret(); await fontsOK; vite = !!o.vite; if (!o.local && conf.model && !keys[prov()]) throw { kind: 'cle', msg: `Il manque une clé pour ${NAME[prov()]}.` };
-    const t0 = performance.now(), c = lkChap(o), p = { blob: await lkBlob(o), st: '', bubbles: [], ch: c, i: o.i }, sig = lkSign(o.serie, o.local, o.mode); await engines();
+  async lire(o) { return lkTry(async () => { await this.pret(); await fontsOK; vite = !!o.vite; const M = lkMod(o); if (M && !models[M]) throw { kind: 'local', msg: 'Ce traducteur n\'est plus disponible.' }; if (M && !keys[models[M].provider]) throw { kind: 'cle', msg: `Il manque une clé pour ${NAME[models[M].provider]}.` };
+    const t0 = performance.now(), c = lkChap(o), p = { blob: await lkBlob(o), st: '', bubbles: [], ch: c, i: o.i }, sig = lkSign(o.serie, lkMod(o), o.mode); await engines();
     for (const k of c.seams?.keys() ?? []) if (Math.abs(k - o.i) > 12 || (o.refaire && (k === o.i || k === o.i - 1))) c.seams.delete(k);
     const b = await createImageBitmap(p.blob), H0 = Math.min(b.height, b.width * 1.45); p.w = b.width; p.h = b.height;
     p.raw = await build(order(o.mode === 'w' ? await lkRead(p, b, o) : await vision.call({ bitmap: b }, [b]), p, H0), []);
     const n = p.raw.length + (p.greffes?.length || 0); if (!n) return { sig, n: 0, ms: performance.now() - t0 };
-    const k = ++lkN; LR.set(k, { p, o, sig }); while (LR.size > 60) LR.delete(LR.keys().next().value); return { sig, n, cle: k, lot: lkLot(o.local), ms: performance.now() - t0 }; }); },
-  async traduireLot(o) { return lkTry(async () => { const l = o.cles.map(k => LR.get(k)); if (l.some(x => !x)) throw { kind: 'perdu', msg: 'Pages à relire.' }; await lkWait(); busy = true; const m = conf.model, t0 = performance.now(); vite = !!o.vite;
-    try { claudeOff = relay = null; if (liveCap !== conf.cap) { liveCap = conf.cap; live0 = spent; } budget = live0 + conf.cap; if (o.local) conf.model = ''; strict = !!conf.model; fresh = !!o.refaire; await engines();
+    const k = ++lkN; LR.set(k, { p, o, sig }); while (LR.size > 60) LR.delete(LR.keys().next().value); return { sig, n, cle: k, lot: lkLot(lkMod(o)), ms: performance.now() - t0 }; }); },
+  async traduireLot(o) { return lkTry(async () => { const l = o.cles.map(k => LR.get(k)); if (l.some(x => !x)) throw { kind: 'perdu', msg: 'Pages à relire.' }; await lkWait(); busy = true; lkVrai = conf.model; const t0 = performance.now(); vite = !!o.vite;
+    try { claudeOff = relay = null; if (liveCap !== conf.cap) { liveCap = conf.cap; live0 = spent; } budget = live0 + conf.cap; conf.model = o.modele ?? lkVrai; strict = !!conf.model; fresh = !!o.refaire; await engines();
       l.sort((a, b) => a.o.i - b.o.i); const c = l[0].p.ch, sig = l[0].sig; if (c.sfrSig !== sig) { c.sfr = new Map(); c.sfrSig = sig; } for (const x of l) { x.p.warn = ''; lkPut(c, x.p); }
       const go = async g => { const U = [], seen = new Set(); for (const [k, x] of g.entries()) for (const b of x.p.raw) { if (b.sid) { if (seen.has(b.sid) || (!fresh && c.sfr.has(b.sid))) continue; seen.add(b.sid); } U.push([b, k + 1]); }
         if (U.length) { const t = await translate(g[0].p, U.map(u => u[0].en), undefined, g.length > 1 ? U.map(u => u[1]) : undefined); U.forEach(([b], i) => { b.fr = t.fr[i]; if (b.sid) c.sfr.set(b.sid, b.fr); }); for (const x of g) x.p.warn ||= g[0].p.warn; }
-        for (const x of g) { const p = x.p; for (const b of p.raw) if (b.sid) b.fr = c.sfr.get(b.sid); p.bubbles = p.raw; delete p.raw; dropUnits(p); if (p.greffes?.length) p.bubbles = order([...p.bubbles, ...p.greffes], p, p.w * 1.45); delete p.greffes; p.engine = o.local || p.warn ? '' : conf.model; if (x.o.i === x.o.total) keepStory(c); } };
+        for (const x of g) { const p = x.p; for (const b of p.raw) if (b.sid) b.fr = c.sfr.get(b.sid); p.bubbles = p.raw; delete p.raw; dropUnits(p); if (p.greffes?.length) p.bubbles = order([...p.bubbles, ...p.greffes], p, p.w * 1.45); delete p.greffes; p.engine = p.warn ? '' : conf.model; if (x.o.i === x.o.total) keepStory(c); } };
       try { await go(l); } catch (e) { if (!e?.split) throw e; for (const x of l) await go([x]); }
       return { ok: true, ms: performance.now() - t0, pages: l.length };
     } catch (e) { for (const x of l) if (x.p.raw) x.p.ch.pages = x.p.ch.pages.filter(q => q !== x.p); if (e?.halt) throw { kind: claudeOff?.kind || 'autre', msg: claudeOff?.msg || e.message }; throw e; }
-    finally { busy = strict = fresh = false; budget = Infinity; conf.model = m; } }); },
+    finally { busy = strict = fresh = false; budget = Infinity; conf.model = $('#eng').value = lkVrai; lkVrai = null; if (lkGarde) { lkGarde = false; await saveConf(); } } }); },
   async rendre(o) { return lkTry(async () => { const x = LR.get(o.cle); if (!x || x.p.raw) throw { kind: 'perdu', msg: 'Page à relire.' }; const { p, sig } = x, t0 = performance.now(); LR.delete(o.cle);
     const img = await lkImage(p), bulles = await lkPack(p); if (p !== LP) { p.blob = null; for (const q of p.bubbles) q.patch = null; } return { sig, n: p.bubbles.length, sure: !p.warn, fr: o.texte ? p.bubbles.map(q => [q.en, q.fr]) : undefined, ...img, bulles, ms: performance.now() - t0 }; }); },
   oublier(l) { for (const k of l) LR.delete(k); return true; },
   // Une page d'un seul coup. Ne lève jamais d'exception : les erreurs reviennent en clair.
-  async traduire(o) { const a = await this.lire(o); if (a.err || !a.n) return a; const b = await this.traduireLot({ cles: [a.cle], local: o.local, refaire: o.refaire, vite: o.vite }); if (b.err) { LR.delete(a.cle); return b; } return this.rendre({ cle: a.cle, texte: o.texte }); },
+  async traduire(o) { const a = await this.lire(o); if (a.err || !a.n) return a; const b = await this.traduireLot({ cles: [a.cle], modele: o.modele, refaire: o.refaire, vite: o.vite }); if (b.err) { LR.delete(a.cle); return b; } return this.rendre({ cle: a.cle, texte: o.texte }); },
   // Ouvre une fenêtre de réglages de BulleFR en plein écran
   async ouvrir(q, serie, code) { await this.pret(); if (q === 'convertir') { document.body.classList.add('convertir'); view('conv'); return true; } await lkWait(); const d = $('#dlg'); if (d.open) { document.body.classList.remove('lecteur'); d.close(); await new Promise(r => setTimeout(r, 60)); } document.body.classList.add('lecteur'); const c = { serie, chap: '', pages: [] };
     const open = chapters.length; if (serie) for (const x of LK.values()) if (x.serie === serie) chapters.push(x); d.addEventListener('close', () => { chapters.length = open; }, { once: true });

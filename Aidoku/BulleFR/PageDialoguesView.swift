@@ -157,7 +157,7 @@ final class PageDialoguesModel: ObservableObject {
             index: job.index,
             total: job.total,
             mode: job.mode,
-            offline: false,
+            relay: nil,
             again: false
         ), bubbles: bubbles)
     }
@@ -199,7 +199,7 @@ final class PageDialoguesModel: ObservableObject {
                 if isSlow { _ = try await perform(job, "en", index, bubbles[index].english) }
                 let result = try await perform(job, operation, index, value)
                 revision = (TranslationCenter.shared.revisions[job.id] ?? 0) + 1
-                try await TranslationCenter.shared.saveCorrection(result, for: job.id)
+                try await TranslationCenter.shared.saveCorrection(result, for: job.id, series: job.series)
                 notice = result.message
                 guard self.job?.id == job.id else { return }
                 if operation == "original" {
@@ -269,7 +269,7 @@ final class PageDialoguesModel: ObservableObject {
                 if phase != .ready { _ = try await load(job) }
                 let value = ["x": region.minX, "y": region.minY, "w": region.width, "h": region.height].mapValues { Double($0) }
                 let result = try await perform(job, "ajouter", 0, value)
-                try await TranslationCenter.shared.saveCorrection(result, for: job.id)
+                try await TranslationCenter.shared.saveCorrection(result, for: job.id, series: job.series)
                 notice = result.message
             } catch {
                 notice = (error as? TranslationError)?.message ?? "La bulle n'a pas pu être ajoutée. Réessaie."

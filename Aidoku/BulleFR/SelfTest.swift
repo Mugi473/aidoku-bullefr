@@ -18,6 +18,7 @@ enum SelfTest {
     static func runIfRequested() {
         let environment = ProcessInfo.processInfo.environment
         guard environment["AIDOKU_FR_TEST"] != nil else { return }
+        UserDefaults.standard.set(false, forKey: TranslationRelay.onKey)
         Task {
             await prepareLibrary()
             await webtoon()
@@ -339,6 +340,15 @@ enum SelfTest {
         result["secours"] = await wait(60) { done(0) }
         await pause(1)
         photo("7-secours")
+
+        // 6. PC toujours coupé, avec le relais : la page doit arriver sans rien demander
+        UserDefaults.standard.set(true, forKey: TranslationRelay.onKey)
+        center.retry(offline: false)
+        controller.translateAgain()
+        result["relais-message"] = await wait(90) { controller.statusText?.hasPrefix("Relais") == true }
+        photo("7b-relais")
+        result["relais"] = await wait(60) { done(0) } && center.relay != nil && center.blockingError == nil
+        result["relais-vers"] = center.relay ?? "personne"
         save()
         await deviceTranslators(done)
         save()
@@ -400,7 +410,13 @@ enum SelfTest {
         guard let path = await LocalFileDataManager.shared.fetchChapterArchivePath(mangaId: essai.key, chapterId: chapter.key) else { return }
         let name = path.lastPathComponent()
         let source = documents.appendingPathComponent(path)
-        try? FileManager.default.copyItem(at: source, to: series.appendingPathComponent("Chapitre 007.cbz"))
+        for name in ["Chapitre 007.cbz", "Chapitre 008.cbz"] { try? FileManager.default.copyItem(at: source, to: series.appendingPathComponent(name)) }
+        let serie = "Série du nuage".normalized
+        let entry = LibrarySync.Entry(source: "local", manga: serie, title: serie, viewer: 0, nsfw: 0, categories: ["Essais"], date: Date())
+        let library = ["entries": [entry]]
+        var libraryFile = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(library))) as? [String: Any] ?? [:]
+        libraryFile["version"] = 1
+        try? JSONSerialization.data(withJSONObject: libraryFile).write(to: progress.appendingPathComponent("bibliotheque-autre.json"))
         let date = Date().addingTimeInterval(60).timeIntervalSinceReferenceDate
         func record(_ manga: String, _ chapter: String, _ page: Int) -> [String: Any] {
             ["source": "local", "manga": manga, "chapter": chapter, "page": page, "total": 3, "date": date, "completed": false]
@@ -415,7 +431,10 @@ enum SelfTest {
         let sync = CloudSync.shared
         await sync.choose(folder)
         result["nuage-etat"] = "\(sync.status)"
-        guard let (cloudManga, cloudChapter) = await find("Série du nuage") else { return result["nuage"] = false }
+        guard
+            let cloudManga = await find("Série du nuage")?.manga,
+            let cloudChapter = await LocalFileDataManager.shared.fetchChapters(mangaId: cloudManga.key).first(where: { $0.chapterNumber == 7 })
+        else { return result["nuage"] = false }
         result["nuage"] = true
         func page(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter) -> Int? {
             CoreDataManager.shared.getProgress(chapterId: .init(sourceKey: "local", mangaKey: manga.key, chapterKey: chapter.key)).progress
@@ -440,7 +459,12 @@ enum SelfTest {
         let count = try? await LocalFileManager.shared.fetchPages(mangaId: essai.key, chapterId: chapter.key).count
         result["nuage-relu"] = again == chapter.key && count == 3
         let own = (try? FileManager.default.contentsOfDirectory(atPath: progress.path)) ?? []
-        result["nuage-fichiers"] = own.count == 2
+        result["nuage-fichiers"] = own.filter { $0.hasPrefix("avance-") }.count == 2 && own.filter { $0.hasPrefix("bibliotheque-") }.count == 2
+        result["nuage-bibliotheque"] = await inLibrary(cloudManga, category: "Essais")
+        result["bibliotheque-regles"] = libraryRules()
+        save()
+        await sharedPages(cloudManga, cloudChapter, folder: progress)
+        save()
         open(essai)
         await pause(3)
         photo("9b-manga")
@@ -449,6 +473,86 @@ enum SelfTest {
         await pause(2)
         photo("9c-reglages-nuage")
         host?.dismiss(animated: false)
+    }
+
+    private static func inLibrary(_ manga: AidokuRunner.Manga, category: String) async -> Bool {
+        for _ in 0..<20 {
+            let titles = await CoreDataManager.shared.container.performBackgroundTask { context in
+                CoreDataManager.shared.getCategories(mangaId: manga.identifier, context: context).compactMap(\.title)
+            }
+            if titles == [category] { return true }
+            await pause(0.5)
+        }
+        return false
+    }
+
+    /// Ajouts, retraits et catégories, sans passer par des fichiers.
+    private static func libraryRules() -> Bool {
+        typealias Entry = LibrarySync.Entry
+        let old = Date(timeIntervalSince1970: 1000), now = Date(timeIntervalSince1970: 5000), later = Date(timeIntervalSince1970: 9000)
+        func entry(_ id: String, _ date: Date, _ categories: [String] = [], removed: Bool = false) -> Entry {
+            Entry(source: "s", manga: id, title: id, viewer: 0, nsfw: 0, categories: categories, date: date, isRemoved: removed)
+        }
+        func table(_ list: [Entry]) -> [String: Entry] { Dictionary(list.map { ($0.key, $0) }) { first, _ in first } }
+        // retirée ici depuis la dernière fois
+        let removed = LibrarySync.changes(from: table([entry("a", old), entry("b", old)]), to: table([entry("a", old)]), now: now)
+        let isRemoved = removed == table([entry("a", old), entry("b", now, removed: true)])
+        // bibliothèque vidée d'un coup : rien ne se propage
+        let many = (0..<10).map { entry("\($0)", old) }
+        let emptied = LibrarySync.changes(from: table(many), to: [:], now: now).isEmpty
+        // le plus récent gagne
+        let merged = LibrarySync.merge(table([entry("a", now, ["x"])]), [entry("a", later, removed: true), entry("c", old)])
+        let isMerged = merged == table([entry("a", later, removed: true), entry("c", old)])
+        // premier passage : catégories réunies, ancien retrait ignoré
+        let first = LibrarySync.firstMerge(table([entry("a", old, ["x"]), entry("b", old)]), [entry("a", now, ["y"]), entry("b", now, removed: true)], now: later)
+        let isFirst = first == table([entry("a", later, ["x", "y"]), entry("b", later)])
+        return isRemoved && emptied && isMerged && isFirst
+    }
+
+    /// Page traduite reprise d'un « autre appareil », puis chapitre suivant préparé tout seul.
+    private static func sharedPages(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter, folder: URL) async {
+        let center = TranslationCenter.shared
+        await center.store.removeAll()
+        ChapterTranslator.shared.forgetAll()
+        open(manga, chapter)
+        _ = await wait(20) { isReaderOpen && !(reader?.pages.isEmpty ?? true) }
+        guard let reader, let controller = ReaderTranslationController.active else { return }
+        await pause(1)
+        if !controller.isTranslating { controller.toggle() }
+        center.settingsDidChange()
+        func file() -> URL? {
+            guard let page = reader.pages.last, case .translated(let url) = center.state(of: page.translationID) else { return nil }
+            return url
+        }
+        _ = await wait(90) { file() != nil }
+        let next = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key).first { $0.chapterNumber == 8 }
+        if let next { result["suivant"] = await wait(120) { ChapterTranslator.shared.finished[ChapterTranslator.id(manga, next)] != nil } }
+        guard let hash = file()?.lastPathComponent.split(separator: "-").first.map(String.init) else { return result["partage"] = false }
+        await pause(2)
+        let shared = folder.appendingPathComponent("Traductions/\(manga.title)", isDirectory: true)
+        let mine = shared.contents.map(\.lastPathComponent).filter { $0.hasPrefix(hash) }
+        result["partage"] = mine.count == 2
+        // la même page, renommée comme si elle venait d'ailleurs, avec d'autres réglages et une image reconnaissable
+        var size = 0
+        for name in mine {
+            let source = shared.appendingPathComponent(name)
+            guard var data = try? Data(contentsOf: source) else { continue }
+            if name.hasSuffix(".jpg") {
+                data.append(contentsOf: [1, 2, 3])
+                size = data.count
+            }
+            try? data.write(to: shared.appendingPathComponent("\(hash)-autre-3-AUTRE.\(name.pathExtension())"))
+            try? FileManager.default.removeItem(at: source)
+        }
+        controller.toggle()
+        await center.store.removeAll()
+        await CloudFolder.pages.close()
+        center.settingsDidChange()
+        controller.toggle()
+        _ = await wait(60) { file() != nil }
+        result["partage-repris"] = size > 0 && file().flatMap { try? Data(contentsOf: $0).count } == size
+        reader.navigationController?.dismiss(animated: false)
+        await pause(1.5)
     }
 
     /// Sans changer l'icône : iOS affiche alors un message qui bloque l'essai jusqu'à ce qu'on touche OK.

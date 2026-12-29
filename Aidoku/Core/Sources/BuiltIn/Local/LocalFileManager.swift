@@ -447,12 +447,13 @@ extension LocalFileManager {
 // MARK: Converted Files
 extension LocalFileManager {
     /// Moves converted files (one folder per series) to the local files, and adds the series to the library.
-    func importConverted(from folder: URL) async -> (added: Int, failed: Int) {
+    func importConverted(from folder: URL) async -> (added: Int, failed: Int, paths: Set<String>) {
         let fileManager = FileManager.default
         let localFolder = fileManager.documentDirectory.appendingPathComponent("Local", isDirectory: true)
         localFolder.createDirectory()
         var added = 0
         var failed = 0
+        var paths = Set<String>()
         for series in folder.contents where series.isDirectory {
             let name = series.lastPathComponent
             let id = name.normalized
@@ -502,6 +503,7 @@ extension LocalFileManager {
                         chapter: isChapter ? number : nil
                     )
                     added += 1
+                    paths.insert("Local/\(id)/\(file.lastPathComponent)")
                 } catch {
                     LogManager.logger.error("Failed to add converted file \(title): \(error)")
                     failed += 1
@@ -514,7 +516,7 @@ extension LocalFileManager {
             let chapters = await LocalFileDataManager.shared.fetchChapters(mangaId: id)
             await MangaManager.shared.addToLibrary(manga: manga, chapters: chapters)
         }
-        return (added, failed)
+        return (added, failed, paths)
     }
 }
 

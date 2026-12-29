@@ -35,6 +35,9 @@ final class TranslationEngine: NSObject {
     private(set) var incidents: [String] = []
     /// Durée des dernières étapes, en millièmes de seconde.
     private(set) var durations: [String: [Int]] = [:]
+    /// Dernier état connu, pour ne pas interroger le moteur à chaque page.
+    private(set) var known: [Translator] = []
+    private(set) var selected = ""
     weak var dialogHost: TranslationDialogViewController?
     private(set) var lastConversion: (added: Int, failed: Int)?
 
@@ -293,7 +296,8 @@ extension TranslationEngine {
         let index: Int
         let total: Int
         let mode: String
-        let offline: Bool
+        /// Traducteur de relais. Rien : celui des réglages.
+        let relay: String?
         let again: Bool
         /// Webtoon : images collées au-dessus et en dessous, car une bulle peut être à cheval sur deux images.
         var before: Neighbour?
@@ -349,9 +353,10 @@ extension TranslationEngine {
         let base64 = await Task.detached { input.data.base64EncodedString() }.value
         var options: [String: Any] = [
             "b64": base64, "type": input.type, "serie": input.series, "chap": input.chapter,
-            "i": input.index, "total": input.total, "mode": input.mode, "local": input.offline, "refaire": input.again,
+            "i": input.index, "total": input.total, "mode": input.mode, "refaire": input.again,
             "vite": Self.isFast
         ]
+        if let relay = input.relay { options["modele"] = relay }
         if let before = input.before { options["avant"] = await Task.detached { before.options }.value }
         if let after = input.after { options["apres"] = await Task.detached { after.options }.value }
         let result = try checked(try await call("return await window.lecteur.lire(o)", ["o": options]))
@@ -370,8 +375,9 @@ extension TranslationEngine {
     }
 
     /// Étape 2 : traduire les bulles de plusieurs pages en une demande.
-    func translate(_ keys: [Int], offline: Bool, again: Bool) async throws {
-        let options: [String: Any] = ["cles": keys, "local": offline, "refaire": again, "vite": Self.isFast]
+    func translate(_ keys: [Int], relay: String?, again: Bool) async throws {
+        var options: [String: Any] = ["cles": keys, "refaire": again, "vite": Self.isFast]
+        if let relay { options["modele"] = relay }
         time("texte", try checked(try await call("return await window.lecteur.traduireLot(o)", ["o": options])))
     }
 
@@ -469,11 +475,10 @@ extension TranslationEngine {
 
     /// Change dès que le traducteur, le style, le lexique ou les personnages changent.
     /// La première est celle des nouvelles pages, les autres restent acceptées.
-    func signatures(series: String, mode: String, offline: Bool) async throws -> [String] {
-        try await call(
-            "return await window.lecteur.signature(o)",
-            ["o": ["serie": series, "mode": mode, "local": offline, "vite": Self.isFast] as [String: Any]]
-        ) as? [String] ?? []
+    func signatures(series: String, mode: String, relay: String?) async throws -> [String] {
+        var options: [String: Any] = ["serie": series, "mode": mode, "vite": Self.isFast]
+        if let relay { options["modele"] = relay }
+        return try await call("return await window.lecteur.signature(o)", ["o": options]) as? [String] ?? []
     }
 
     struct Translator: Identifiable, Hashable {
@@ -481,7 +486,11 @@ extension TranslationEngine {
         let name: String
         let service: String
         let hasKey: Bool
+        let isPaid: Bool
     }
+
+    /// Réglages modifiés : la liste sera relue.
+    func forgetTranslators() { known = [] }
 
     func translators() async throws -> (list: [Translator], selected: String) {
         let result = try await call("return await window.lecteur.etat()") as? [String: Any] ?? [:]
@@ -490,14 +499,19 @@ extension TranslationEngine {
                 id: $0["id"] as? String ?? "",
                 name: $0["nom"] as? String ?? "",
                 service: $0["service"] as? String ?? "",
-                hasKey: $0["cle"] as? Bool ?? false
+                hasKey: $0["cle"] as? Bool ?? false,
+                isPaid: $0["payant"] as? Bool ?? false
             )
         }
-        return (list, result["choisi"] as? String ?? "")
+        known = list
+        selected = result["choisi"] as? String ?? ""
+        return (list, selected)
     }
 
     func select(_ id: String) async throws -> Bool {
-        try await call("return await window.lecteur.choisir(m)", ["m": id]) as? Bool ?? false
+        let isDone = try await call("return await window.lecteur.choisir(m)", ["m": id]) as? Bool ?? false
+        if isDone { selected = id }
+        return isDone
     }
 
     enum Dialog: String {
@@ -527,7 +541,8 @@ extension TranslationEngine {
             case (let added, 0): "\(added) fichiers rangés dans ta bibliothèque."
             case (let added, let failed): "\(added) rangés dans ta bibliothèque, \(failed) en échec. Vérifie la place libre."
         }
-        lastConversion = result
+        lastConversion = (result.added, result.failed)
+        if CloudOptions.sendsConverted, CloudFolder.isChosen { Task { await CloudSync.shared.uploadLocalFiles(only: result.paths) } }
         guard let dialogHost, dialogHost.presentedViewController == nil else { return }
         let alert = UIAlertController(title: result.added > 0 ? "Conversion terminée" : nil, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))

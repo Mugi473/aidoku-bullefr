@@ -24,6 +24,10 @@ actor CloudFolder {
     }
 
     private var root: URL?
+    /// Pages partagées déjà listées, par série. Voir SharedPages.swift.
+    var sharedLists: [String: (names: [String], date: Date)] = [:]
+    /// iCloud ne répond pas : inutile de réessayer avant cette date.
+    var pausedUntil = Date.distantPast
 
     nonisolated static var isChosen: Bool { UserDefaults.standard.data(forKey: bookmarkKey) != nil }
 
@@ -45,7 +49,10 @@ actor CloudFolder {
         close()
     }
 
-    private func close() {
+    /// À appeler sur les deux instances quand le dossier change.
+    func close() {
+        sharedLists = [:]
+        pausedUntil = .distantPast
         root?.stopAccessingSecurityScopedResource()
         root = nil
     }
@@ -74,12 +81,12 @@ actor CloudFolder {
         return String(name.dropFirst().dropLast(7))
     }
 
-    private func names(in url: URL) throws -> [String] {
+    func names(in url: URL) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: url.path).map(Self.realName).filter { !$0.hasPrefix(".") }
     }
 
     /// Attend que le fichier soit téléchargé, puis donne accès à sa dernière version.
-    private func read<Value>(_ url: URL, timeout: Double = 30, _ body: (URL) throws -> Value) throws -> Value {
+    func read<Value>(_ url: URL, timeout: Double = 30, _ body: (URL) throws -> Value) throws -> Value {
         try? FileManager.default.startDownloadingUbiquitousItem(at: url)
         var coordination: NSError?
         var result: Result<Value, Error>?
@@ -97,7 +104,7 @@ actor CloudFolder {
         return try result.get()
     }
 
-    private func write(_ url: URL, _ body: (URL) throws -> Void) throws {
+    func write(_ url: URL, _ body: (URL) throws -> Void) throws {
         var coordination: NSError?
         var result: Result<Void, Error>?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordination) { url in
@@ -108,20 +115,25 @@ actor CloudFolder {
         try result.get()
     }
 
-    // MARK: Avance de lecture
+    // MARK: Fichiers de chaque appareil
 
-    func progressFiles(except device: String) throws -> [Data] {
-        let folder = try folder().appendingPathComponent(Self.progressFolder, isDirectory: true)
+    func progressFolderURL() throws -> URL {
+        try folder().appendingPathComponent(Self.progressFolder, isDirectory: true)
+    }
+
+    /// Fichiers des autres appareils : « avance » ou « bibliotheque ».
+    func deviceFiles(_ kind: String) throws -> [Data] {
+        let folder = try progressFolderURL()
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
         return try names(in: folder)
-            .filter { $0.hasPrefix("avance-") && $0.hasSuffix(".json") && $0 != "avance-\(device).json" }
+            .filter { $0.hasPrefix(kind + "-") && $0.hasSuffix(".json") && $0 != "\(kind)-\(CloudSync.device).json" }
             .map { try read(folder.appendingPathComponent($0)) { try Data(contentsOf: $0) } }
     }
 
-    func saveProgress(_ data: Data, device: String) throws {
-        let folder = try folder().appendingPathComponent(Self.progressFolder, isDirectory: true)
+    func saveDeviceFile(_ kind: String, _ data: Data) throws {
+        let folder = try progressFolderURL()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appendingPathComponent("avance-\(device).json")
+        let url = folder.appendingPathComponent("\(kind)-\(CloudSync.device).json")
         if (try? Data(contentsOf: url)) == data { return }
         try write(url) { try data.write(to: $0, options: .atomic) }
     }
@@ -257,7 +269,7 @@ final class CloudSync: ObservableObject {
     private var delayed: Task<Void, Never>?
     private static let removedKey = "Yomibulle.nonLus"
 
-    private static let device: String = {
+    nonisolated static let device: String = {
         #if targetEnvironment(simulator)
         if let test = ProcessInfo.processInfo.environment["AIDOKU_FR_APPAREIL"] { return test }
         #endif
@@ -269,7 +281,8 @@ final class CloudSync: ObservableObject {
     }()
 
     private init() {
-        for name in [Notification.Name.historySet, .historyAdded] {
+        // une série ajoutée ou retirée, ou rangée dans une autre catégorie
+        for name in [Notification.Name.historySet, .historyAdded, .addToLibrary, .removeFromLibrary, .updateMangaCategories] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                 Task { @MainActor in CloudSync.shared.historyDidChange() }
             }
@@ -345,6 +358,8 @@ final class CloudSync: ObservableObject {
     func choose(_ url: URL) async {
         do {
             try await CloudFolder.shared.choose(url)
+            await CloudFolder.pages.close()
+            LibrarySync.forget()
             status = .pending
             await LocalFileManager.shared.scanLocalFiles()
             await sync()
@@ -355,6 +370,8 @@ final class CloudSync: ObservableObject {
 
     func forget() async {
         await CloudFolder.shared.forget()
+        await CloudFolder.pages.close()
+        LibrarySync.forget()
         delayed?.cancel()
         status = .off
     }
@@ -392,7 +409,7 @@ final class CloudSync: ObservableObject {
         status = .running
         isDirty = false
         do {
-            let others = try await CloudFolder.shared.progressFiles(except: Self.device)
+            let others = try await CloudFolder.pages.deviceFiles("avance")
             let decoder = JSONDecoder()
             // un fichier abîmé ou d'une version future est ignoré
             let records = others.compactMap { try? decoder.decode(File.self, from: $0) }.flatMap(\.records)
@@ -404,7 +421,9 @@ final class CloudSync: ObservableObject {
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
             let own = File(device: Self.device, records: result.own + removed)
-            try await CloudFolder.shared.saveProgress(encoder.encode(own), device: Self.device)
+            try await CloudFolder.pages.saveDeviceFile("avance", encoder.encode(own))
+            try await LibrarySync.shared.sync()
+            Task { await CloudFolder.pages.pruneSharedPages() }
             if result.changes > 0 { NotificationCenter.default.post(name: .updateHistory, object: nil) }
             lastDate = Date()
             UserDefaults.standard.set(lastDate, forKey: "Yomibulle.synchro")
@@ -514,9 +533,11 @@ final class CloudSync: ObservableObject {
     // MARK: Envoi des fichiers de l'appareil
 
     /// Déplace les CBZ de l'appareil vers le dossier. Un fichier n'est retiré de l'appareil qu'une fois sa copie vérifiée.
-    func uploadLocalFiles() async {
+    /// `only` : seulement ces fichiers, sans rien annoncer s'il n'y en a pas.
+    func uploadLocalFiles(only paths: Set<String>? = nil) async {
         guard CloudFolder.isChosen, upload == nil else { return }
-        let files = await LocalFileDataManager.shared.localArchives()
+        let files = await LocalFileDataManager.shared.localArchives().filter { paths?.contains($0.path) ?? true }
+        if paths != nil, files.isEmpty { return }
         uploadMessage = nil
         guard !files.isEmpty else { return uploadMessage = "Aucun CBZ à envoyer." }
         upload = (0, files.count)

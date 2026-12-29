@@ -10,6 +10,10 @@ import UniformTypeIdentifiers
 
 struct CloudSettingsView: View {
     @ObservedObject private var sync = CloudSync.shared
+    @ObservedObject private var library = LibrarySync.shared
+    @AppStorage(CloudOptions.pagesKey) private var sharesPages = true
+    @AppStorage(CloudOptions.libraryKey) private var sharesLibrary = true
+    @AppStorage(CloudOptions.convertedKey) private var sendsConverted = true
     @State private var isChoosing = false
     @State private var confirmsUpload = false
     @State private var confirmsForget = false
@@ -39,6 +43,19 @@ struct CloudSettingsView: View {
             }
             if CloudFolder.name != nil {
                 Section {
+                    Toggle("Bibliothèque et catégories", isOn: $sharesLibrary)
+                        .onChange(of: sharesLibrary) { if sharesLibrary { Task { await sync.sync() } } }
+                    Toggle("Pages traduites", isOn: $sharesPages)
+                } header: {
+                    Text("Aussi partagés")
+                } footer: {
+                    if library.missing.isEmpty {
+                        Text("Un chapitre traduit sur un appareil s'ouvre en français sur l'autre. Les pages partagées depuis plus de trois mois sont retirées d'iCloud, sauf celles que tu as corrigées.")
+                    } else {
+                        Text("Séries en attente, car leur source n'est pas installée ici ou leur CBZ n'est pas encore dans iCloud : \(library.missing.joined(separator: ", ")).")
+                    }
+                }
+                Section {
                     if let upload = sync.upload {
                         ProgressView(value: Double(upload.done), total: Double(upload.total)) {
                             Text("Envoi : \(upload.done) sur \(upload.total)")
@@ -51,6 +68,7 @@ struct CloudSettingsView: View {
                                 Text("Chaque fichier n'est retiré de l'appareil qu'une fois sa copie vérifiée.")
                             }
                     }
+                    Toggle("Y envoyer les CBZ convertis", isOn: $sendsConverted)
                     if let message = sync.uploadMessage { Text(message).font(.footnote).foregroundStyle(.secondary) }
                 } header: {
                     Text("CBZ dans iCloud")

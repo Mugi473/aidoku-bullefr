@@ -142,6 +142,7 @@ enum SelfTest {
             }
             result["couture"] = await wait(30) { ids.map { center.revisions[$0] ?? 0 } != before }
             await pause(2)
+            result["textes"] = model.bubbles.allSatisfy { $0.french.hasPrefix("Phrase") }
         }
         photo("w5-corrige")
         controller.closeDialogues()
@@ -255,10 +256,13 @@ enum SelfTest {
         // 4. Gemma sur un PC relié
         guard !code.isEmpty else { return }
         reader.present(TranslationDialogViewController(.computer, code: code) { center.settingsDidChange() }, animated: true)
-        await pause(6)
+        for _ in 0..<20 {
+            await pause(2)
+            if let state = try? await TranslationEngine.shared.translators(), !state.selected.isEmpty { break }
+        }
         photo("4-liaison")
         await dismiss()
-        result["gemma"] = await wait(60) { done(0) }
+        result["gemma"] = await wait(60) { done(0) && center.lastTexts.contains { $0.last?.contains("Pour de vrai") == true } }
         result["gemma-texte"] = center.lastTexts
         await pause(1.5)
         photo("5-gemma")

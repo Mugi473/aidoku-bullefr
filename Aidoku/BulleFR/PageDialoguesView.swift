@@ -66,6 +66,8 @@ final class PageDialoguesModel: ObservableObject {
     private var opening: Task<Void, Never>?
     private var typing: [UUID: Task<Void, Never>] = [:]
     private var last: Task<Void, Never>?
+    /// Textes tapés dont la correction n'est pas encore revenue du moteur.
+    private var pending: Set<UUID> = []
 
     init(controller: ReaderTranslationController) {
         self.controller = controller
@@ -173,6 +175,7 @@ final class PageDialoguesModel: ObservableObject {
             guard !Task.isCancelled else { return }
             typing[key] = nil
             guard let bubble = bubbles.first(where: { $0.id == id }) else { return }
+            pending.insert(id)
             change(id, french ? "fr" : "en", value: french ? bubble.french : bubble.english, keepsText: true)
         }
     }
@@ -181,6 +184,7 @@ final class PageDialoguesModel: ObservableObject {
         guard let job else { return }
         let isSlow = operation == "retraduire"
         inOrder { [self] in
+            defer { if keepsText { pending.remove(id) } }
             guard self.job?.id == job.id, let index = bubbles.firstIndex(where: { $0.id == id }) else { return }
             if isSlow { busyBubble = id }
             defer { if isSlow { busyBubble = nil } }
@@ -208,7 +212,7 @@ final class PageDialoguesModel: ObservableObject {
         guard page.bubbles.count == bubbles.count else { return }
         for (index, new) in page.bubbles.enumerated() {
             // ne rien écraser pendant la saisie
-            if bubbles[index].id != id, typing[bubbles[index].id] == nil {
+            if bubbles[index].id != id, typing[bubbles[index].id] == nil, !pending.contains(bubbles[index].id) {
                 bubbles[index].english = new.english
                 bubbles[index].french = new.french
             }

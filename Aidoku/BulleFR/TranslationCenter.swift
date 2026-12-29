@@ -49,15 +49,31 @@ final class TranslationCenter {
         let load: () async -> Data?
     }
 
+    private struct ReadPage {
+        var job: Job
+        let hash: String
+        let key: Int
+        let reading: TranslationEngine.Reading
+        /// Faux si une image voisine manquait : la page est montrée, mais sera refaite la prochaine fois.
+        let isWhole: Bool
+    }
+
     private static let aheadPriority = 90
+    /// Au-delà, lire plus vite ne sert plus à rien et occupe la mémoire.
+    private static let maxReadPages = 16
 
     private(set) var states: [String: State] = [:]
     /// Augmente à chaque correction : l'image change alors que le fichier garde son nom.
     private(set) var revisions: [String: Int] = [:]
     private var hashes: [String: String] = [:]
+    /// Le travail se fait à la chaîne : une page est lue pendant que d'autres se traduisent.
+    /// `queue` attend la lecture, `pages` attend le texte.
     private var queue: [Job] = []
-    private var worker: Task<Void, Never>?
-    private var signatures: [String: String] = [:]
+    private var pages: [ReadPage] = []
+    private var reading: Task<Void, Never>?
+    private var translating: Task<Void, Never>?
+    private var losses = 0
+    private var signatures: [String: [String]] = [:]
     /// Webtoon : dernière demande de chaque image, pour reporter une correction dans les voisines.
     private var webtoonJobs: [String: Job] = [:]
     private var waiters: [String: [CheckedContinuation<State?, Never>]] = [:]
@@ -80,6 +96,11 @@ final class TranslationCenter {
             if let index = queue.firstIndex(where: { $0.id == job.id }) {
                 queue[index].priority = min(queue[index].priority, job.priority)
                 queue[index].isAhead = queue[index].isAhead || job.isAhead
+                continue
+            }
+            if let index = pages.firstIndex(where: { $0.job.id == job.id }) {
+                pages[index].job.priority = min(pages[index].job.priority, job.priority)
+                pages[index].job.isAhead = pages[index].job.isAhead || job.isAhead
                 continue
             }
             switch states[job.id] {
@@ -122,36 +143,70 @@ final class TranslationCenter {
         for id in Array(waiters.keys) { answer(id, nil) }
     }
 
+    /// Applique un changement à toutes les pages en attente. Rien : la page est abandonnée.
+    private func update(_ change: (Job) -> Job?) {
+        queue = queue.compactMap { job in
+            guard let job = change(job) else {
+                states[job.id] = nil
+                return nil
+            }
+            return job
+        }
+        var dropped: [Int] = []
+        pages = pages.compactMap { page in
+            guard let job = change(page.job) else {
+                states[page.job.id] = nil
+                dropped.append(page.key)
+                return nil
+            }
+            var page = page
+            page.job = job
+            return page
+        }
+        TranslationEngine.shared.forget(dropped)
+    }
+
     /// Réordonne la file. Une page sans priorité est abandonnée.
     func reprioritize(_ priority: (Job) -> Int?) {
-        queue = queue.compactMap { job in
+        update { job in
             let value = priority(job)
             var job = job
             if job.isAhead {
                 job.priority = value.flatMap { $0 < 5 ? $0 : nil } ?? Self.aheadPriority
                 return job
             }
-            guard let value else {
-                states[job.id] = nil
-                return nil
-            }
+            guard let value else { return nil }
             job.priority = value
+            return job
+        }
+        start()
+    }
+
+    func stop() {
+        update { job in
+            guard job.isAhead else { return nil }
+            var job = job
+            job.priority = Self.aheadPriority
             return job
         }
     }
 
-    func stop() {
-        for job in queue where !job.isAhead { states[job.id] = nil }
-        queue = queue.filter(\.isAhead)
-        for index in queue.indices { queue[index].priority = Self.aheadPriority }
+    /// Les pages demandées à l'avance ne sont plus voulues.
+    func cancelAhead() {
+        update { job in
+            guard job.isAhead else { return job }
+            guard job.priority != Self.aheadPriority else { return nil }
+            var job = job
+            job.isAhead = false
+            return job
+        }
+        answerAll()
     }
 
-    /// La page demandée à l'avance n'est plus voulue.
-    func cancelAhead() {
-        for job in queue where job.isAhead && job.priority == Self.aheadPriority { states[job.id] = nil }
-        queue = queue.filter { !$0.isAhead || $0.priority != Self.aheadPriority }
-        for index in queue.indices { queue[index].isAhead = false }
-        answerAll()
+    private func clear() {
+        queue = []
+        TranslationEngine.shared.forget(pages.map(\.key))
+        pages = []
     }
 
     /// Fin de lecture : la file se vide et le moteur rendra sa mémoire.
@@ -181,7 +236,7 @@ final class TranslationCenter {
         generation += 1
         signatures = [:]
         states = [:]
-        queue = []
+        clear()
         blockingError = nil
         isOffline = false
         answerAll()
@@ -244,27 +299,62 @@ final class TranslationCenter {
         return await store.bubbles(beside: url)
     }
 
+    /// Les pages du lecteur passent même si beaucoup de pages préparées à l'avance attendent.
+    private var canRead: Bool {
+        guard let first = queue.map(\.priority).min() else { return false }
+        return pages.count < Self.maxReadPages || first < Self.aheadPriority
+    }
+
     private func start() {
-        guard worker == nil, blockingError == nil else { return }
-        TranslationEngine.shared.keepAlive()
-        worker = Task {
-            while blockingError == nil, let index = queue.indices.min(by: { queue[$0].priority < queue[$1].priority }) {
-                await run(queue.remove(at: index))
+        guard blockingError == nil else { return }
+        if reading == nil, canRead {
+            TranslationEngine.shared.keepAlive()
+            reading = Task {
+                while
+                    blockingError == nil, canRead,
+                    let index = queue.indices.min(by: { queue[$0].priority < queue[$1].priority })
+                {
+                    await read(queue.remove(at: index))
+                    start()
+                }
+                reading = nil
             }
-            worker = nil
+        }
+        if translating == nil, !pages.isEmpty {
+            translating = Task {
+                while blockingError == nil, !pages.isEmpty {
+                    let group = nextGroup()
+                    // la place libérée permet de continuer à lire pendant la traduction
+                    start()
+                    await translate(group)
+                }
+                translating = nil
+            }
         }
     }
 
-    private func signature(for series: String, mode: String) async throws -> String {
+    private func signatures(for series: String, mode: String) async throws -> [String] {
         let key = mode == "w" ? "w|" + series : series
         if let known = signatures[key] { return known }
         let generation = generation
-        let value = try await TranslationEngine.shared.signature(series: series, mode: mode, offline: isOffline)
+        let value = try await TranslationEngine.shared.signatures(series: series, mode: mode, offline: isOffline)
         if generation == self.generation { signatures[key] = value }
         return value
     }
 
-    private func run(_ job: Job) async {
+    private func fail(_ jobs: [Job], _ error: Error) {
+        let failure = error as? TranslationError
+            ?? TranslationError(kind: "moteur", message: "Le moteur s'est arrêté. Réessaie.")
+        LogManager.logger.error("Traduction : \(failure.kind), \(failure.message), \(error)")
+        for job in jobs { set(.failed(failure), for: job.id) }
+        guard failure.kind != "page" else { return }
+        blockingError = failure
+        for waiting in queue + pages.map(\.job) { set(.failed(failure), for: waiting.id) }
+        clear()
+    }
+
+    /// Étape 1 : la page est reprise du disque, ou ses bulles sont lues.
+    private func read(_ job: Job) async {
         let generation = generation
         set(.running, for: job.id)
         do {
@@ -277,17 +367,16 @@ final class TranslationCenter {
             if job.again {
                 await store.removeCorrection(hash)
             } else {
-                let signature = try await signature(for: job.series, mode: job.mode)
-                if let saved = await store.find(hash, signature: signature) {
+                for signature in try await signatures(for: job.series, mode: job.mode) {
+                    guard let saved = await store.find(hash, signature: signature) else { continue }
                     if generation == self.generation { set(saved.isEmpty ? .empty : .translated(saved.url), for: job.id) }
                     return
                 }
             }
             let before = await neighbour(job.before)
             let after = await neighbour(job.after)
-            // une voisine illisible : la page est montrée, mais sera refaite la prochaine fois
             let isWhole = (job.before == nil) == (before == nil) && (job.after == nil) == (after == nil)
-            let output = try await TranslationEngine.shared.translate(.init(
+            let result = try await TranslationEngine.shared.read(.init(
                 data: data,
                 type: data.imageMimeType,
                 series: job.series,
@@ -300,24 +389,81 @@ final class TranslationCenter {
                 before: before,
                 after: after
             ))
-            lastTexts = output.texts
-            // un résultat partiel est montré, mais sera redemandé la prochaine fois
-            let url = try await store.save(output.image, bubbles: output.bubbles, hash, signature: output.isReliable && isWhole ? output.signature : "partiel")
-            guard generation == self.generation else { return }
-            revisions[job.id, default: 0] += 1
-            set(output.image == nil ? .empty : .translated(url), for: job.id)
-            if job.again, job.mode == "w", let bubbles = output.bubbles { await propagate(job, bubbles) }
+            guard let key = result.key else {
+                _ = try await store.save(nil, bubbles: nil, hash, signature: isWhole ? result.signature : "partiel")
+                if generation == self.generation { set(.empty, for: job.id) }
+                return
+            }
+            guard generation == self.generation else { return TranslationEngine.shared.forget([key]) }
+            pages.append(.init(job: job, hash: hash, key: key, reading: result, isWhole: isWhole))
         } catch {
             guard generation == self.generation else { return }
-            let failure = error as? TranslationError
-                ?? TranslationError(kind: "moteur", message: "Le moteur s'est arrêté. Réessaie.")
-            LogManager.logger.error("Traduction : \(failure.kind), \(failure.message), \(error)")
-            set(.failed(failure), for: job.id)
-            guard failure.kind != "page" else { return }
-            blockingError = failure
-            for waiting in queue { set(.failed(failure), for: waiting.id) }
-            queue = []
+            fail([job], error)
         }
+    }
+
+    /// Les pages les plus urgentes du même chapitre, jusqu'à la taille que le traducteur traite bien.
+    private func nextGroup() -> [ReadPage] {
+        let sorted = pages.sorted { ($0.job.priority, $0.job.index) < ($1.job.priority, $1.job.index) }
+        guard let first = sorted.first else { return [] }
+        var group = [first]
+        // la page affichée ne doit pas attendre la traduction de toutes les suivantes
+        let limit = first.job.priority == 0 ? first.reading.maxBubbles / 2 : first.reading.maxBubbles
+        var count = first.reading.count
+        if !first.job.again {
+            for page in sorted.dropFirst() where group.count < first.reading.maxPages {
+                guard
+                    !page.job.again, page.job.series == first.job.series, page.job.chapter == first.job.chapter,
+                    page.reading.signature == first.reading.signature
+                else { continue }
+                guard count + page.reading.count <= limit else { break }
+                group.append(page)
+                count += page.reading.count
+            }
+        }
+        let keys = Set(group.map(\.key))
+        pages.removeAll { keys.contains($0.key) }
+        return group
+    }
+
+    /// Étapes 2 et 3 : traduire le groupe, puis dessiner et garder chaque page.
+    private func translate(_ group: [ReadPage]) async {
+        let generation = generation
+        do {
+            try await TranslationEngine.shared.translate(group.map(\.key), offline: isOffline, again: group.contains(where: \.job.again))
+        } catch {
+            guard generation == self.generation else { return }
+            return again(group.map(\.job), after: error)
+        }
+        for (index, page) in group.enumerated() {
+            let job = page.job
+            do {
+                let output = try await TranslationEngine.shared.render(page.key)
+                losses = 0
+                lastTexts = output.texts
+                // un résultat partiel est montré, mais sera redemandé la prochaine fois
+                let isSafe = output.isReliable && page.isWhole
+                let url = try await store.save(output.image, bubbles: output.bubbles, page.hash, signature: isSafe ? output.signature : "partiel")
+                guard generation == self.generation else { return }
+                revisions[job.id, default: 0] += 1
+                set(output.image == nil ? .empty : .translated(url), for: job.id)
+                if job.again, job.mode == "w", let bubbles = output.bubbles { await propagate(job, bubbles) }
+            } catch {
+                guard generation == self.generation else { return }
+                return again(group.dropFirst(index).map(\.job), after: error)
+            }
+        }
+    }
+
+    /// Le moteur a pu redémarrer entre-temps et oublier les pages lues : elles sont relues une fois.
+    private func again(_ jobs: [Job], after error: Error) {
+        guard (error as? TranslationError)?.kind == "perdu", losses < 3 else { return fail(jobs, error) }
+        losses += 1
+        let lost = pages.map(\.job)
+        TranslationEngine.shared.forget(pages.map(\.key))
+        pages = []
+        queue.append(contentsOf: jobs + lost)
+        start()
     }
 }
 

@@ -2,6 +2,7 @@
 # Compile le moteur en bibliothèque.   usage : moteur/ios.sh iphoneos|iphonesimulator
 set -euo pipefail; cd "$(dirname "$0")"; S=$1; O=$PWD/lib/$S; mkdir -p "$O"
 [ -d bullefr/dist ] || bash preparer.sh
+cp vision/vision_ios.go bullefr/
 T=arm64-apple-ios17.0; [ "$S" = iphonesimulator ] && T=$T-simulator
 SDK=$(xcrun -sdk "$S" --show-sdk-path); export CC="$(xcrun -sdk "$S" -find clang)" CGO_ENABLED=1 GOOS=ios GOARCH=arm64
 export CGO_CFLAGS="-isysroot $SDK -target $T -O2" CGO_LDFLAGS="-isysroot $SDK -target $T"

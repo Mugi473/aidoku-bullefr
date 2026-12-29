@@ -32,6 +32,10 @@ enum SelfTest {
 
     private static func save() {
         result["incidents"] = TranslationEngine.shared.incidents
+        result["durees"] = TranslationEngine.shared.durations
+        result["natif"] = NativeVision.calls > 0
+        result["natif-appels"] = NativeVision.calls
+        result["natif-erreurs"] = NativeVision.failures
         let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
         try? data?.write(to: documents.appendingPathComponent(result["fini"] == nil ? "encours.json" : "test.json"))
     }

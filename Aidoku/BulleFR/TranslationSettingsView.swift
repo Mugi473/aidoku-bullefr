@@ -15,6 +15,7 @@ struct TranslationSettingsView: View {
     @State private var errorMessage: String?
     @State private var size = 0
     @State private var confirmsErase = false
+    @AppStorage(TranslationEngine.fastKey) private var isFast = true
     @AppStorage(TranslationStore.limitKey) private var limit = TranslationStore.defaultLimit
 
     var body: some View {
@@ -24,10 +25,12 @@ struct TranslationSettingsView: View {
             Section {
                 Button("Scanner le code du PC", systemImage: "qrcode.viewfinder", action: scan)
                 Button("État de la liaison, coller un code", systemImage: "desktopcomputer") { open(.computer) }
+                Toggle("Traduction rapide", isOn: $isFast)
+                    .onChange(of: isFast) { TranslationCenter.shared.settingsDidChange() }
             } header: {
                 Text("Gemma sur mon PC")
             } footer: {
-                Text("Sur le PC, ouvre BulleFR, puis Clés et coûts › Relier un appareil. L'app et le PC doivent être sur le même Wi-Fi.")
+                Text("Sur le PC, ouvre BulleFR, puis Clés et coûts › Relier un appareil. L'app et le PC doivent être sur le même Wi-Fi.\n\nTraduction rapide : Gemma traduit en une passe. Désactivée, il relit et réécrit chaque page avec le style Libre : plus soigné, mais environ deux fois plus lent.")
             }
             Section {
                 Button("Clés, style et plafond de dépense", systemImage: "key") { open(.keys) }

@@ -20,12 +20,19 @@ jobs:
           mkdir -p out
           X=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi -E 'beta|candidate' | sort -V | tail -1); [ -n "$X" ] && sudo xcode-select -s "$X"
           xcodebuild -version; bash moteur/preparer.sh
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Convertit les modèles de lecture pour la puce IA
+        run: |
+          pip install -q coremltools==9.0 onnx onnxruntime pillow
+          cd moteur/vision; python3 convertir.py ../bullefr/web/models "$GITHUB_WORKSPACE/Aidoku/BulleFR/Modeles" 2>&1 | grep -E " ko$|Error|rror:"
+          unzip -qo "$GITHUB_WORKSPACE/essais/Essai 001.cbz" -d /tmp/page; python3 verifier.py ../bullefr/web/models "$GITHUB_WORKSPACE/Aidoku/BulleFR/Modeles" "$(find /tmp/page -type f \( -name '*.jpg' -o -name '*.png' \) | sort | head -1)" 2>&1 | grep -E "detecteur|lecteur|rror"
       # l'essai passe en premier : une erreur arrête tout avant la longue fabrication de l'IPA
       - name: Essai dans les simulateurs
         if: inputs.essai
         run: |
           bash moteur/ios.sh iphonesimulator
-          xcodebuild -scheme Aidoku -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= build > out/sim.log 2>&1 || { grep -E "error:|FAILED|Undefined|\"_|NOTE" out/sim.log | head -60; exit 1; }
+          xcodebuild -scheme Aidoku -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation ARCHS=arm64 COREML_CODEGEN_LANGUAGE=None CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= build > out/sim.log 2>&1 || { grep -E "error:|FAILED|Undefined|\"_|NOTE" out/sim.log | head -60; exit 1; }
           grep -E "BulleFR/.*warning:" out/sim.log | sort -u | head -20 || true
           bash essais/simulateur.sh build/dd/Build/Products/Debug-iphonesimulator/Aidoku.app ${{ inputs.appareil }}
       - name: Fabrique l'IPA
@@ -33,7 +40,7 @@ jobs:
         if: ${{ !cancelled() && inputs.ipa && (!inputs.essai || hashFiles('build/dd/Build/Products/Debug-iphonesimulator/Aidoku.app/Info.plist') != '') }}
         run: |
           bash moteur/ios.sh iphoneos
-          xcodebuild -scheme Aidoku -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > out/ipa.log 2>&1 || { grep -E "error:|FAILED|ld:" out/ipa.log | sort -u | head -40; exit 1; }
+          xcodebuild -scheme Aidoku -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/dd -skipPackagePluginValidation -skipMacroValidation COREML_CODEGEN_LANGUAGE=None CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO build > out/ipa.log 2>&1 || { grep -E "error:|FAILED|ld:" out/ipa.log | sort -u | head -40; exit 1; }
           mkdir -p Payload && cp -R build/dd/Build/Products/Release-iphoneos/Aidoku.app Payload/ && zip -qry out/Yomibulle.ipa Payload && ls -la out/Yomibulle.ipa
           plutil -p Payload/Aidoku.app/Info.plist | grep -E "CFBundleIdentifier|DisplayName|ShortVersion|MinimumOS|Usage"
       - if: always()

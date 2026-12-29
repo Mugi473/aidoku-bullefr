@@ -33,6 +33,8 @@ final class TranslationEngine: NSObject {
     private var busyCount = 0
     /// Détail des derniers incidents, pour les journaux et l'essai automatique.
     private(set) var incidents: [String] = []
+    /// Durée des dernières étapes, en millièmes de seconde.
+    private(set) var durations: [String: [Int]] = [:]
     weak var dialogHost: TranslationDialogViewController?
 
     override private init() {
@@ -93,6 +95,7 @@ extension TranslationEngine {
         }
         guard let result = BulleStart(data, docs, secret) else { return nil }
         defer { free(result) }
+        NativeVision.install()
         return URL(string: String(cString: result))
     }
 
@@ -267,6 +270,17 @@ extension TranslationEngine {
         let texts: [[String]]
     }
 
+    /// Page dont les bulles ont été lues, en attente de sa traduction.
+    struct Reading {
+        let signature: String
+        /// Rien si la page n'a aucun dialogue.
+        let key: Int?
+        let count: Int
+        /// Taille conseillée d'un groupe de pages, selon le traducteur.
+        let maxPages: Int
+        let maxBubbles: Int
+    }
+
     struct Input {
         let data: Data
         let type: String
@@ -322,24 +336,52 @@ extension TranslationEngine {
         }.value
     }
 
-    func translate(_ input: Input) async throws -> Output {
+    /// Gemma en une passe au lieu de deux : deux fois plus rapide, style un peu moins travaillé.
+    static let fastKey = "BulleFR.rapide"
+    static var isFast: Bool { UserDefaults.standard.object(forKey: fastKey) as? Bool ?? true }
+
+    /// Étape 1 : trouver et lire les bulles.
+    func read(_ input: Input) async throws -> Reading {
         let base64 = await Task.detached { input.data.base64EncodedString() }.value
         var options: [String: Any] = [
             "b64": base64, "type": input.type, "serie": input.series, "chap": input.chapter,
-            "i": input.index, "total": input.total, "mode": input.mode, "local": input.offline, "refaire": input.again
+            "i": input.index, "total": input.total, "mode": input.mode, "local": input.offline, "refaire": input.again,
+            "vite": Self.isFast
         ]
         if let before = input.before { options["avant"] = await Task.detached { before.options }.value }
         if let after = input.after { options["apres"] = await Task.detached { after.options }.value }
-        #if targetEnvironment(simulator)
-        options["texte"] = true
-        #endif
-        let result = try await call("return await window.lecteur.traduire(o)", ["o": options]) as? [String: Any] ?? [:]
-        if let message = result["err"] as? String {
-            throw TranslationError(kind: result["kind"] as? String ?? "autre", message: message)
-        }
+        let result = try checked(try await call("return await window.lecteur.lire(o)", ["o": options]))
         guard let signature = result["sig"] as? String else {
             throw TranslationError(kind: "moteur", message: "Réponse illisible du moteur.")
         }
+        time("lecture", result)
+        let group = result["lot"] as? [String: Any]
+        return Reading(
+            signature: signature,
+            key: result["cle"] as? Int,
+            count: result["n"] as? Int ?? 0,
+            maxPages: group?["pages"] as? Int ?? 1,
+            maxBubbles: group?["bulles"] as? Int ?? 1
+        )
+    }
+
+    /// Étape 2 : traduire les bulles de plusieurs pages en une demande.
+    func translate(_ keys: [Int], offline: Bool, again: Bool) async throws {
+        let options: [String: Any] = ["cles": keys, "local": offline, "refaire": again, "vite": Self.isFast]
+        time("texte", try checked(try await call("return await window.lecteur.traduireLot(o)", ["o": options])))
+    }
+
+    /// Étape 3 : dessiner la page finie.
+    func render(_ key: Int) async throws -> Output {
+        var options: [String: Any] = ["cle": key]
+        #if targetEnvironment(simulator)
+        options["texte"] = true
+        #endif
+        let result = try checked(try await call("return await window.lecteur.rendre(o)", ["o": options]))
+        guard let signature = result["sig"] as? String else {
+            throw TranslationError(kind: "moteur", message: "Réponse illisible du moteur.")
+        }
+        time("dessin", result)
         return Output(
             signature: signature,
             image: await image(from: result),
@@ -347,6 +389,18 @@ extension TranslationEngine {
             bubbles: result["bulles"] as? String,
             texts: result["fr"] as? [[String]] ?? []
         )
+    }
+
+    /// Pages lues qui ne sont plus voulues.
+    func forget(_ keys: [Int]) {
+        guard !keys.isEmpty else { return }
+        webView?.evaluateJavaScript("window.lecteur.oublier(\(keys)); 1", completionHandler: nil)
+    }
+
+    private func time(_ step: String, _ result: [String: Any]) {
+        guard let duration = result["ms"] as? Double else { return }
+        durations[step, default: []].append(Int(duration))
+        durations[step] = durations[step]?.suffix(20)
     }
 
     /// Ouvre une page traduite pour la corriger.
@@ -409,11 +463,12 @@ extension TranslationEngine {
     }
 
     /// Change dès que le traducteur, le style, le lexique ou les personnages changent.
-    func signature(series: String, mode: String, offline: Bool) async throws -> String {
+    /// La première est celle des nouvelles pages, les autres restent acceptées.
+    func signatures(series: String, mode: String, offline: Bool) async throws -> [String] {
         try await call(
             "return await window.lecteur.signature(o)",
-            ["o": ["serie": series, "mode": mode, "local": offline] as [String: Any]]
-        ) as? String ?? ""
+            ["o": ["serie": series, "mode": mode, "local": offline, "vite": Self.isFast] as [String: Any]]
+        ) as? [String] ?? []
     }
 
     struct Translator: Identifiable, Hashable {

@@ -34,6 +34,7 @@ final class ChapterTranslator: ObservableObject {
     /// Chapitres prêts, avec le nom des pages gardées.
     @Published private(set) var finished: [String: Set<String>] = [:]
     private var worker: Task<Void, Never>?
+    private static let pagesAtOnce = 14
 
     private static let file = FileManager.default
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -138,18 +139,8 @@ final class ChapterTranslator: ObservableObject {
 
         let center = TranslationCenter.shared
         let mode = ReadingMode.expected(for: item.manga).translationMode
-        var files: Set<String> = []
-        var index = 0
-        var missing = 0
-        var attempts = 0
-        while index < pages.count {
-            // en arrière-plan, iOS arrête le moteur : on attend le retour dans l'app
-            while UIApplication.shared.applicationState != .active {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
-            guard self.item(id) != nil else { return }
-            update(id) { $0.done = index }
-            guard let job = TranslationCenter.Job.make(
+        let jobs = pages.indices.compactMap { index in
+            TranslationCenter.Job.make(
                 pages[index],
                 in: pages,
                 at: index + 1,
@@ -157,36 +148,62 @@ final class ChapterTranslator: ObservableObject {
                 chapter: item.chapter.translationName,
                 mode: mode,
                 store: store
-            ) else {
-                index += 1
-                continue
-            }
-            let state = await center.prepare(job)
-            guard self.item(id) != nil else { return }
-            switch state {
-                case .translated(let url):
-                    files.insert(url.lastPathComponent)
-                    index += 1
-                    attempts = 0
-                case .empty:
-                    index += 1
-                    attempts = 0
-                case .failed(let error) where error.kind == "page":
-                    missing += 1
-                    index += 1
-                case .failed(let error):
-                    attempts += 1
-                    guard error.kind == "moteur" || error.kind == "occupe", attempts < 4 else {
-                        return update(id) { $0.phase = .failed(error.message) }
+            )
+        }
+        var results: [Int: TranslationCenter.State] = [:]
+        var attempts = 0
+        while results.count < jobs.count {
+            var hasChanged = false
+            var failure: TranslationError?
+            // plusieurs pages demandées en même temps : le traducteur les reçoit par groupes
+            await withTaskGroup(of: (Int, TranslationCenter.State?).self) { group in
+                var waiting = jobs.indices.filter { results[$0] == nil }[...]
+                func ask() {
+                    guard let index = waiting.popFirst() else { return }
+                    let job = jobs[index]
+                    group.addTask { @MainActor in
+                        // en arrière-plan, iOS arrête le moteur : on attend le retour dans l'app
+                        while UIApplication.shared.applicationState != .active {
+                            try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        }
+                        return (index, await center.prepare(job))
                     }
-                    try? await Task.sleep(nanoseconds: 2_000_000_000)
-                    if center.blockingError != nil { center.retry(offline: center.isOffline) }
-                case nil, .waiting, .running:
-                    // réglages modifiés : le chapitre repart du début, les pages déjà bonnes sont reprises aussitôt
-                    index = 0
-                    missing = 0
-                    files = []
-                    await Task.yield()
+                }
+                for _ in 0..<Self.pagesAtOnce { ask() }
+                for await (index, state) in group {
+                    switch state {
+                        case .translated, .empty:
+                            results[index] = state
+                            attempts = 0
+                        case .failed(let error) where error.kind == "page": results[index] = state
+                        case .failed(let error): failure = error
+                        case nil, .waiting, .running: hasChanged = true
+                    }
+                    update(id) { $0.done = results.count }
+                    if self.item(id) != nil, failure == nil, !hasChanged { ask() }
+                }
+            }
+            guard self.item(id) != nil else { return }
+            if hasChanged {
+                // réglages modifiés : le chapitre repart du début, les pages déjà bonnes sont reprises aussitôt
+                results = [:]
+                await Task.yield()
+            } else if let failure {
+                attempts += 1
+                guard failure.kind == "moteur" || failure.kind == "occupe", attempts < 4 else {
+                    return update(id) { $0.phase = .failed(failure.message) }
+                }
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if center.blockingError != nil { center.retry(offline: center.isOffline) }
+            }
+        }
+        var files: Set<String> = []
+        var missing = 0
+        for state in results.values {
+            switch state {
+                case .translated(let url): files.insert(url.lastPathComponent)
+                case .failed: missing += 1
+                default: break
             }
         }
         guard missing == 0 else {

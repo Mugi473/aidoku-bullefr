@@ -15,7 +15,7 @@ final class ReaderTranslationController: NSObject {
     private(set) static weak var active: ReaderTranslationController?
 
     /// Les images d'un webtoon sont courtes : on en prépare davantage.
-    private var pagesAhead: Int { isWebtoon ? 6 : 3 }
+    private var pagesAhead: Int { isWebtoon ? 14 : 7 }
     private var isWebtoon: Bool { reader?.reader is ReaderWebtoonViewController }
 
     private weak var reader: ReaderViewController?

@@ -433,8 +433,9 @@ enum SelfTest {
         result["nuage-envoi"] = sync.uploadMessage ?? ""
         result["nuage-place"] = !source.exists && folder.appendingPathComponent("Essai/Essai 001.cbz").exists
         await LocalFileManager.shared.scanLocalFiles()
-        result["nuage-relu"] = await find("Essai")?.chapter.key == chapter.key
-            && (try? await LocalFileManager.shared.fetchPages(mangaId: essai.key, chapterId: chapter.key).count) == 3
+        let again = await find("Essai")?.chapter.key
+        let count = try? await LocalFileManager.shared.fetchPages(mangaId: essai.key, chapterId: chapter.key).count
+        result["nuage-relu"] = again == chapter.key && count == 3
         let own = (try? FileManager.default.contentsOfDirectory(atPath: progress.path)) ?? []
         result["nuage-fichiers"] = own.count == 2
         open(essai)

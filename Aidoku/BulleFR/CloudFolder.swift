@@ -331,9 +331,13 @@ final class CloudSync: ObservableObject {
         }
         set {
             // un an suffit pour que tous les appareils l'aient vu
-            let recent = Dictionary(newValue.map { ($0.key, $0) }) { $0.date > $1.date ? $0 : $1 }.values
-                .filter { $0.date.timeIntervalSinceNow > -365 * 86400 }
-                .sorted { $0.key < $1.key }
+            let oldest = Date().addingTimeInterval(-365 * 86400)
+            var latest: [String: Record] = [:]
+            for record in newValue where record.date > oldest {
+                if let known = latest[record.key], known.date > record.date { continue }
+                latest[record.key] = record
+            }
+            let recent: [Record] = latest.values.sorted { $0.key < $1.key }
             UserDefaults.standard.set(try? JSONEncoder().encode(recent), forKey: removedKey)
         }
     }

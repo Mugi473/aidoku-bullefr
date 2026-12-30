@@ -68,7 +68,10 @@ struct TranslationSettingsView: View {
         }
         .navigationTitle("Traduction")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await reload() }
+        .task {
+            await reload()
+            await refreshComputer()
+        }
         .onAppear { if !isLoading { Task { await reload() } } }
         .sheet(item: $form, onDismiss: { Task { await reload() } }) { form in
             NavigationStack {
@@ -181,6 +184,12 @@ struct TranslationSettingsView: View {
         }
         isLoading = false
         if ReaderTranslationController.active == nil, !ChapterTranslator.shared.isRunning { TranslationEngine.shared.releaseWhenIdle() }
+    }
+
+    /// Un modèle installé sur le PC depuis la dernière fois rejoint la liste. PC éteint : rien ne change.
+    private func refreshComputer() async {
+        guard let link = try? await TranslationEngine.shared.setting("pc"), link["relie"] as? Bool == true, link["pret"] as? Bool == true else { return }
+        await reload()
     }
 
     private func choose(_ translator: TranslationEngine.Translator) {

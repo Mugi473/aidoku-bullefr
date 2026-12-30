@@ -139,7 +139,8 @@ actor CloudFolder {
 
     /// Contenu du dossier, en demandant à iCloud sa dernière version. Sans réseau, celle déjà connue.
     private func freshNames(in folder: URL) throws -> [String] {
-        (try? read(folder, timeout: 5) { try names(in: $0) }) ?? (try names(in: folder))
+        if let fresh = try? read(folder, timeout: 5, { try names(in: $0) }) { return fresh }
+        return try names(in: folder)
     }
 
     /// Nom, date et taille des fichiers des autres appareils : change dès que l'un d'eux arrive.

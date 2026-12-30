@@ -393,6 +393,7 @@ extension ReaderPagedViewController {
     }
 
     func move(toPage page: Int, animated: Bool, resetGesture: Bool = true) {
+        guard !pageViewControllers.isEmpty else { return }
         let page = min(max(page, 0), displayPageCount + 1)
         let vcIndex = page + (previousChapter != nil ? 1 : 0)
         var targetViewController: UIViewController = pageViewControllers[vcIndex]

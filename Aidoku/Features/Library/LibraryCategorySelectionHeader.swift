@@ -105,7 +105,8 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
             : bar.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16)
         side.isActive = true
         let width = scrollView.frameLayoutGuide.widthAnchor.constraint(equalTo: scrollView.contentLayoutGuide.widthAnchor)
-        width.priority = .defaultHigh
+        // trop de catégories : la barre défile, les noms ne se resserrent pas
+        width.priority = .init(200)
         width.isActive = true
     }
 
@@ -191,6 +192,7 @@ private final class CategoryTab: UIButton {
         badge.layer.cornerRadius = 9
         badge.isHidden = count == nil
         lock.isHidden = !isLocked
+        for label in [nameLabel, countLabel] { label.setContentCompressionResistancePriority(.required, for: .horizontal) }
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         badge.addSubview(countLabel)
 

@@ -730,13 +730,14 @@ enum SelfTest {
         let second = chapters.first { $0 != first }
         manga.chapters = chapters
         let defaults = UserDefaults.standard
+        let source = SourceManager.shared.source(for: manga.sourceKey)
 
         @MainActor func show(_ tags: [String]) async -> ReaderViewController {
             window?.rootViewController?.dismiss(animated: false)
             await pause(1)
             var tagged = manga
             tagged.tags = tags
-            let reader = ReaderViewController(source: nil, manga: tagged, chapter: first, startPage: 1)
+            let reader = ReaderViewController(source: source, manga: tagged, chapter: first, startPage: 1)
             let navigation = ReaderNavigationController(readerViewController: reader)
             navigation.modalPresentationStyle = .fullScreen
             window?.rootViewController?.present(navigation, animated: false)
@@ -753,10 +754,11 @@ enum SelfTest {
         var reader = await show(["Manga"])
         result["format-manga"] = reader.readingMode == .rtl && reader.reader is ReaderPagedViewController
         result["ecran-allume"] = UIApplication.shared.isIdleTimerDisabled
-        guard let paged = reader.reader as? ReaderPagedViewController else { return }
+        result["confort-pages"] = reader.pages.count
+        guard let paged = reader.reader as? ReaderPagedViewController, !reader.pages.isEmpty else { return }
         paged.move(toPage: 2, animated: false)
         await pause(2)
-        photo("c1-double-page")
+        photo("d1-double-page")
         let wide = paged.pageViewControllers.first { $0.isWideImage }?.pageView
         result["double-page"] = wide.map { view in
             view.isRotated && max(view.imageView.frame.height / view.bounds.height, view.imageView.frame.width / view.bounds.width) > 0.99
@@ -764,17 +766,17 @@ enum SelfTest {
         result["double-page-detail"] = "\(wide?.imageView.frame ?? .zero) \(wide?.bounds ?? .zero)"
         set([C.wideKey: "non"])
         await pause(1)
-        photo("c2-double-page-droite")
+        photo("d2-double-page-droite")
         result["double-page-coupee"] = wide?.isRotated == false
         set([C.wideKey: "droite", C.warmKey: 0.8, C.dimKey: 0.3])
         await pause(1)
-        photo("c3-filtre-chaud")
+        photo("d3-filtre-chaud")
         set([C.warmKey: 0.0, C.dimKey: 0.0, C.grayKey: true])
         await pause(1)
-        photo("c4-gris")
+        photo("d4-gris")
         set([C.grayKey: false, C.invertKey: true])
         await pause(1)
-        photo("c5-inverse")
+        photo("d5-inverse")
 
         // page qui se tourne, puis chapitre suivant sans page d'annonce
         set([C.invertKey: false, C.curlKey: true, C.chainKey: true])
@@ -782,14 +784,14 @@ enum SelfTest {
         await pause(1.5)
         paged.moveLeft()
         await pause(0.25)
-        photo("c6-page-tournee")
+        photo("d6-page-tournee")
         await pause(2)
         paged.move(toPage: 3, animated: false)
         await pause(1.5)
         paged.moveLeft()
         _ = await wait(8) { reader.chapter == second }
         await pause(2)
-        photo("c7-chapitre-enchaine")
+        photo("d7-chapitre-enchaine")
         result["enchaine"] = reader.chapter == second
         paged.moveRight()
         _ = await wait(8) { reader.chapter == first }
@@ -797,28 +799,28 @@ enum SelfTest {
         result["enchaine-retour"] = reader.chapter == first
         set([C.curlKey: false, C.chainKey: false])
         await pause(1.5)
-        photo("c8-retour")
+        photo("d8-retour")
 
         // boutons choisis
         ReaderButton.shown = [.translate, .bookmark, .light, .reader]
         set([:])
         await pause(1)
-        photo("c9-boutons")
+        photo("d9-boutons")
         ReaderButton.shown = ReaderButton.start
         set([:])
         reader.present(UIHostingController(rootView: ReaderFilterSheet()), animated: false)
         await pause(1.5)
-        photo("c10-luminosite")
+        photo("d10-luminosite")
         reader.dismiss(animated: false)
         await pause(1)
         reader.openReaderSettings()
         await pause(2)
-        photo("c11-reglages")
+        photo("d11-reglages")
 
         // webtoon : barre verticale
         reader = await show(["Manhwa"])
         result["format-webtoon"] = reader.readingMode == .webtoon && reader.reader is ReaderWebtoonViewController
-        photo("c12-webtoon")
+        photo("d12-webtoon")
         func slider(_ view: UIView) -> ReaderVerticalSlider? {
             view as? ReaderVerticalSlider ?? view.subviews.lazy.compactMap { slider($0) }.first
         }
@@ -833,13 +835,13 @@ enum SelfTest {
         let host = window?.rootViewController as? UITabBarController
         host?.present(form(TabsSettingsView()), animated: false)
         await pause(1.5)
-        photo("c13-choix-onglets")
+        photo("d13-choix-onglets")
         host?.dismiss(animated: false)
         await pause(1)
         MainTab.shown = [.library, .updates, .history, .settings]
         NotificationCenter.default.post(name: MainTab.didChange, object: nil)
         await pause(1.5)
-        photo("c14-onglets-app")
+        photo("d14-onglets-app")
         if #available(iOS 18.0, *) {
             let titles = (host?.tabs ?? []).map(\.title)
             result["onglets-app"] = titles.count == 5 && Array(titles.prefix(4)) == MainTab.shown.map(\.title)
@@ -849,7 +851,7 @@ enum SelfTest {
         await pause(1)
         host?.present(form(ReaderComfortView()), animated: false)
         await pause(1.5)
-        photo("c15-confort")
+        photo("d15-confort")
         host?.dismiss(animated: false)
         await pause(1)
         save()

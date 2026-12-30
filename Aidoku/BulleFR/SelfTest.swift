@@ -730,7 +730,7 @@ enum SelfTest {
         let second = chapters.first { $0 != first }
         manga.chapters = chapters
         let defaults = UserDefaults.standard
-        let source = SourceManager.shared.source(for: manga.sourceKey)
+        let source = await SourceManager.shared.source(for: manga.sourceKey)
 
         @MainActor func show(_ tags: [String]) async -> ReaderViewController {
             window?.rootViewController?.dismiss(animated: false)

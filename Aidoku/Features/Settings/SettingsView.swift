@@ -451,7 +451,7 @@ extension SettingsView {
             .foregroundStyle(.primary)
 
             Button {
-                TranslationDialogViewController.presentConverter(from: UIApplication.shared.appDelegate?.topViewController)
+                ConverterViewController.present(from: UIApplication.shared.appDelegate?.topViewController)
             } label: {
                 Label("Convertir en CBZ", systemImage: "arrow.triangle.2.circlepath.doc.on.clipboard")
             }

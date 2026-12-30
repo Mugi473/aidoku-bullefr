@@ -38,7 +38,7 @@ final class TranslationEngine: NSObject {
     /// Dernier état connu, pour ne pas interroger le moteur à chaque page.
     private(set) var known: [Translator] = []
     private(set) var selected = ""
-    weak var dialogHost: TranslationDialogViewController?
+    weak var dialogHost: ConverterViewController?
     private(set) var lastConversion: (added: Int, failed: Int)?
 
     override private init() {
@@ -152,7 +152,8 @@ extension TranslationEngine {
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 0.165, green: 0.169, blue: 0.184, alpha: 1)
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         self.webView = webView
         hide(webView)
@@ -532,19 +533,13 @@ extension TranslationEngine {
         return isDone
     }
 
-    enum Dialog: String {
-        case keys = "cles"
-        case computer = "pc"
-        case glossary = "lexique"
-        case characters = "persos"
-        case convert = "convertir"
+    /// Lit ou change un réglage du moteur : clés, style, lexique, personnages, liaison.
+    func setting(_ name: String, _ values: [String: Any] = [:]) async throws -> [String: Any] {
+        try checked(try await call("return await window.lecteur.reglage(o)", ["o": values.merging(["q": name]) { $1 }]))
     }
 
-    func open(_ dialog: Dialog, series: String = "", code: String? = nil) async throws {
-        _ = try await call(
-            "return await window.lecteur.ouvrir(q, serie, code || undefined)",
-            ["q": dialog.rawValue, "serie": series, "code": code ?? ""]
-        )
+    func openConverter() async throws {
+        _ = try await call("return await window.lecteur.ouvrir()")
     }
 
     func prepare() async throws { _ = try await ready() }

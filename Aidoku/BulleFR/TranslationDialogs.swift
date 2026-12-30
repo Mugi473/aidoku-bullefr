@@ -2,38 +2,21 @@
 //  TranslationDialogs.swift
 //  Yomibulle
 //
-//  Fenêtres de réglages de BulleFR (clés, lexique, liaison) et lecture du QR code affiché par le PC.
+//  Convertisseur en CBZ et lecture du QR code affiché par le PC.
 //
 
 import AVFoundation
 import UIKit
 import VisionKit
 
-final class TranslationDialogViewController: UIViewController {
-    private let dialog: TranslationEngine.Dialog
-    private let series: String
-    private let code: String?
-    private let onClose: () -> Void
+final class ConverterViewController: UIViewController {
     private let spinner = UIActivityIndicatorView(style: .large)
-
-    init(_ dialog: TranslationEngine.Dialog, series: String = "", code: String? = nil, onClose: @escaping () -> Void) {
-        self.dialog = dialog
-        self.series = series
-        self.code = code
-        self.onClose = onClose
-        super.init(nibName: nil, bundle: nil)
-        overrideUserInterfaceStyle = .dark
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor(red: 0.165, green: 0.169, blue: 0.184, alpha: 1)
+        view.backgroundColor = .systemGroupedBackground
         edgesForExtendedLayout = []
-        if dialog == .convert { UIApplication.shared.isIdleTimerDisabled = true }
+        UIApplication.shared.isIdleTimerDisabled = true
         spinner.center = view.center
         spinner.autoresizingMask = [
             .flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin, .flexibleRightMargin
@@ -53,12 +36,9 @@ final class TranslationDialogViewController: UIViewController {
                 webView.isUserInteractionEnabled = true
                 webView.alpha = 0
                 view.addSubview(webView)
-                // la fenêtre « Gemma » s'affiche avant la fin de la recherche du PC
-                Task {
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                    webView.alpha = 1
-                }
-                try await engine.open(dialog, series: series, code: code)
+                try await engine.openConverter()
+                spinner.stopAnimating()
+                webView.alpha = 1
             } catch {
                 show((error as? TranslationError)?.message ?? "Le moteur de traduction n'a pas répondu.")
             }
@@ -71,14 +51,13 @@ final class TranslationDialogViewController: UIViewController {
         // une alerte ou le choix des fichiers par-dessus ne ferme pas la fenêtre
         guard engine.dialogHost === self, isBeingDismissed || navigationController?.isBeingDismissed == true || view.window == nil && presentedViewController == nil else { return }
         engine.dialogHost = nil
-        if dialog == .convert { UIApplication.shared.isIdleTimerDisabled = ChapterTranslator.shared.isRunning }
+        UIApplication.shared.isIdleTimerDisabled = ChapterTranslator.shared.isRunning
         engine.closeDialog()
         if let webView = engine.webView {
             webView.alpha = 1
             engine.hide(webView)
         }
         if ReaderTranslationController.active == nil { engine.releaseWhenIdle() }
-        onClose()
     }
 
     func engineDidStop() {
@@ -93,17 +72,16 @@ final class TranslationDialogViewController: UIViewController {
     }
 }
 
-extension TranslationDialogViewController {
+extension ConverterViewController {
     /// Convertisseur PDF, CBR, EPUB… vers CBZ.
-    static func presentConverter(from host: UIViewController?) {
-        let controller = TranslationDialogViewController(.convert) {}
+    static func present(from host: UIViewController?) {
+        let controller = ConverterViewController()
         controller.navigationItem.title = "Convertir en CBZ"
         controller.navigationItem.rightBarButtonItem = UIBarButtonItem(
             systemItem: .done,
             primaryAction: UIAction { [weak controller] _ in controller?.dismiss(animated: true) }
         )
         let navigation = UINavigationController(rootViewController: controller)
-        navigation.overrideUserInterfaceStyle = .dark
         // un glissement involontaire arrêterait la conversion
         navigation.isModalInPresentation = true
         host?.present(navigation, animated: true)

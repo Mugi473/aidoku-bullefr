@@ -18,6 +18,7 @@ struct TranslationSettingsView: View {
     @State private var errorMessage: String?
     @State private var size = 0
     @State private var confirmsErase = false
+    @State private var form: Screen?
     @AppStorage(TranslationEngine.fastKey) private var isFast = true
     @AppStorage(TranslationEngine.styleRulesKey) private var usesStyleRules = true
     @AppStorage(TranslationStore.limitKey) private var limit = TranslationStore.defaultLimit
@@ -30,7 +31,7 @@ struct TranslationSettingsView: View {
             TranslationRelaySection(translators: translators, selected: selected)
             Section {
                 Button("Scanner le code du PC", systemImage: "qrcode.viewfinder", action: scan)
-                Button("État de la liaison, coller un code", systemImage: "desktopcomputer") { open(.computer) }
+                NavigationLink { ComputerLinkView { Task { await reload() } } } label: { Label("Liaison avec le PC", systemImage: "desktopcomputer") }
                 Toggle("Traduction rapide", isOn: $isFast)
                     .onChange(of: isFast) { TranslationCenter.shared.settingsDidChange() }
             } header: {
@@ -39,7 +40,7 @@ struct TranslationSettingsView: View {
                 Text("Sur le PC, ouvre BulleFR, puis Clés et coûts › Relier un appareil. L'app et le PC doivent être sur le même Wi-Fi.\n\nTraduction rapide : Gemma traduit en une passe. Désactivée, il relit et réécrit chaque page avec le style Libre : plus soigné, mais environ deux fois plus lent.")
             }
             Section {
-                Button("Clés, style et plafond de dépense", systemImage: "key") { open(.keys) }
+                NavigationLink { TranslationKeysView() } label: { Label("Clés, style et dépense", systemImage: "key") }
                 Toggle("Style manga avec DeepL", isOn: $usesStyleRules)
                 if DeviceTranslators.intelligenceProblem == nil {
                     NavigationLink("Consignes de l'IA d'Apple") { GuidelinesView() }
@@ -49,15 +50,15 @@ struct TranslationSettingsView: View {
             }
             if let series {
                 Section {
-                    Button("Lexique", systemImage: "character.book.closed") { open(.glossary) }
-                    Button("Personnages, tu ou vous", systemImage: "person.2") { open(.characters) }
+                    NavigationLink { GlossaryView(series: series) } label: { Label("Lexique", systemImage: "character.book.closed") }
+                    NavigationLink { CharactersView(series: series) } label: { Label("Personnages, tu ou vous", systemImage: "person.2") }
                 } header: {
                     Text(series)
                 }
             }
             Section {
                 Button("Convertir PDF, CBR, EPUB… en CBZ", systemImage: "arrow.triangle.2.circlepath.doc.on.clipboard") {
-                    TranslationDialogViewController.presentConverter(from: host)
+                    ConverterViewController.present(from: host)
                 }
             } footer: {
                 Text("Plusieurs fichiers à la fois. Les tomes et chapitres sont rangés par série dans ta bibliothèque.")
@@ -68,6 +69,33 @@ struct TranslationSettingsView: View {
         .navigationTitle("Traduction")
         .navigationBarTitleDisplayMode(.inline)
         .task { await reload() }
+        .onAppear { if !isLoading { Task { await reload() } } }
+        .sheet(item: $form, onDismiss: { Task { await reload() } }) { form in
+            NavigationStack {
+                Group {
+                    switch form {
+                        case .keys: TranslationKeysView()
+                        case .computer(let code): ComputerLinkView(code: code) {}
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("OK") { self.form = nil } }
+                }
+            }
+        }
+    }
+
+    /// Écran ouvert par une action, et non par une ligne de la liste.
+    private enum Screen: Identifiable {
+        case keys
+        case computer(String?)
+
+        var id: String {
+            switch self {
+                case .keys: "cles"
+                case .computer: "pc"
+            }
+        }
     }
 
     private var translatorSection: some View {
@@ -162,28 +190,18 @@ struct TranslationSettingsView: View {
                 selected = translator.id
                 TranslationCenter.shared.settingsDidChange()
             } else {
-                open(.keys)
+                form = .keys
             }
         }
     }
 
     private var host: UIViewController? { UIApplication.shared.appDelegate?.topViewController }
 
-    private func open(_ dialog: TranslationEngine.Dialog, code: String? = nil) {
-        host?.present(
-            TranslationDialogViewController(dialog, series: series ?? "", code: code) {
-                TranslationCenter.shared.settingsDidChange()
-                Task { await reload() }
-            },
-            animated: true
-        )
-    }
-
     private func scan() {
         guard let host else { return }
         Task {
-            let isScanning = await ComputerCodeScanner.present(from: host) { open(.computer, code: $0) }
-            if !isScanning { open(.computer) }
+            let isScanning = await ComputerCodeScanner.present(from: host) { form = .computer($0) }
+            if !isScanning { form = .computer(nil) }
         }
     }
 }

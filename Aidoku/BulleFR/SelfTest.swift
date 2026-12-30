@@ -171,7 +171,7 @@ enum SelfTest {
     /// Convertit un faux tome de trois images, puis vérifie qu'il est rangé.
     private static func convert() async {
         let engine = TranslationEngine.shared
-        TranslationDialogViewController.presentConverter(from: UIApplication.shared.appDelegate?.topViewController)
+        ConverterViewController.present(from: UIApplication.shared.appDelegate?.topViewController)
         await pause(4)
         _ = await engine.debug("""
         const l = [];
@@ -308,10 +308,11 @@ enum SelfTest {
         await pause(3)
         photo("3-reglages")
         await dismiss()
+        await forms(in: reader)
 
         // 4. Gemma sur un PC relié
         guard !code.isEmpty else { return }
-        reader.present(TranslationDialogViewController(.computer, code: code) { center.settingsDidChange() }, animated: true)
+        reader.present(form(ComputerLinkView(code: code) {}), animated: true)
         for _ in 0..<20 {
             await pause(2)
             if let state = try? await TranslationEngine.shared.translators(), !state.selected.isEmpty { break }
@@ -321,7 +322,7 @@ enum SelfTest {
         if let state = try? await TranslationEngine.shared.translators(), state.selected.isEmpty {
             // Mac surchargé : la première recherche du PC a pu échouer
             result["liaison-reprise"] = true
-            reader.present(TranslationDialogViewController(.computer) { center.settingsDidChange() }, animated: true)
+            reader.present(form(ComputerLinkView {}), animated: true)
             await pause(8)
             await dismiss()
             if let gemma = try? await TranslationEngine.shared.translators().list.first(where: { $0.id.hasPrefix("pc:") }) {
@@ -506,6 +507,49 @@ enum SelfTest {
         await pause(2)
         photo("9c-reglages-nuage")
         host?.dismiss(animated: false)
+    }
+
+    private static func form(_ view: some View) -> UIViewController { UIHostingController(rootView: NavigationStack { view }) }
+
+    /// Écrans de réglages : ils s'affichent, et ce qu'ils enregistrent se relit.
+    private static func forms(in reader: UIViewController) async {
+        let engine = TranslationEngine.shared
+        let terms = ["serie": "Essai", "v": [["en": "Zoro", "fr": "Zoro"], ["en": "Straw Hat", "fr": "Chapeau de paille"]]] as [String: Any]
+        let people = [
+            "serie": "Essai", "v": [["n": "Zoro", "g": "h", "d": "bretteur, parle peu"], ["n": "Nami", "g": "f", "d": "navigatrice"]],
+            "relations": [["a": "Zoro", "b": "Nami", "t": "tu"]]
+        ] as [String: Any]
+        _ = try? await engine.setting("termes", terms)
+        _ = try? await engine.setting("persos", people)
+        let read = try? await engine.setting("serie", ["serie": "Essai"])
+        result["ecrans-serie"] = (read?["termes"] as? [Any])?.count == 2 && (read?["persos"] as? [Any])?.count == 2 && (read?["relations"] as? [Any])?.count == 1
+        _ = try? await engine.setting("plafond", ["v": 3.5])
+        let keys = try? await engine.setting("cles")
+        result["ecrans-cles"] = (keys?["services"] as? [Any])?.count == 4 && keys?["plafond"] as? Double == 3.5
+        do {
+            _ = try await engine.setting("plafond", ["v": 0])
+            result["ecrans-erreur"] = false
+        } catch {
+            result["ecrans-erreur"] = (error as? TranslationError)?.message.contains("plafond") == true
+        }
+        let views: [(String, UIViewController)] = [
+            ("3c-cles", form(TranslationKeysView())), ("3d-lexique", form(GlossaryView(series: "Essai"))),
+            ("3e-personnages", form(CharactersView(series: "Essai"))), ("3f-liaison", form(ComputerLinkView {})),
+            ("3g-service", form(ServiceKeyView(service: .init(
+                id: "gemini", name: "Gemini", hasKey: true, site: "aistudio.google.com", info: "Offre gratuite, sans activer la facturation.",
+                models: [.init(name: "Gemini 3.8 Flash", price: "0,09 $")]
+            )) {}))
+        ]
+        for (name, view) in views {
+            reader.present(view, animated: false)
+            await pause(3)
+            photo(name)
+            await dismiss()
+        }
+        // la série d'essai redevient comme avant, sans lexique ni personnages
+        _ = try? await engine.setting("termes", ["serie": "Essai", "v": [Any]()])
+        _ = try? await engine.setting("persos", ["serie": "Essai", "v": [Any](), "relations": [Any]()])
+        TranslationCenter.shared.settingsDidChange()
     }
 
     /// Écran noir du multitâche.

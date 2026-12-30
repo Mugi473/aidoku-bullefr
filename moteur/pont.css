@@ -1,7 +1,42 @@
-
-/* Yomibulle : seule la fenêtre demandée est visible */
-body.lecteur > *:not(#dlg):not(#toast) { visibility: hidden !important; }
-body.lecteur #dlg { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; box-sizing: border-box; padding: 20px max(20px, env(safe-area-inset-left)) calc(20px + env(safe-area-inset-bottom)); overflow: auto; }
+/* Yomibulle : le convertisseur, seul écran encore dessiné par la page, prend l'allure des réglages d'iOS */
+body.convertir { --bg: transparent; --pan: #fff; --line: #c6c6c899; --tx: #000; --dim: #3c3c4399; --ac: #ff2d55; --sel: #c93400; --fill: #7676801f; color-scheme: light dark; background: transparent; font: -apple-system-body; line-height: 1.35; -webkit-text-size-adjust: 100%; }
+@media (prefers-color-scheme: dark) { body.convertir { --pan: #2c2c2e; --line: #545458a6; --tx: #fff; --dim: #ebebf599; --ac: #ff375f; --sel: #ff9f0a; --fill: #7676803d; } }
 body.convertir > *:not(#conv):not(#prog):not(#dlg):not(#toast):not(#note) { display: none !important; }
-body.convertir #conv { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+body.convertir #conv { background: transparent; padding: 12px 16px calc(24px + env(safe-area-inset-bottom)); }
 body.convertir #conv h1 { display: none; }
+body.convertir .cwrap { max-width: 640px; }
+body.convertir .cwrap > p { font-size: 13px; color: var(--dim); padding: 0 16px; margin: 0 0 16px; }
+body.convertir .cwrap > .cnote { margin-top: 12px; }
+body.convertir button { font: inherit; border: 0; border-radius: 999px; background: var(--fill); color: var(--ac); padding: 8px 16px; min-height: 36px; }
+body.convertir button:hover:not(:disabled) { background: var(--fill); }
+body.convertir button.main, body.convertir button.main:hover:not(:disabled) { background: var(--ac); color: #fff; font-weight: 600; }
+body.convertir button.lnk, body.convertir button.lnk:hover { background: none; color: var(--ac); padding: 8px; }
+body.convertir .row { gap: 10px; }
+body.convertir .row.big button { flex: 1 1 100%; min-height: 50px; font-size: 17px; }
+body.convertir .row.big .lnk { flex: 1 1 100%; min-height: 36px; }
+body.convertir .conv { margin: 16px 0; display: flex; flex-direction: column; gap: 12px; }
+body.convertir .conv li { background: var(--pan); border: 0; border-radius: 26px; padding: 14px 16px; }
+body.convertir .cn { font-size: 13px; margin-bottom: 8px; }
+body.convertir .cf input, body.convertir .pw input { font-size: 17px; background: var(--fill); border: 0; border-radius: 10px; padding: 9px 12px; color: var(--tx); }
+body.convertir .cst { font-size: 13px; }
+body.convertir .cst.ok { color: #248a3d; }
+@media (prefers-color-scheme: dark) { body.convertir .cst.ok { color: #30d158; } }
+body.convertir .copt { background: var(--pan); border-radius: 26px; padding: 0 16px; gap: 0; margin: 0 0 16px; }
+body.convertir .copt .chk { flex-direction: row-reverse; justify-content: space-between; min-height: 52px; padding: 8px 0; margin: 0; border-top: 1px solid var(--line); }
+body.convertir .copt .chk:first-child { border-top: 0; }
+body.convertir input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; width: 51px !important; height: 31px !important; margin: 0; border-radius: 16px; background: var(--fill); position: relative; transition: background .2s; }
+body.convertir input[type=checkbox]::before { content: ""; position: absolute; left: 2px; top: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px #0003; transition: transform .2s; }
+body.convertir input[type=checkbox]:checked { background: #34c759; }
+body.convertir input[type=checkbox]:checked::before { transform: translateX(20px); }
+body.convertir input:disabled { opacity: .5; }
+body.convertir .cwrap > .go { width: 100%; min-height: 50px; font-size: 17px; }
+body.convertir #prog { background: var(--pan); border: 0; border-radius: 20px; margin: 8px 16px 0; padding: 10px 16px; font-size: 13px; flex-wrap: wrap; }
+body.convertir .bar { background: var(--fill); flex: 1 1 100%; }
+body.convertir #ptxt { flex: 1; }
+body.convertir #note { background: var(--pan); border: 0; border-radius: 20px; margin: 8px 16px 0; }
+body.convertir #toast { background: var(--pan); color: var(--tx); border: 0; border-radius: 20px; padding: 12px 18px; box-shadow: 0 4px 20px #0004; }
+body.convertir dialog { --pan: #f2f2f7; background: var(--pan); border: 0; border-radius: 26px; }
+@media (prefers-color-scheme: dark) { body.convertir dialog { --pan: #1c1c1e; } }
+body.convertir dialog h2 { font-size: 20px; }
+body.convertir .crop, body.convertir .crop:hover:not(:disabled) { background: none; border-radius: 0; color: var(--dim); padding: 0; }
+body.convertir .crop .im { border-radius: 8px; }

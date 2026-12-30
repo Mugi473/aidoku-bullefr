@@ -112,10 +112,24 @@ window.lecteur = {
   oublier(l) { for (const k of l) LR.delete(k); return true; },
   // Une page d'un seul coup. Ne lève jamais d'exception : les erreurs reviennent en clair.
   async traduire(o) { const a = await this.lire(o); if (a.err || !a.n) return a; const b = await this.traduireLot({ cles: [a.cle], modele: o.modele, refaire: o.refaire, vite: o.vite }); if (b.err) { LR.delete(a.cle); return b; } return this.rendre({ cle: a.cle, texte: o.texte }); },
-  // Ouvre une fenêtre de réglages de BulleFR en plein écran
-  async ouvrir(q, serie, code) { await this.pret(); if (q === 'convertir') { document.body.classList.add('convertir'); view('conv'); return true; } await lkWait(); const d = $('#dlg'); if (d.open) { document.body.classList.remove('lecteur'); d.close(); await new Promise(r => setTimeout(r, 60)); } document.body.classList.add('lecteur'); const c = { serie, chap: '', pages: [] };
-    const open = chapters.length; if (serie) for (const x of LK.values()) if (x.serie === serie) chapters.push(x); d.addEventListener('close', () => { chapters.length = open; }, { once: true });
-    if (q === 'cles') keyDlg(); if (q === 'lexique') lexDlg(c); if (q === 'persos') castDlg(c);
-    for (const e of d.querySelectorAll('p.dim')) if (e.textContent.startsWith('Les pages déjà traduites')) e.textContent = 'Les pages déjà traduites de cette série seront refaites.';
-    if (q === 'pc') { await pcDlg(code); const l = d.querySelectorAll('ol li'); if (l.length > 1) l[1].textContent = 'Ferme cette fenêtre, puis touche « Scanner le code du PC ».'; } return true; },
+  // Données des écrans de réglages, dessinés par l'app
+  async reglage(o) { return lkTry(async () => { await this.pret(); const S = o.serie ? sget(o.serie) : null, prix = m => { const x = 20 * guessCost(m); return (x < .1 ? x.toFixed(2) : x.toFixed(1) + '0').replace('.', ',') + ' $'; };
+    const pc = async r => { await reModels(); return { relie: !!r.linked, pret: !!r.up, ollama: !!r.ollama, nom: r.name || '', modeles: Object.keys(LABEL).filter(m => models[m]?.provider === 'pc').map(m => LABEL[m]) }; };
+    switch (o.q) {
+      case 'cles': return { style: conf.style ?? 'libre', plafond: conf.cap, memoire: mem.size, services: Object.keys(WHERE).map(p => ({ id: p, nom: NAME[p], cle: !!keys[p], site: WHERE[p][0], info: WHERE[p][1].replace(/ BulleFR groupe .*$/, ''), modeles: Object.keys(LABEL).filter(m => models[m]?.provider === p).map(m => ({ nom: LABEL[m], prix: prix(m) })) })) };
+      case 'style': conf.style = o.v; await saveConf(); return {};
+      case 'plafond': if (!(o.v > 0)) throw { msg: 'Indique un plafond supérieur à 0.' }; conf.cap = o.v; await saveConf(); return {};
+      case 'cle': await api('api/key?p=' + o.service, 'PUT', o.v.trim()); keys[o.service] = true; return {};
+      case 'cle-retiree': await fetch('api/key?p=' + o.service, { method: 'DELETE', headers: H }); keys[o.service] = false; if (prov() === o.service) { conf.model = $('#eng').value = ''; await saveConf(); } return {};
+      case 'quota': { const r = await api('api/deepl', 'GET'); return { utilises: r.character_count, limite: r.character_limit }; }
+      case 'memoire': mem.clear(); memNew = []; await fetch('api/mem', { method: 'DELETE', headers: H }); return {};
+      case 'serie': return { termes: S.terms, persos: S.chars || [], relations: S.rel || [] };
+      case 'termes': S.terms = o.v; saveSeries(); return {};
+      case 'persos': S.chars = o.v; S.rel = o.relations; saveSeries(); return {};
+      case 'noms': { const n = chapters.length; for (const x of LK.values()) if (skey(x.serie) === skey(o.serie)) chapters.push(x); try { return { noms: (await suggest({ serie: o.serie }, o.sauf.map(x => x.toLowerCase()))).map(x => x[0]) }; } finally { chapters.length = n; } }
+      case 'pc': return pc(await api('api/pc', 'GET'));
+      case 'pc-relier': { const r = await pc(await api('api/pc?name=' + encodeURIComponent(DEVICE), 'PUT', o.v.trim())), m = Object.keys(LABEL).find(m => models[m]?.provider === 'pc'); if (m && models[conf.model]?.provider !== 'pc') { conf.model = $('#eng').value = m; await saveConf(); } return { ...r, choisi: LABEL[m] || '' }; }
+      case 'pc-delier': await api('api/pc', 'DELETE'); await reModels(); await saveConf(); return pc({});
+    } }); },
+  async ouvrir() { await this.pret(); document.body.classList.add('convertir'); view('conv'); return true; },
   fermer() { if (document.body.classList.contains('convertir')) { stop = true; document.body.classList.remove('convertir'); $('#conv').hidden = true; } const d = $('#dlg'); if (d.open) d.close(); return true; } };

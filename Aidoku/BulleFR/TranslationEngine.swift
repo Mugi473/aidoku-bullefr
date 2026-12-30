@@ -346,6 +346,9 @@ extension TranslationEngine {
 
     /// Gemma en une passe au lieu de deux : deux fois plus rapide, style un peu moins travaillé.
     static let fastKey = "BulleFR.rapide"
+    /// Consignes de style pour les mangas, envoyées à DeepL avec le texte.
+    static let styleRulesKey = "Yomibulle.reglesDeepL"
+    static var usesStyleRules: Bool { UserDefaults.standard.object(forKey: styleRulesKey) as? Bool ?? true }
     static var isFast: Bool { UserDefaults.standard.object(forKey: fastKey) as? Bool ?? true }
 
     /// Étape 1 : trouver et lire les bulles.
@@ -376,7 +379,7 @@ extension TranslationEngine {
 
     /// Étape 2 : traduire les bulles de plusieurs pages en une demande.
     func translate(_ keys: [Int], relay: String?, again: Bool) async throws {
-        var options: [String: Any] = ["cles": keys, "refaire": again, "vite": Self.isFast]
+        var options: [String: Any] = ["cles": keys, "refaire": again, "vite": Self.isFast, "regles": Self.usesStyleRules]
         if let relay { options["modele"] = relay }
         time("texte", try checked(try await call("return await window.lecteur.traduireLot(o)", ["o": options])))
     }

@@ -6,6 +6,9 @@ const seriesReady = () => serieOK ??= api('api/series', 'GET').then(r => { if (!
 // Traducteur d'une demande : celui des réglages, ou le relais imposé par l'app quand il ne répond pas
 let lkVrai = null, lkGarde = false; const lkMod = o => o.modele ?? lkVrai ?? conf.model;
 const lkSign = (serie, m, mode) => { const c = { serie }, v = m && viteOn(m) ? ['v'] : []; return hash(JSON.stringify(['forme2', ...(mode === 'w' ? ['w'] : []), ...v, m, m ? conf.style ?? 'libre' : '', termsOf(c), m ? sheet(c) : 0, series[skey(serie)]?.font || ''])); };
+// Règles de style envoyées à DeepL avec le texte, si l'app le demande. Les pages déjà faites restent bonnes : les refaire coûterait du crédit
+let lkRegles = false; const lkApi = api, REGLES = ['Français parlé et naturel, comme les dialogues d\'un manga publié en France.', 'Rends les expressions et les jeux de mots par un équivalent français, jamais mot à mot.', 'Phrases courtes : la traduction doit tenir dans une bulle, sans rien ajouter.', 'Garde les cris, les hésitations et la ponctuation expressive.'];
+api = (path, method, body) => { if (lkRegles && path === 'api/translate') { const q = JSON.parse(body); if (q.model === 'deepl') body = JSON.stringify({ ...q, consignes: REGLES }); } return lkApi(path, method, body); };
 const lkClosed = () => { document.body.classList.remove('lecteur'); native({ cmd: 'ferme' }); };
 const lkWait = async () => { for (let i = 0; busy && i < 1200; i++) await new Promise(r => setTimeout(r, 100)); if (busy) throw { kind: 'occupe', msg: 'Le moteur est déjà occupé.' }; };
 $('#dlg').addEventListener('close', () => { if (document.body.classList.contains('lecteur')) lkClosed(); });
@@ -93,7 +96,7 @@ window.lecteur = {
     p.raw = await build(order(o.mode === 'w' ? await lkRead(p, b, o) : await vision.call({ bitmap: b }, [b]), p, H0), []);
     const n = p.raw.length + (p.greffes?.length || 0); if (!n) return { sig, n: 0, ms: performance.now() - t0 };
     const k = ++lkN; LR.set(k, { p, o, sig }); while (LR.size > 60) LR.delete(LR.keys().next().value); return { sig, n, cle: k, lot: lkLot(lkMod(o)), ms: performance.now() - t0 }; }); },
-  async traduireLot(o) { return lkTry(async () => { const l = o.cles.map(k => LR.get(k)); if (l.some(x => !x)) throw { kind: 'perdu', msg: 'Pages à relire.' }; await lkWait(); busy = true; lkVrai = conf.model; const t0 = performance.now(); vite = !!o.vite;
+  async traduireLot(o) { return lkTry(async () => { const l = o.cles.map(k => LR.get(k)); if (l.some(x => !x)) throw { kind: 'perdu', msg: 'Pages à relire.' }; await lkWait(); busy = true; lkVrai = conf.model; const t0 = performance.now(); vite = !!o.vite; lkRegles = !!o.regles;
     try { claudeOff = relay = null; if (liveCap !== conf.cap) { liveCap = conf.cap; live0 = spent; } budget = live0 + conf.cap; conf.model = o.modele ?? lkVrai; strict = !!conf.model; fresh = !!o.refaire; await engines();
       l.sort((a, b) => a.o.i - b.o.i); const c = l[0].p.ch, sig = l[0].sig; if (c.sfrSig !== sig) { c.sfr = new Map(); c.sfrSig = sig; } for (const x of l) { x.p.warn = ''; lkPut(c, x.p); }
       const go = async g => { const U = [], seen = new Set(); for (const [k, x] of g.entries()) for (const b of x.p.raw) { if (b.sid) { if (seen.has(b.sid) || (!fresh && c.sfr.has(b.sid))) continue; seen.add(b.sid); } U.push([b, k + 1]); }

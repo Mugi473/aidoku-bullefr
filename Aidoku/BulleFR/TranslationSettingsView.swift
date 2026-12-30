@@ -19,6 +19,7 @@ struct TranslationSettingsView: View {
     @State private var size = 0
     @State private var confirmsErase = false
     @AppStorage(TranslationEngine.fastKey) private var isFast = true
+    @AppStorage(TranslationEngine.styleRulesKey) private var usesStyleRules = true
     @AppStorage(TranslationStore.limitKey) private var limit = TranslationStore.defaultLimit
 
     var body: some View {
@@ -39,6 +40,9 @@ struct TranslationSettingsView: View {
             }
             Section {
                 Button("Clés, style et plafond de dépense", systemImage: "key") { open(.keys) }
+                Toggle("Style manga avec DeepL", isOn: $usesStyleRules)
+            } footer: {
+                Text("DeepL reçoit des consignes : français parlé, expressions adaptées, phrases courtes. Si DeepL te paraît plus lent, désactive-les. Les pages déjà traduites ne changent pas, pour ne pas dépenser ton crédit : touche « Refaire cette page » pour comparer.")
             }
             if let series {
                 Section {

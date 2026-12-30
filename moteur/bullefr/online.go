@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -178,18 +179,19 @@ type person struct {
 	D string `json:"details,omitempty"`
 }
 type trReq struct {
-	Model    string   `json:"model"`
-	Serie    string   `json:"serie"`
-	Notes    string   `json:"notes"`
-	Previous []bubble `json:"previous"`
-	Bubbles  []bubble `json:"bubbles"`
-	Only     []int    `json:"only"`
-	Terms    []term   `json:"terms"`
-	People   []person `json:"people"`
-	Rel      []string `json:"rel"`   // « Luffy et Nami se tutoient »
-	Vary     bool     `json:"vary"`  // plusieurs versions d'une seule bulle (la première de Only)
-	Style    string   `json:"style"` // libre, fidele, vide = naturel
-	Now      string   `json:"now"`   // version déjà affichée
+	Model     string   `json:"model"`
+	Serie     string   `json:"serie"`
+	Notes     string   `json:"notes"`
+	Previous  []bubble `json:"previous"`
+	Bubbles   []bubble `json:"bubbles"`
+	Only      []int    `json:"only"`
+	Terms     []term   `json:"terms"`
+	People    []person `json:"people"`
+	Rel       []string `json:"rel"`       // « Luffy et Nami se tutoient »
+	Vary      bool     `json:"vary"`      // plusieurs versions d'une seule bulle (la première de Only)
+	Style     string   `json:"style"`     // libre, fidele, vide = naturel
+	Now       string   `json:"now"`       // version déjà affichée
+	Consignes []string `json:"consignes"` // règles de style envoyées à DeepL avec le texte
 }
 type trRes struct {
 	T     []bubble `json:"t"`
@@ -402,6 +404,9 @@ func ask(ctx context.Context, p, name, key, system, user string, schema any) (tx
 	return
 }
 
+// Si DeepL refuse les consignes (formule ou langue), on s'en passe jusqu'à la fermeture
+var sansConsignes atomic.Bool
+
 func deepl(ctx context.Context, key string, q trReq) (*trRes, *apiErr) {
 	want := map[int]bool{}
 	for _, i := range q.Only {
@@ -433,18 +438,37 @@ func deepl(ctx context.Context, key string, q trReq) (*trRes, *apiErr) {
 	}
 	for i := 0; i < len(texts); i += 50 {
 		part := texts[i:min(i+50, len(texts))]
-		b, e := call(ctx, "deepl", "POST", "/v2/translate", key, map[string]any{"text": part, "source_lang": "EN", "target_lang": "FR", "formality": tone, "context": strings.Join(all, " ")})
+		body := map[string]any{"text": part, "source_lang": "EN", "target_lang": "FR", "formality": tone, "context": strings.Join(all, " "), "show_billed_characters": true}
+		guided := len(q.Consignes) > 0 && !sansConsignes.Load()
+		if guided {
+			body["custom_instructions"] = q.Consignes
+		}
+		b, e := call(ctx, "deepl", "POST", "/v2/translate", key, body)
+		if e != nil && guided && e.Kind == "autre" {
+			delete(body, "custom_instructions")
+			if b, e = call(ctx, "deepl", "POST", "/v2/translate", key, body); e == nil {
+				sansConsignes.Store(true)
+			}
+		}
 		if e != nil {
 			e.cost = out.Cost
 			return nil, e
 		}
-		var r struct{ Translations []struct{ Text string } }
+		var r struct {
+			Translations []struct {
+				Text   string
+				Billed int `json:"billed_characters"`
+			}
+		}
 		if json.Unmarshal(b, &r) != nil || len(r.Translations) != len(part) {
 			return nil, &apiErr{Kind: "refus", Msg: "Réponse de DeepL inutilisable pour cette page.", cost: out.Cost}
 		}
 		for k, t := range r.Translations {
 			out.T = append(out.T, bubble{ID: ids[i+k], FR: t.Text})
 			n := len([]rune(part[k]))
+			if t.Billed > 0 { // le décompte de DeepL fait foi
+				n = t.Billed
+			}
 			out.Chars += n
 			if !strings.HasSuffix(key, ":fx") {
 				out.Cost += float64(n) * models()["deepl"].In / 1e6

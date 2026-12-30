@@ -558,7 +558,8 @@ enum SelfTest {
         let isKnown = await CategoryPrompt.create("À lire")
         await MangaManager.shared.addToLibrary(manga: essai, chapters: await LocalFileDataManager.shared.fetchChapters(mangaId: essai.key))
         await MangaManager.shared.setCategories(mangaId: essai.identifier, categories: ["À lire"])
-        result["categories"] = isCreated && isKnown && !(await CategoryPrompt.create("none"))
+        let isReserved = await CategoryPrompt.create("none")
+        result["categories"] = isCreated && isKnown && !isReserved
         let host = UIApplication.shared.appDelegate?.topViewController
         host?.present(UINavigationController(rootViewController: CategorySelectViewController(manga: essai)), animated: false)
         await pause(1.5)
@@ -654,7 +655,8 @@ enum SelfTest {
             && ChapterBookmarks.shared.contains(.init(sourceKey: light.source, mangaKey: light.key, chapterKey: "/m/1/3"))
         result["import-detail"] = "\(String(describing: first)) \(after)"
         let second = try? await TachimangaImport.run(chosen) { _ in }
-        result["import-double"] = second == .init(added: 0, updated: 3) && (await state()) == (3, 5, 7, ["Manga"])
+        let again = await state()
+        result["import-double"] = second == .init(added: 0, updated: 3) && again == (3, 5, 7, ["Manga"])
         await pause(2)
         photo("b6-bibliotheque")
         if let bar = window?.rootViewController as? UITabBarController { bar.selectedIndex = 0 }
@@ -682,7 +684,8 @@ enum SelfTest {
         result["import-recu"] = received.titles == 3 && received.read == 5
         await MangaManager.shared.removeFromLibrary(mangaId: light.identifier)
         try? await TachimangaImport.receive()
-        result["import-recu"] = result["import-recu"] as? Bool == true && (await state()).titles == 2
+        let ignored = await state()
+        result["import-recu"] = received.titles == 3 && received.read == 5 && ignored.titles == 2
 
         // relié à une vraie série : une nouvelle sauvegarde ne le remet pas
         _ = try? await TachimangaImport.run(chosen) { _ in }
@@ -691,7 +694,8 @@ enum SelfTest {
         }
         let relinked = await state()
         let third = try? await TachimangaImport.run(chosen) { _ in }
-        result["import-relie"] = relinked.titles == 2 && third == .init(added: 0, updated: 3) && (await state()).titles == 2
+        let last = await state()
+        result["import-relie"] = relinked.titles == 2 && third == .init(added: 0, updated: 3) && last.titles == 2
         result["import-relie-detail"] = "\(relinked) \(String(describing: third))"
     }
 
@@ -701,7 +705,7 @@ enum SelfTest {
         if let header = view as? LibraryCategorySelectionHeader, !header.isHidden, header.window != nil {
             result["onglets-detail"] = header.options.map { section in zip(section.options, section.counts).map { "\($0) \($1 ?? -1)" } }
             let titles = header.options.flatMap(\.options)
-            return titles.contains("Par défaut") && titles.contains("Manga VF") && header.options.first?.counts.first ?? nil ?? 0 >= 4
+            return titles.contains("Par défaut") && titles.contains("Manga VF") && ((header.options.first?.counts.first ?? nil) ?? 0) >= 4
         }
         return view.subviews.contains { tabs(in: $0) }
     }

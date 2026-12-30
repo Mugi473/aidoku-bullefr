@@ -659,10 +659,11 @@ enum SelfTest {
         result["import-double"] = second == .init(added: 0, updated: 3) && again == (3, 5, 7, ["Manga"])
         await pause(2)
         photo("b6-bibliotheque")
-        if let bar = window?.rootViewController as? UITabBarController {
-            for case let navigation as UINavigationController in bar.viewControllers ?? [] { navigation.popToRootViewController(animated: false) }
-            bar.selectedIndex = 0
+        func popAll(_ controller: UIViewController) {
+            (controller as? UINavigationController)?.popToRootViewController(animated: false)
+            controller.children.forEach(popAll)
         }
+        if let root = window?.rootViewController { popAll(root) }
         await pause(2)
         photo("b7-onglets")
         result["onglets"] = tabs(in: window)

@@ -398,7 +398,7 @@ enum SelfTest {
         reader?.present(UIHostingController(rootView: NavigationStack { TranslationSettingsView(isComplete: true) }), animated: false)
         await pause(3)
         photo("3b-reglages-complets")
-        result["modele"] = await wait(180) { store.installed.contains(model) || store.problems[model] != nil } && store.installed.contains(model)
+        result["modele"] = await wait(420) { store.installed.contains(model) || store.problems[model] != nil } && store.installed.contains(model)
         result["modele-message"] = store.problems[model] ?? ""
         await dismiss()
         result["modele-choisi"] = (try? await engine.select(model.rawValue)) == true

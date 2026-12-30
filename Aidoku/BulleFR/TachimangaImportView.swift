@@ -236,11 +236,18 @@ struct TachimangaRelinkRow: View {
             Text("Importé de Tachimanga (\(site)), sans source ici. Ton avancement est gardé.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Button("Relier à une source", systemImage: "link", action: action)
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    Image(systemName: "link")
+                    Text("Relier à une source")
+                }
+                .foregroundStyle(.white)
+            }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
         }
         .padding(.vertical, 8)
+        .listRowInsets(.init(top: 4, leading: 20, bottom: 4, trailing: 20))
         .listRowSeparator(.hidden)
     }
 }

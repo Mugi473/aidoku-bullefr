@@ -659,10 +659,20 @@ enum SelfTest {
         result["import-double"] = second == .init(added: 0, updated: 3) && again == (3, 5, 7, ["Manga"])
         await pause(2)
         photo("b6-bibliotheque")
-        if let bar = window?.rootViewController as? UITabBarController { bar.selectedIndex = 0 }
+        if let bar = window?.rootViewController as? UITabBarController {
+            for case let navigation as UINavigationController in bar.viewControllers ?? [] { navigation.popToRootViewController(animated: false) }
+            bar.selectedIndex = 0
+        }
         await pause(2)
         photo("b7-onglets")
         result["onglets"] = tabs(in: window)
+        header(in: window)?.setSelectedOption(IndexPath(row: 0, section: 1))
+        await pause(2)
+        photo("b7b-categorie")
+        header(in: window)?.move(by: -1)
+        await pause(1)
+        result["onglets-choisi"] = AppSettings.library.currentCategory.get() ?? "tout"
+        header(in: window)?.setSelectedOption(IndexPath(row: 0, section: 0))
         if let manga = await TachimangaImport.waiting().first(where: { $0.title == light.title }) {
             let path = NavigationCoordinator(rootViewController: host)
             host?.present(UINavigationController(rootViewController: MangaViewController(manga: manga, parent: host)), animated: false)
@@ -697,6 +707,12 @@ enum SelfTest {
         let last = await state()
         result["import-relie"] = relinked.titles == 2 && third == .init(added: 0, updated: 3) && last.titles == 2
         result["import-relie-detail"] = "\(relinked) \(String(describing: third))"
+    }
+
+    private static func header(in view: UIView?) -> LibraryCategorySelectionHeader? {
+        guard let view else { return nil }
+        if let header = view as? LibraryCategorySelectionHeader, !header.isHidden, header.window != nil { return header }
+        return view.subviews.lazy.compactMap { header(in: $0) }.first
     }
 
     /// Onglets visibles, avec leur nombre de séries.

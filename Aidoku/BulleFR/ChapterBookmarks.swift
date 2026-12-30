@@ -130,7 +130,7 @@ struct ChapterBookmarkBadge: View {
         if bookmarks.contains(id) {
             Image(systemName: "bookmark.fill")
                 .imageScale(.small)
-                .foregroundStyle(.tint)
+                .foregroundStyle(Color.accentColor)
                 .accessibilityLabel("Marque-page")
         }
     }

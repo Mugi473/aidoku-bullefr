@@ -25,6 +25,8 @@ struct LibrarySettings: Sendable {
             defaultCategory,
             lockedCategories,
             showUncategorizedCategory,
+            showAllCategory,
+            categoryCounts,
             updateInterval,
             skipTitles,
             excludedUpdateCategories,
@@ -53,6 +55,9 @@ struct LibrarySettings: Sendable {
     let defaultCategory = SettingsKey<String?>("Library.defaultCategory")
     let lockedCategories = SettingsKey<[String]>("Library.lockedCategories", default: [])
     let showUncategorizedCategory = SettingsKey<Bool>("Library.showUncategorizedCategory", default: true)
+    /// Yomibulle : comme dans Tachimanga, pas d'onglet « Tout » au départ.
+    let categoryCounts = SettingsKey<Bool>("Yomibulle.nombresCategories", default: true)
+    let showAllCategory = SettingsKey<Bool>("Yomibulle.ongletTout", default: false)
 
     let updateInterval = SettingsKey<String>("Library.updateInterval", default: "daily")
     let skipTitles = SettingsKey<[String]>("Library.skipTitles", default: ["hasUnread", "completed", "notStarted"])

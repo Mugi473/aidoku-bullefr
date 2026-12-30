@@ -18,7 +18,7 @@ class ReaderPagedViewController: BaseObservingViewController {
     var readingMode: ReadingMode = .rtl {
         didSet(oldValue) {
             guard readingMode != oldValue else { return }
-            if readingMode == .vertical || oldValue == .vertical {
+            if readingMode == .vertical || oldValue == .vertical || usesCurl {
                 pageViewController.remove()
                 pageViewController = makePageViewController()
                 configure()
@@ -62,8 +62,24 @@ class ReaderPagedViewController: BaseObservingViewController {
 
     private lazy var pageViewController = makePageViewController()
 
+    private var usesCurl = false
+    private var chainsChapters = ReaderComfort.isOn(ReaderComfort.chainKey)
+
     func makePageViewController() -> UIPageViewController {
-        UIPageViewController(
+        usesCurl = ReaderComfort.isOn(ReaderComfort.curlKey) && readingMode != .vertical
+        if usesCurl {
+            // la reliure est du côté où commence la lecture
+            let spine: UIPageViewController.SpineLocation = readingMode == .rtl ? .max : .min
+            let controller = UIPageViewController(
+                transitionStyle: .pageCurl,
+                navigationOrientation: .horizontal,
+                options: [.spineLocation: NSNumber(value: spine.rawValue)]
+            )
+            // toucher la page suit les zones choisies
+            for gesture in controller.gestureRecognizers where gesture is UITapGestureRecognizer { gesture.isEnabled = false }
+            return controller
+        }
+        return UIPageViewController(
             transitionStyle: .scroll,
             navigationOrientation: readingMode == .vertical ? .vertical : .horizontal,
             options: nil
@@ -92,6 +108,21 @@ class ReaderPagedViewController: BaseObservingViewController {
     }
 
     override func observe() {
+        addObserver(forName: ReaderComfort.didChange) { [weak self] _ in
+            guard let self, self.chapter != nil, !self.pageViewControllers.isEmpty else { return }
+            let curl = ReaderComfort.isOn(ReaderComfort.curlKey) && self.readingMode != .vertical
+            let chain = ReaderComfort.isOn(ReaderComfort.chainKey)
+            if curl != self.usesCurl {
+                self.pageViewController.remove()
+                self.pageViewController = self.makePageViewController()
+                self.configure()
+            } else if chain == self.chainsChapters {
+                for controller in self.pageViewControllers { controller.pageView?.fixImageSize() }
+                return
+            }
+            self.chainsChapters = chain
+            self.refreshChapter(startPage: self.currentPage)
+        }
         addObserver(forName: "Reader.pagedPageLayout") { [weak self] _ in
             guard let self = self else { return }
             self.updatePageLayout()
@@ -597,11 +628,13 @@ extension ReaderPagedViewController {
             canDisplayAsDoublePage(page),
             canDisplayAsDoublePage(page + 1)
         else { return nil }
-        return ReaderDoublePageViewController(
+        let controller = ReaderDoublePageViewController(
             firstPage: firstPage,
             secondPage: secondPage,
             direction: readingMode == .rtl ? .rtl : .ltr
         )
+        if usesCurl { controller.view.backgroundColor = ReaderComfort.pageColor }
+        return controller
     }
 
     private func handleAspectRatioUpdate(from source: ReaderPageViewController) {
@@ -1017,18 +1050,7 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
 
             case 0: // previous chapter transition page
                 delegate?.setCurrentPage(0, position: nil)
-                // preload previous
-                if let previousChapter = previousChapter {
-                    Task {
-                        await viewModel.preload(chapter: previousChapter)
-                        if currentIndex > 0, let lastPage = viewModel.preloadedPages.last {
-                            pageViewControllers[currentIndex - 1].setPage(
-                                lastPage,
-                                sourceId: viewModel.source?.key ?? viewModel.manga.sourceKey
-                            )
-                        }
-                    }
-                }
+                preloadPreviousChapter()
 
             case displayPageCount + 1: // next chapter transition page
                 delegate?.setCurrentPage(displayPageCount + 1, position: nil)
@@ -1057,6 +1079,9 @@ extension ReaderPagedViewController: UIPageViewControllerDelegate {
                 }
                 // preload 1 before and pagesToPreload ahead
                 loadPages(in: page - 1 - (usesDoublePages ? 1 : 0)...page + pagesToPreload + (usesDoublePages ? 1 : 0))
+
+                // sans page d'annonce, la fin du chapitre précédent arrive tout de suite
+                if chainsChapters, page == 1 { preloadPreviousChapter() }
 
                 if
                     usesDoublePages,
@@ -1138,10 +1163,30 @@ extension ReaderPagedViewController: UIPageViewControllerDataSource {
         }
     }
 
+    private func preloadPreviousChapter() {
+        guard let previousChapter else { return }
+        Task {
+            await viewModel.preload(chapter: previousChapter)
+            guard
+                previousChapter == self.previousChapter,
+                viewModel.preloadedChapter == previousChapter,
+                let lastPage = viewModel.preloadedPages.last
+            else { return }
+            pageViewControllers.first?.setPage(lastPage, sourceId: viewModel.source?.key ?? viewModel.manga.sourceKey)
+        }
+    }
+
+    /// Page du chapitre voisin, quand la page d'annonce entre les deux est sautée.
+    private func chainedController(from index: Int, step: Int) -> UIViewController? {
+        guard chainsChapters, let next = pageViewControllers[safe: index + step], case .info = next.type else { return nil }
+        return pageViewControllers[safe: index + 2 * step]
+    }
+
     func getPageController(after viewController: UIViewController) -> UIViewController? {
         guard let currentIndex = getIndex(of: viewController, pos: .second) else {
             return nil
         }
+        if let chained = chainedController(from: currentIndex, step: 1) { return chained }
         if currentIndex + 1 < pageViewControllers.count {
             if usesDoublePages && currentIndex + 2 < pageViewControllers.count {
                 let firstPage = pageViewControllers[currentIndex + 1]
@@ -1165,6 +1210,7 @@ extension ReaderPagedViewController: UIPageViewControllerDataSource {
         guard let currentIndex = getIndex(of: viewController, pos: .first) else {
             return nil
         }
+        if let chained = chainedController(from: currentIndex, step: -1) { return chained }
         if currentIndex - 1 >= 0 {
             if usesDoublePages && currentIndex - 2 >= 0 {
                 let firstPage = pageViewControllers[currentIndex - 2]

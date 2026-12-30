@@ -442,6 +442,24 @@ extension SettingsView {
             .foregroundStyle(.primary)
 
             Button {
+                path.push(ReaderComfortView(), title: "Confort de lecture")
+            } label: {
+                NavigationLink(destination: EmptyView()) {
+                    Label("Confort de lecture", systemImage: "book.pages")
+                }
+            }
+            .foregroundStyle(.primary)
+
+            Button {
+                path.push(TabsSettingsView(), title: "Onglets et noir pur")
+            } label: {
+                NavigationLink(destination: EmptyView()) {
+                    Label("Onglets et noir pur", systemImage: "square.grid.2x2")
+                }
+            }
+            .foregroundStyle(.primary)
+
+            Button {
                 path.push(CloudSettingsView(), title: "Synchronisation iCloud")
             } label: {
                 NavigationLink(destination: EmptyView()) {

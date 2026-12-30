@@ -112,6 +112,8 @@ class LibraryViewController: OldMangaCollectionViewController {
         title = NSLocalizedString("LIBRARY")
 
         navigationController?.navigationBar.prefersLargeTitles = true
+        // sur iPad, l'onglet « Bibliothèque » est déjà affiché juste au-dessus
+        if UIDevice.current.userInterfaceIdiom == .pad { navigationItem.largeTitleDisplayMode = .never }
         navigationItem.hidesSearchBarWhenScrolling = false
 
         collectionView.keyboardDismissMode = .onDrag
@@ -120,7 +122,7 @@ class LibraryViewController: OldMangaCollectionViewController {
         let searchController = UISearchController(searchResultsController: nil)
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
-        searchController.searchBar.placeholder = viewModel.currentCategory == nil
+        searchController.searchBar.placeholder = viewModel.currentCategory == nil || !viewModel.showsAll
             ? NSLocalizedString("LIBRARY_SEARCH")
             : NSLocalizedString("CATEGORY_SEARCH")
         navigationItem.searchController = searchController
@@ -586,7 +588,7 @@ extension LibraryViewController {
             ? NSLocalizedString("LIBRARY_ADD_CONTENT")
             : NSLocalizedString("LIBRARY_ADJUST_FILTERS")
 
-        navigationItem.searchController?.searchBar.placeholder = viewModel.currentCategory == nil
+        navigationItem.searchController?.searchBar.placeholder = viewModel.currentCategory == nil || !viewModel.showsAll
             ? NSLocalizedString("LIBRARY_SEARCH")
             : NSLocalizedString("CATEGORY_SEARCH")
     }
@@ -862,12 +864,11 @@ extension LibraryViewController {
     private func load(_ header: LibraryCategorySelectionHeader) {
         let categories = viewModel.categories
         let groups = viewModel.filterGroups.map { $0.title }
-        let counts = viewModel.categoryCounts
-        let showsUncategorized = AppSettings.library.showUncategorizedCategory.get()
+        let counts = AppSettings.library.categoryCounts.get() ? viewModel.categoryCounts : nil
 
         var options: [LibraryCategorySelectionHeader.Section] = [.init(
-            options: [NSLocalizedString("ALL")] + (showsUncategorized ? ["Par défaut"] : []),
-            counts: [counts?.all] + (showsUncategorized ? [counts?.uncategorized] : [])
+            options: [NSLocalizedString("ALL"), "Par défaut"],
+            counts: [counts?.all, counts?.uncategorized]
         )]
         if !categories.isEmpty {
             options.append(.init(options: categories, counts: categories.map { title in
@@ -883,13 +884,15 @@ extension LibraryViewController {
 
         let delegate = header.delegate
         header.delegate = nil
+        header.hiddenOptions = (viewModel.showsAll ? [] : [IndexPath(row: 0, section: 0)])
+            + (viewModel.showsUncategorized ? [] : [IndexPath(row: 1, section: 0)])
         header.options = options
         header.lockedOptions = AppSettings.library.lockLibrary.get()
             ? [IndexPath(row: 0, section: 0)] + AppSettings.library.lockedCategories.get().compactMap(path)
             : []
         let selected = switch viewModel.currentCategory {
             case nil: IndexPath(row: 0, section: 0)
-            case "": IndexPath(row: showsUncategorized ? 1 : 0, section: 0)
+            case "": IndexPath(row: 1, section: 0)
             case let title?: path(title) ?? IndexPath(row: 0, section: 0)
         }
         header.setSelectedOption(selected)

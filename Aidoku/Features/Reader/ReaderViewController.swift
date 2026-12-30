@@ -70,6 +70,25 @@ class ReaderViewController: BaseObservingViewController {
         AppSettings.dictionary.lookupGesture.get() == .longPress && isDictionaryOCRActiveForCurrentChapter
     }
 
+    // Yomibulle
+    private let filter = ReaderFilter()
+    private let verticalSlider = ReaderVerticalSlider()
+    private var shownButtons: [ReaderButton] = []
+    private lazy var webButton = UIBarButtonItem(
+        image: UIImage(systemName: "safari"), style: .plain, target: self, action: #selector(openWebView)
+    )
+    private lazy var readerButton = UIBarButtonItem(
+        image: UIImage(systemName: "textformat.size"), style: .plain, target: self, action: #selector(openReaderSettings)
+    )
+    private lazy var bookmarkButton = UIBarButtonItem(
+        image: UIImage(systemName: "bookmark"), style: .plain, target: self, action: #selector(toggleBookmark)
+    )
+    private lazy var lightButton = UIBarButtonItem(
+        image: UIImage(systemName: "sun.max"), style: .plain, target: self, action: #selector(openLight)
+    )
+    /// Chapitres déjà lus à l'ouverture, pour pouvoir les sauter.
+    private var readChapters: Set<String> = []
+
     private lazy var activityIndicator = UIActivityIndicatorView(style: .medium)
     private lazy var toolbarView = ReaderToolbarView()
     private var toolbarViewWidthConstraint: NSLayoutConstraint?
@@ -200,28 +219,7 @@ class ReaderViewController: BaseObservingViewController {
                 action: #selector(openChapterList)
             )
         ]
-        let moreButton = UIBarButtonItem(
-            image: UIImage(systemName: "safari"),
-            style: .plain,
-            target: self,
-            action: #selector(openWebView)
-        )
-        moreButton.isEnabled = chapter.url != nil
-        moreButton.isHidden = chapter.url == nil // leaves room for the title
-        let rightItems = [
-            moreButton,
-            UIBarButtonItem(
-                image: UIImage(systemName: "textformat.size"),
-                style: .plain,
-                target: self,
-                action: #selector(openReaderSettings)
-            ),
-            translationController.settingsButton,
-            translationController.againButton,
-            translationController.dialoguesButton,
-            translationController.button
-        ]
-        navigationItem.rightBarButtonItems = translationController.compactItems(rightItems)
+        updateButtons()
 
         // fix navbar being clear
         let navigationBarAppearance = UINavigationBarAppearance()
@@ -255,6 +253,16 @@ class ReaderViewController: BaseObservingViewController {
         }
 
         add(child: descriptionButtonController)
+        filter.install(in: view, below: descriptionButtonController.view)
+        verticalSlider.isHidden = true
+        verticalSlider.translatesAutoresizingMaskIntoConstraints = false
+        verticalSlider.addTarget(self, action: #selector(verticalSliderMoved), for: .valueChanged)
+        verticalSlider.addTarget(self, action: #selector(verticalSliderStopped), for: .editingDidEnd)
+        view.addSubview(verticalSlider)
+        Task { [weak self, id = manga.identifier] in
+            let history = await CoreDataManager.shared.getReadingHistory(mangaId: id)
+            self?.readChapters = Set(history.filter { $0.value.page == -1 }.keys)
+        }
         view.addSubview(autoScrollButton)
 
         toolbarItems = [toolbarButtonItemView]
@@ -315,13 +323,30 @@ class ReaderViewController: BaseObservingViewController {
 
             descriptionButtonController.view.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
 
-            autoScrollButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
+            autoScrollButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+
+            verticalSlider.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -4),
+            verticalSlider.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            verticalSlider.widthAnchor.constraint(equalToConstant: 44),
+            verticalSlider.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 0.5)
         ])
 
         updateAutoScrollButton()
     }
 
     override func observe() {
+        addObserver(forName: ReaderComfort.didChange) { [weak self] _ in
+            self?.comfortDidChange()
+        }
+        addObserver(forName: .chapterBookmarksDidChange) { [weak self] _ in
+            self?.updateChapterButtons()
+        }
+        addObserver(forName: .readerShowingBars) { [weak self] _ in
+            self?.updateVerticalSlider()
+        }
+        addObserver(forName: .readerHidingBars) { [weak self] _ in
+            self?.updateVerticalSlider()
+        }
         addObserver(forName: "Reader.readingMode.\(manga.identifier)") { [weak self] _ in
             guard let self else { return }
             self.setReadingMode(UserDefaults.standard.string(forKey: "Reader.readingMode.\(self.manga.identifier)"))
@@ -423,6 +448,7 @@ class ReaderViewController: BaseObservingViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        ReaderComfort.readerDidOpen()
 
         sessionReadPages = [self.currentPage]
         sessionStartDate = Date.now
@@ -463,6 +489,11 @@ class ReaderViewController: BaseObservingViewController {
         Task {
             await updateReadPosition()
         }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        ReaderComfort.readerDidClose()
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -696,10 +727,99 @@ extension ReaderViewController {
     }
 }
 
+// MARK: - Yomibulle
+extension ReaderViewController {
+    private func item(for button: ReaderButton) -> UIBarButtonItem {
+        switch button {
+            case .translate: translationController.button
+            case .dialogues: translationController.dialoguesButton
+            case .again: translationController.againButton
+            case .translation: translationController.settingsButton
+            case .reader: readerButton
+            case .web: webButton
+            case .bookmark: bookmarkButton
+            case .light: lightButton
+        }
+    }
+
+    private func updateButtons() {
+        let buttons = ReaderButton.shown
+        guard buttons != shownButtons else { return }
+        shownButtons = buttons
+        for button in buttons { item(for: button).accessibilityLabel = button.title }
+        updateChapterButtons()
+        // UIKit range ces boutons de droite à gauche
+        navigationItem.rightBarButtonItems = translationController.compactItems(buttons.reversed().map(item))
+        translationController.updateButtons()
+    }
+
+    private func updateChapterButtons() {
+        webButton.isEnabled = chapter.url != nil
+        webButton.isHidden = chapter.url == nil // leaves room for the title
+        let isMarked = ChapterBookmarks.shared.contains(chapterIdentifier)
+        bookmarkButton.image = UIImage(systemName: isMarked ? "bookmark.fill" : "bookmark")
+        bookmarkButton.accessibilityLabel = isMarked ? "Retirer le marque-page" : "Marque-page"
+        translationController.updateButtons()
+    }
+
+    private var chapterIdentifier: ChapterIdentifier {
+        .init(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
+    }
+
+    @objc private func toggleBookmark() { ChapterBookmarks.shared.toggle(chapterIdentifier) }
+
+    @objc private func openLight() {
+        (reader as? ReaderWebtoonViewController)?.stopAutoScroll()
+        present(UIHostingController(rootView: ReaderFilterSheet()), animated: true)
+    }
+
+    private func comfortDidChange() {
+        filter.update()
+        ReaderComfort.updateScreen()
+        updateButtons()
+        updateTapZone()
+        updateVerticalSlider()
+        // format selon les tags activé ou coupé
+        let mode = readingMode
+        let key = "Reader.readingMode.\(manga.identifier)"
+        let own = UserDefaults.standard.string(forKey: key)
+        guard own == nil || own == "default" || own == "auto" else { return }
+        setReadingMode(own)
+        if readingMode != mode { reader?.setChapter(chapter, startPage: currentPage) }
+    }
+
+    private func updateVerticalSlider() {
+        let isShown = reader is ReaderWebtoonViewController && !statusBarHidden && ReaderComfort.isOn(ReaderComfort.sliderKey)
+        guard verticalSlider.isHidden == isShown else { return }
+        if isShown {
+            verticalSlider.alpha = 0
+            verticalSlider.isHidden = false
+        }
+        UIView.animate(withDuration: 0.2) {
+            self.verticalSlider.alpha = isShown ? 1 : 0
+        } completion: { _ in
+            self.verticalSlider.isHidden = self.verticalSlider.alpha == 0
+        }
+    }
+
+    @objc private func verticalSliderMoved() {
+        toolbarView.sliderView.currentValue = verticalSlider.value
+        reader?.sliderMoved(value: verticalSlider.value)
+    }
+
+    @objc private func verticalSliderStopped() {
+        reader?.sliderStopped(value: verticalSlider.value)
+    }
+}
+
 // MARK: - Reading Mode
 extension ReaderViewController {
     func setReadingMode(_ mode: String?) {
-        switch mode {
+        // aucun format choisi à la main : les tags décident d'abord
+        let isAutomatic = mode == nil || mode == "default" || mode == "auto"
+        let tagged = isAutomatic ? ReaderComfort.format(for: manga) : nil
+        switch tagged == nil ? mode : "tags" {
+            case "tags": readingMode = tagged ?? .rtl
             case "rtl": readingMode = .rtl
             case "ltr": readingMode = .ltr
             case "vertical": readingMode = .vertical
@@ -795,7 +915,7 @@ extension ReaderViewController {
             // switching reading modes in split view), and autoresizing would keep any difference
             pageController.view.frame = view.bounds
             pageController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            add(child: pageController, below: descriptionButtonController.view)
+            add(child: pageController, below: filter.bottom)
         }
         reader?.readingMode = readingMode
         configureDictionaryOverlayInteractionMode()
@@ -804,6 +924,7 @@ extension ReaderViewController {
         disableSwipeGestures()
         updateTextThemeOverride()
         translationController.update()
+        updateVerticalSlider()
     }
 
     func updateTextThemeOverride() {
@@ -989,6 +1110,29 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
     }
 
     func getNextChapter() -> AidokuRunner.Chapter? {
+        unread(after: nextChapterInOrder())
+    }
+
+    private func isReadable(_ chapter: AidokuRunner.Chapter) -> Bool {
+        let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
+        return !chapter.locked || DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
+    }
+
+    /// Le premier chapitre pas encore lu à partir de celui-là. Tous lus : on suit l'ordre normal.
+    private func unread(after next: AidokuRunner.Chapter?) -> AidokuRunner.Chapter? {
+        guard
+            ReaderComfort.isOn(ReaderComfort.skipKey),
+            let next, readChapters.contains(next.key),
+            let index = chapterList.firstIndex(of: next)
+        else { return next }
+        // un chapitre lu dans une autre version compte aussi comme lu
+        let read = chapterList.filter { readChapters.contains($0.key) }
+        return chapterList[..<index].last { new in
+            isReadable(new) && !areDuplicates(new, chapter) && !read.contains { areDuplicates($0, new) }
+        } ?? next
+    }
+
+    private func nextChapterInOrder() -> AidokuRunner.Chapter? {
         guard
             var index = chapterList.firstIndex(of: chapter)
         else {
@@ -1031,11 +1175,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
     /// Next chapter to translate ahead. Unlike `getNextChapter`, it doesn't mark anything.
     var chapterToPrepare: AidokuRunner.Chapter? {
         guard let index = chapterList.firstIndex(of: chapter) else { return nil }
-        return chapterList[..<index].last { new in
-            let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: new.key)
-            let isReadable = !new.locked || DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
-            return isReadable && !areDuplicates(new, chapter)
-        }
+        return unread(after: chapterList[..<index].last { isReadable($0) && !areDuplicates($0, chapter) })
     }
 
     func getPreviousChapter() -> AidokuRunner.Chapter? {
@@ -1089,6 +1229,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
         configureDictionaryLookupGesture()
         configureDictionaryOverlayInteractionMode()
         loadNavbarTitle()
+        updateChapterButtons()
         AutomaticDownloads.whileReading(chapter, in: chapterList, of: manga)
     }
 
@@ -1118,6 +1259,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
         currentPosition = position
         toolbarView.currentPage = page
         toolbarView.updateSliderPosition()
+        verticalSlider.move(to: totalPages > 1 ? CGFloat(page - 1) / CGFloat(totalPages - 1) : 0)
         // Mark as completed when reaching the last page
         // Exception: Don't mark for the pre-pagination placeholder (single text page before
         // ReaderPagedTextViewController has paginated it). Once paginated, even single-page
@@ -1363,7 +1505,13 @@ extension ReaderViewController {
     }
 
     func updateTapZone() {
-        let enabledTapZone = UserDefaults.standard.string(forKey: "Reader.tapZones")
+        var enabledTapZone = UserDefaults.standard.string(forKey: "Reader.tapZones")
+        if
+            reader is ReaderWebtoonViewController,
+            let own = UserDefaults.standard.string(forKey: ReaderComfort.webtoonZonesKey), own != ReaderComfort.sameZones
+        {
+            enabledTapZone = own
+        }
         let tapZone: TapZone? = switch enabledTapZone {
             case "auto": switch reader {
                 case is ReaderPagedViewController: .leftRight

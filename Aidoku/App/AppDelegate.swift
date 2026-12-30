@@ -149,6 +149,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             ]
         )
         AppSettings.registerDefaults()
+        // comme dans Tachimanga : les nombres sur iPhone, pas sur iPad
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            UserDefaults.standard.register(defaults: [AppSettings.library.categoryCounts.key: false])
+        }
+        ReaderComfort.registerDefaults()
+        _ = UIViewController.enablePureBlack
 
         // PlayCover fix: eagerly initialize the Core Data stack on the main thread
         // before any background migration task touches it. The `lazy var container`

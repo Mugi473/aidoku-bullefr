@@ -65,11 +65,19 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
     private var autoScrollLastTimestamp: CFTimeInterval?
     private var autoScrollPausedForUserInteraction = false
 
+    /// Doigt gardé appuyé : point de départ, et vitesse selon sa hauteur.
+    private var hold: (start: CGFloat, wasScrolling: Bool)?
+    private var holdFactor: CGFloat = 1
+
     private(set) var isAutoScrolling = false {
         didSet {
             guard isAutoScrolling != oldValue else { return }
             // keep the screen awake while auto scrolling, since the user isn't touching it
-            UIApplication.shared.isIdleTimerDisabled = isAutoScrolling
+            if isAutoScrolling {
+                UIApplication.shared.isIdleTimerDisabled = true
+            } else {
+                ReaderComfort.updateScreen()
+            }
             onAutoScrollStateChange?(isAutoScrolling)
         }
     }
@@ -114,6 +122,9 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
         scrollView.bounces = false // bouncing can cause issues with page appending
         scrollView.scrollsToTop = false // dont want status bar tap to work
         scrollView.panGestureRecognizer.addTarget(self, action: #selector(handleAutoScrollPan(_:)))
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        press.minimumPressDuration = 0.35
+        scrollView.addGestureRecognizer(press)
         scrollNode.insetsLayoutMarginsFromSafeArea = false
 
         if #available(iOS 27.0, *) {
@@ -304,6 +315,30 @@ extension ReaderWebtoonViewController {
         updateContentScrollingState()
     }
 
+    @objc private func handleHold(_ gesture: UILongPressGestureRecognizer) {
+        let height = gesture.location(in: view).y
+        switch gesture.state {
+            case .began:
+                // l'appui long peut déjà servir au dictionnaire
+                let isTaken = AppSettings.dictionary.enable.get() && AppSettings.dictionary.lookupGesture.get() == .longPress
+                guard ReaderComfort.isOn(ReaderComfort.holdKey), !isTaken, !isZooming else { return }
+                hold = (height, isAutoScrolling)
+                holdFactor = 1
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                startAutoScroll()
+                resumeAutoScroll()
+            case .changed:
+                guard let hold else { return }
+                // 150 points plus bas : deux fois plus vite. Plus haut : ralentit jusqu'à presque s'arrêter
+                holdFactor = min(max(1 + (height - hold.start) / 150, 0.1), 4)
+            default:
+                guard let hold else { return }
+                self.hold = nil
+                holdFactor = 1
+                if !hold.wasScrolling { stopAutoScroll() }
+        }
+    }
+
     @objc private func handleAutoScrollPan(_ gesture: UIPanGestureRecognizer) {
         guard gesture.state == .began else { return }
         pauseAutoScroll()
@@ -325,7 +360,7 @@ extension ReaderWebtoonViewController {
         restorePreloadRange()
 
         let speed = max(UserDefaults.standard.integer(forKey: "Reader.autoScrollSpeed"), 1)
-        let distance = CGFloat(speed * 100) * CGFloat(displayLink.timestamp - previousTimestamp)
+        let distance = CGFloat(speed * 100) * holdFactor * CGFloat(displayLink.timestamp - previousTimestamp)
         let minimumY = -scrollView.adjustedContentInset.top
         let maximumY = max(
             minimumY,
@@ -336,7 +371,8 @@ extension ReaderWebtoonViewController {
         scrollView.setContentOffset(.init(x: scrollView.contentOffset.x, y: nextY), animated: false)
 
         if nextY >= maximumY {
-            stopAutoScroll()
+            // doigt toujours appuyé : le défilement reprend dès que la suite est là
+            if hold == nil || !infinite { stopAutoScroll() }
 
             if infinite {
                 isScrolling = false
@@ -481,6 +517,8 @@ extension ReaderWebtoonViewController: UIContextMenuInteractionDelegate {
         _ interaction: UIContextMenuInteraction,
         configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
+        // l'appui long fait défiler
+        guard !ReaderComfort.isOn(ReaderComfort.holdKey) else { return nil }
         guard
             case let point = interaction.location(in: collectionNode.view),
             let indexPath = collectionNode.indexPathForItem(at: point),

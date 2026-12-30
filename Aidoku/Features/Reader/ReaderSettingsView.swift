@@ -63,6 +63,10 @@ struct ReaderSettingsView: View {
             List {
                 generalSection
 
+                if reader != .text {
+                    ReaderComfortSections()
+                }
+
                 if #available(iOS 18.0, *), reader != .text {
                     dictionarySection
                 }

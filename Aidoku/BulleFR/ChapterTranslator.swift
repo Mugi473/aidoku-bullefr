@@ -147,7 +147,7 @@ final class ChapterTranslator: ObservableObject {
                 dropAutomatic(item.id)
             }
             worker = nil
-            UIApplication.shared.isIdleTimerDisabled = false
+            ReaderComfort.updateScreen()
             shareExports()
             if ReaderTranslationController.active == nil { TranslationCenter.shared.endSession() }
         }

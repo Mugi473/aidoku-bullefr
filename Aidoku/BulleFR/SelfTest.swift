@@ -373,6 +373,7 @@ enum SelfTest {
         await cloud()
         save()
         await library()
+        await comfort()
     }
 
     /// Modèle téléchargé, choisi, utilisé puis désinstallé ; et état des outils d'Apple.
@@ -673,7 +674,7 @@ enum SelfTest {
         header(in: window)?.move(by: -1)
         await pause(1)
         result["onglets-choisi"] = AppSettings.library.currentCategory.get() ?? "tout"
-        header(in: window)?.setSelectedOption(IndexPath(row: 0, section: 0))
+        header(in: window)?.setSelectedOption(IndexPath(row: 1, section: 0))
         if let manga = await TachimangaImport.waiting().first(where: { $0.title == light.title }) {
             let path = NavigationCoordinator(rootViewController: host)
             host?.present(UINavigationController(rootViewController: MangaViewController(manga: manga, parent: host)), animated: false)
@@ -710,6 +711,150 @@ enum SelfTest {
         result["import-relie-detail"] = "\(relinked) \(String(describing: third))"
     }
 
+    /// Confort de lecture : format selon les tags, double page, filtres, barre verticale, page qui se tourne, chapitres enchaînés, onglets.
+    private static func comfort() async {
+        typealias C = ReaderComfort
+        result["tags"] = C.format(for: ["Action", "Manhwa"]) == .webtoon && C.format(for: ["Long Strip", "Manga"]) == .webtoon
+            && C.format(for: ["Manga", "Drama"]) == .rtl && C.format(for: ["Shōnen"]) == .rtl && C.format(for: ["Bande dessinée"]) == .ltr
+            && C.format(for: ["Action", "Western"]) == nil
+
+        window?.rootViewController?.dismiss(animated: false)
+        await pause(1)
+        try? FileManager.default.moveItem(
+            at: documents.appendingPathComponent("Confort"), to: documents.appendingPathComponent("Local/Confort")
+        )
+        await LocalFileManager.shared.scanLocalFiles()
+        guard var (manga, _) = await find("Confort") else { return }
+        let chapters = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key)
+        guard chapters.count == 2, let first = chapters.min(by: { ($0.chapterNumber ?? 0) < ($1.chapterNumber ?? 0) }) else { return }
+        let second = chapters.first { $0 != first }
+        manga.chapters = chapters
+        let defaults = UserDefaults.standard
+
+        @MainActor func show(_ tags: [String]) async -> ReaderViewController {
+            window?.rootViewController?.dismiss(animated: false)
+            await pause(1)
+            var tagged = manga
+            tagged.tags = tags
+            let reader = ReaderViewController(source: nil, manga: tagged, chapter: first, startPage: 1)
+            let navigation = ReaderNavigationController(readerViewController: reader)
+            navigation.modalPresentationStyle = .fullScreen
+            window?.rootViewController?.present(navigation, animated: false)
+            _ = await wait(15) { !reader.pages.isEmpty }
+            await pause(2)
+            return reader
+        }
+        func set(_ values: [String: Any]) {
+            for (key, value) in values { defaults.set(value, forKey: key) }
+            NotificationCenter.default.post(name: C.didChange, object: nil)
+        }
+
+        // manga : page de droite à gauche, et double page couchée
+        var reader = await show(["Manga"])
+        result["format-manga"] = reader.readingMode == .rtl && reader.reader is ReaderPagedViewController
+        result["ecran-allume"] = UIApplication.shared.isIdleTimerDisabled
+        guard let paged = reader.reader as? ReaderPagedViewController else { return }
+        paged.move(toPage: 2, animated: false)
+        await pause(2)
+        photo("c1-double-page")
+        let wide = paged.pageViewControllers.first { $0.isWideImage }?.pageView
+        result["double-page"] = wide.map { view in
+            view.isRotated && max(view.imageView.frame.height / view.bounds.height, view.imageView.frame.width / view.bounds.width) > 0.99
+        } ?? false
+        result["double-page-detail"] = "\(wide?.imageView.frame ?? .zero) \(wide?.bounds ?? .zero)"
+        set([C.wideKey: "non"])
+        await pause(1)
+        photo("c2-double-page-droite")
+        result["double-page-coupee"] = wide?.isRotated == false
+        set([C.wideKey: "droite", C.warmKey: 0.8, C.dimKey: 0.3])
+        await pause(1)
+        photo("c3-filtre-chaud")
+        set([C.warmKey: 0.0, C.dimKey: 0.0, C.grayKey: true])
+        await pause(1)
+        photo("c4-gris")
+        set([C.grayKey: false, C.invertKey: true])
+        await pause(1)
+        photo("c5-inverse")
+
+        // page qui se tourne, puis chapitre suivant sans page d'annonce
+        set([C.invertKey: false, C.curlKey: true, C.chainKey: true])
+        defaults.set(true, forKey: "Reader.animatePageTransitions")
+        await pause(1.5)
+        paged.moveLeft()
+        await pause(0.25)
+        photo("c6-page-tournee")
+        await pause(2)
+        paged.move(toPage: 3, animated: false)
+        await pause(1.5)
+        paged.moveLeft()
+        _ = await wait(8) { reader.chapter == second }
+        await pause(2)
+        photo("c7-chapitre-enchaine")
+        result["enchaine"] = reader.chapter == second
+        paged.moveRight()
+        _ = await wait(8) { reader.chapter == first }
+        await pause(1.5)
+        result["enchaine-retour"] = reader.chapter == first
+        set([C.curlKey: false, C.chainKey: false])
+        await pause(1.5)
+        photo("c8-retour")
+
+        // boutons choisis
+        ReaderButton.shown = [.translate, .bookmark, .light, .reader]
+        set([:])
+        await pause(1)
+        photo("c9-boutons")
+        ReaderButton.shown = ReaderButton.start
+        set([:])
+        reader.present(UIHostingController(rootView: ReaderFilterSheet()), animated: false)
+        await pause(1.5)
+        photo("c10-luminosite")
+        reader.dismiss(animated: false)
+        await pause(1)
+        reader.openReaderSettings()
+        await pause(2)
+        photo("c11-reglages")
+
+        // webtoon : barre verticale
+        reader = await show(["Manhwa"])
+        result["format-webtoon"] = reader.readingMode == .webtoon && reader.reader is ReaderWebtoonViewController
+        photo("c12-webtoon")
+        func slider(_ view: UIView) -> ReaderVerticalSlider? {
+            view as? ReaderVerticalSlider ?? view.subviews.lazy.compactMap { slider($0) }.first
+        }
+        result["barre-verticale"] = slider(reader.view)?.isHidden == false
+        reader = await show(["Comics"])
+        result["format-comics"] = reader.readingMode == .ltr
+        window?.rootViewController?.dismiss(animated: false)
+        await pause(1.5)
+        result["ecran-libere"] = !UIApplication.shared.isIdleTimerDisabled
+
+        // onglets
+        let host = window?.rootViewController as? UITabBarController
+        host?.present(form(TabsSettingsView()), animated: false)
+        await pause(1.5)
+        photo("c13-choix-onglets")
+        host?.dismiss(animated: false)
+        await pause(1)
+        MainTab.shown = [.library, .updates, .history, .settings]
+        NotificationCenter.default.post(name: MainTab.didChange, object: nil)
+        await pause(1.5)
+        photo("c14-onglets-app")
+        if #available(iOS 18.0, *) {
+            let titles = (host?.tabs ?? []).map(\.title)
+            result["onglets-app"] = titles.count == 5 && Array(titles.prefix(4)) == MainTab.shown.map(\.title)
+        }
+        MainTab.shown = MainTab.start
+        NotificationCenter.default.post(name: MainTab.didChange, object: nil)
+        await pause(1)
+        host?.present(form(ReaderComfortView()), animated: false)
+        await pause(1.5)
+        photo("c15-confort")
+        host?.dismiss(animated: false)
+        await pause(1)
+        save()
+    }
+
     private static func header(in view: UIView?) -> LibraryCategorySelectionHeader? {
         guard let view else { return nil }
         if let header = view as? LibraryCategorySelectionHeader, !header.isHidden, header.window != nil { return header }
@@ -722,7 +867,8 @@ enum SelfTest {
         if let header = view as? LibraryCategorySelectionHeader, !header.isHidden, header.window != nil {
             result["onglets-detail"] = header.options.map { section in zip(section.options, section.counts).map { "\($0) \($1 ?? -1)" } }
             let titles = header.options.flatMap(\.options)
-            return titles.contains("Par défaut") && titles.contains("Manga VF") && ((header.options.first?.counts.first ?? nil) ?? 0) >= 4
+            return titles.contains("Par défaut") && titles.contains("Manga VF")
+                && (!AppSettings.library.categoryCounts.get() || ((header.options.first?.counts.first ?? nil) ?? 0) >= 4)
         }
         return view.subviews.contains { tabs(in: $0) }
     }

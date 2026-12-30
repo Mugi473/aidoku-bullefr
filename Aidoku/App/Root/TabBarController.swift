@@ -18,7 +18,8 @@ class TabBarController: UITabBarController {
     private var previousSelectedIndex: Int?
 
     private weak var historyNavigationController: UINavigationController?
-    private weak var searchNavigationController: UINavigationController?
+    private var searchNavigationController: UINavigationController?
+    private var controllers: [MainTab: UIViewController] = [:]
 
     private let searchController = SearchViewController()
 
@@ -86,6 +87,13 @@ class TabBarController: UITabBarController {
         let historyViewController = NavigationController(rootViewController: historyHostingController)
         historyNavigationController = historyViewController
 
+        let updatesPath = NavigationCoordinator(rootViewController: nil)
+        let updatesHostingController = UIHostingController(rootView: UpdatesTab().environmentObject(updatesPath))
+        updatesPath.rootViewController = updatesHostingController
+        updatesHostingController.navigationItem.title = "Mises à jour"
+        let updatesViewController = NavigationController(rootViewController: updatesHostingController)
+        updatesViewController.navigationBar.prefersLargeTitles = true
+
         let settingsPath = NavigationCoordinator(rootViewController: nil)
         let settingsViewController: UIViewController
         if #available(iOS 26.0, *), UIDevice.current.userInterfaceIdiom != .pad {
@@ -108,7 +116,7 @@ class TabBarController: UITabBarController {
         self.settingsPath = settingsPath
 
         // boutons « Traduction » et « Synchronisation », à gauche des onglets
-        for controller in [libraryViewController, browseViewController, historyViewController, searchViewController] {
+        for controller in [libraryViewController, browseViewController, historyViewController, searchViewController, updatesViewController] {
             controller.showsYomibulleBar = true
             if let root = controller.viewControllers.first { YomibulleBar.install(in: root) }
         }
@@ -118,78 +126,21 @@ class TabBarController: UITabBarController {
         historyViewController.navigationBar.prefersLargeTitles = true
         searchViewController.navigationBar.prefersLargeTitles = true
 
-        if #available(iOS 26.0, *) {
-            let searchTab = UISearchTab { _ in
-                searchViewController
-            }
-            searchTab.automaticallyActivatesSearch = true
-            let fixedTabs = [
-                UITab(
-                    title: NSLocalizedString("LIBRARY"),
-                    image: UIImage(systemName: "books.vertical.fill"),
-                    identifier: "0"
-                ) { _ in
-                    libraryViewController
-                },
-                UITab(
-                    title: NSLocalizedString("BROWSE"),
-                    image: UIImage(systemName: "globe"),
-                    identifier: "1"
-                ) { _ in
-                    browseViewController
-                },
-                UITab(
-                    title: NSLocalizedString("HISTORY"),
-                    image: UIImage(systemName: "clock.fill"),
-                    identifier: "2"
-                ) { _ in
-                    historyViewController
-                },
-                UITab(
-                    title: NSLocalizedString("SETTINGS"),
-                    image: UIImage(systemName: "gear"),
-                    identifier: "3"
-                ) { _ in
-                    settingsViewController
-                }
-            ]
-            fixedTabs.forEach {
-                $0.allowsHiding = false
-                $0.preferredPlacement = .fixed
-            }
-            tabs = fixedTabs + [searchTab]
-        } else {
-            libraryViewController.tabBarItem = UITabBarItem(
-                title: NSLocalizedString("LIBRARY"),
-                image: UIImage(systemName: "books.vertical.fill"),
-                tag: 0
-            )
-            browseViewController.tabBarItem = UITabBarItem(
-                title: NSLocalizedString("BROWSE"),
-                image: UIImage(systemName: "globe"),
-                tag: 1
-            )
-            historyViewController.tabBarItem = UITabBarItem(
-                tabBarSystemItem: .history,
-                tag: 2
-            )
-            searchViewController.tabBarItem = UITabBarItem(
-                tabBarSystemItem: .search,
-                tag: 3
-            )
-            settingsViewController.tabBarItem = UITabBarItem(
-                title: NSLocalizedString("SETTINGS"),
-                image: UIImage(systemName: "gear"),
-                tag: 4
-            )
-            viewControllers = [
-                libraryViewController,
-                browseViewController,
-                historyViewController,
-                searchViewController,
-                settingsViewController
-            ]
+        controllers = [
+            .library: libraryViewController,
+            .updates: updatesViewController,
+            .browse: browseViewController,
+            .history: historyViewController,
+            .settings: settingsViewController
+        ]
+        for tab in MainTab.allCases {
+            controllers[tab]?.tabBarItem = UITabBarItem(title: tab.title, image: UIImage(systemName: tab.symbol), selectedImage: nil)
         }
+        searchViewController.tabBarItem = UITabBarItem(tabBarSystemItem: .search, tag: 0)
+        showTabs()
+        NotificationCenter.default.publisher(for: MainTab.didChange)
+            .sink { [weak self] _ in self?.showTabs() }
+            .store(in: &cancellables)
 
         let updateCount = AppSettings.browse.updateCount.get()
         browseViewController.tabBarItem.badgeValue = updateCount > 0 ? String(updateCount) : nil
@@ -199,6 +150,36 @@ class TabBarController: UITabBarController {
                 self?.updateFrame(animated: true)
             }
             .store(in: &cancellables)
+    }
+
+    /// Onglets dans l'ordre choisi. Chaque écran garde son état.
+    private func showTabs() {
+        let shown = MainTab.shown
+        if #available(iOS 26.0, *) {
+            let known = Dictionary(tabs.map { ($0.identifier, $0) }) { first, _ in first }
+            let selected = selectedTab?.identifier
+            let fixedTabs = shown.compactMap { tab -> UITab? in
+                guard let controller = controllers[tab] else { return nil }
+                if let known = known[tab.rawValue] { return known }
+                let item = UITab(title: tab.title, image: UIImage(systemName: tab.symbol), identifier: tab.rawValue) { _ in controller }
+                item.allowsHiding = false
+                item.preferredPlacement = .fixed
+                return item
+            }
+            let searchTab = tabs.first { $0 is UISearchTab } ?? {
+                let searchTab = UISearchTab { [weak self] _ in self?.searchNavigationController ?? UIViewController() }
+                searchTab.automaticallyActivatesSearch = true
+                return searchTab
+            }()
+            tabs = fixedTabs + [searchTab]
+            if let selected, let tab = tabs.first(where: { $0.identifier == selected }) { selectedTab = tab }
+        } else {
+            let selected = selectedViewController
+            var list = shown.compactMap { controllers[$0] }
+            if let searchNavigationController { list.insert(searchNavigationController, at: max(list.count - 1, 0)) }
+            viewControllers = list
+            if let selected, list.contains(selected) { selectedViewController = selected }
+        }
     }
 
     func updateFrame(animated: Bool = false) {
@@ -349,13 +330,7 @@ extension TabBarController: UITabBarControllerDelegate {
     }
 
     private func checkForSettingsPop() {
-        let settingsIndex: Int
-        if #available(iOS 26.0, *) {
-            settingsIndex = 3
-        } else {
-            settingsIndex = 4
-        }
-        if selectedIndex == previousSelectedIndex && previousSelectedIndex == settingsIndex {
+        if selectedIndex == previousSelectedIndex, selectedViewController === controllers[.settings] {
             settingsPath?.navigationController?.popToRootViewController(animated: true)
         }
         previousSelectedIndex = selectedIndex

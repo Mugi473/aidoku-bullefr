@@ -221,7 +221,7 @@ struct TachimangaImportView: View {
                 problem = "L'import s'est arrêté. Vérifie la place libre, puis recommence : rien ne sera en double."
                 phase = .start
             }
-            UIApplication.shared.isIdleTimerDisabled = ChapterTranslator.shared.isRunning
+            ReaderComfort.updateScreen()
         }
     }
 }

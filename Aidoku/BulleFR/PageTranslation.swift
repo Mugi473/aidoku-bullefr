@@ -84,9 +84,8 @@ final class PageTranslation: NSObject {
     /// Le panneau des dialogues rétrécit la page : l'image doit être recalée.
     func layoutDidChange(to newSize: CGSize) {
         guard size != newSize else { return }
-        let isFirst = size == .zero
         size = newSize
-        if !isFirst, view?.imageView.image != nil { view?.fixImageSize() }
+        if view?.imageView.image != nil { view?.fixImageSize() }
     }
 
     @objc private func changed(_ notification: Notification) {

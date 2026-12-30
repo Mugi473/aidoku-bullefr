@@ -3,7 +3,7 @@
 //  Aidoku
 //
 //  Created by Skitty on 2/25/26.
-//  Yomibulle : les catégories sont des onglets, avec le nombre de séries de chacune.
+//  Yomibulle : une barre arrondie en verre, avec une pastille par catégorie et son nombre de séries.
 //
 
 import UIKit
@@ -13,7 +13,9 @@ protocol LibraryCategorySelectionHeaderDelegate: AnyObject {
 }
 
 class LibraryCategorySelectionHeader: UICollectionReusableView {
-    static let height: CGFloat = 46
+    private static let barHeight: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 38 : 44
+    private static let top: CGFloat = 4
+    static let height: CGFloat = top + barHeight + 12
 
     weak var delegate: LibraryCategorySelectionHeaderDelegate?
 
@@ -29,10 +31,15 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
     var lockedOptions: [IndexPath] = [] {
         didSet { if lockedOptions != oldValue { updateTabs() } }
     }
+    /// Onglets qui existent sans être affichés.
+    var hiddenOptions: [IndexPath] = [] {
+        didSet { if hiddenOptions != oldValue { updateTabs() } }
+    }
 
+    private let bar = UIVisualEffectView()
     private let scrollView = UIScrollView()
     private let stackView = UIStackView()
-    private let line = UIView()
+    private let highlight = UIView()
     private var tabs: [(path: IndexPath, button: UIButton)] = []
 
     private(set) var selected = IndexPath(row: 0, section: 0)
@@ -48,48 +55,78 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
     }
 
     func configure() {
-        // les couvertures passent dessous en défilant
-        backgroundColor = .systemBackground
+        if #available(iOS 26.0, *) {
+            let glass = UIGlassEffect(style: .regular)
+            glass.isInteractive = true
+            bar.effect = glass
+            bar.cornerConfiguration = .capsule()
+        } else {
+            bar.effect = UIBlurEffect(style: .systemMaterial)
+            bar.layer.cornerRadius = Self.barHeight / 2
+            bar.clipsToBounds = true
+        }
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.alwaysBounceHorizontal = false
         scrollView.scrollsToTop = false
+        scrollView.layer.cornerRadius = Self.barHeight / 2
+        scrollView.clipsToBounds = true
         stackView.axis = .horizontal
-        stackView.spacing = 4
-        line.backgroundColor = .separator
-        addSubview(scrollView)
+        stackView.spacing = 2
+        highlight.backgroundColor = .tertiarySystemFill
+        highlight.isUserInteractionEnabled = false
+        addSubview(bar)
+        bar.contentView.addSubview(scrollView)
+        scrollView.addSubview(highlight)
         scrollView.addSubview(stackView)
-        addSubview(line)
     }
 
     func constrain() {
-        for view in [scrollView, stackView, line] { view.translatesAutoresizingMaskIntoConstraints = false }
+        for view in [bar, scrollView, stackView] { view.translatesAutoresizingMaskIntoConstraints = false }
+        let content = bar.contentView
         NSLayoutConstraint.activate([
-            scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 8),
-            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -8),
-            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            stackView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
-            line.leadingAnchor.constraint(equalTo: leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor),
-            line.bottomAnchor.constraint(equalTo: bottomAnchor),
-            line.heightAnchor.constraint(equalToConstant: 0.5)
+            bar.leadingAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            // la barre s'arrête après la dernière catégorie, ou au bord de l'écran
+            bar.trailingAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            bar.topAnchor.constraint(equalTo: topAnchor, constant: Self.top),
+            bar.heightAnchor.constraint(equalToConstant: Self.barHeight),
+            scrollView.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: content.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 4),
+            stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -4),
+            stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 4),
+            stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -4),
+            stackView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -8)
         ])
+        // au centre sur iPad, à gauche sur iPhone
+        let side = UIDevice.current.userInterfaceIdiom == .pad
+            ? bar.centerXAnchor.constraint(equalTo: safeAreaLayoutGuide.centerXAnchor)
+            : bar.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 16)
+        side.isActive = true
+        let width = scrollView.frameLayoutGuide.widthAnchor.constraint(equalTo: scrollView.contentLayoutGuide.widthAnchor)
+        width.priority = .defaultHigh
+        width.isActive = true
+    }
+
+    // les couvertures restent touchables à côté de la barre
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let view = super.hitTest(point, with: event)
+        return view === self ? nil : view
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeHighlight()
     }
 
     private func updateTabs() {
         for tab in tabs { tab.button.removeFromSuperview() }
         tabs = options.enumerated().flatMap { section, content in
-            content.options.enumerated().map { row, title in
+            content.options.enumerated().compactMap { row, title -> (IndexPath, UIButton)? in
                 let path = IndexPath(row: row, section: section)
-                let button = CategoryTab(
-                    title: title,
-                    count: content.counts[safe: row] ?? nil,
-                    icon: lockedOptions.contains(path) ? "lock.fill" : nil
-                )
+                guard !hiddenOptions.contains(path) else { return nil }
+                let button = CategoryTab(title: title, count: content.counts[safe: row] ?? nil, isLocked: lockedOptions.contains(path))
                 button.addAction(UIAction { [weak self] _ in self?.setSelectedOption(path) }, for: .touchUpInside)
                 stackView.addArrangedSubview(button)
                 return (path, button)
@@ -98,11 +135,23 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
         showSelection(animated: false)
     }
 
+    private func placeHighlight() {
+        guard let button = tabs.first(where: { $0.path == selected })?.button else { return highlight.isHidden = true }
+        highlight.isHidden = false
+        highlight.frame = stackView.convert(button.frame, to: scrollView)
+        highlight.layer.cornerRadius = highlight.bounds.height / 2
+    }
+
     private func showSelection(animated: Bool) {
         for tab in tabs { tab.button.isSelected = tab.path == selected }
-        guard let button = tabs.first(where: { $0.path == selected })?.button else { return }
+        guard let button = tabs.first(where: { $0.path == selected })?.button else { return highlight.isHidden = true }
         layoutIfNeeded()
-        scrollView.scrollRectToVisible(button.frame.insetBy(dx: -40, dy: 0), animated: animated)
+        if animated {
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.beginFromCurrentState, .curveEaseInOut]) { self.placeHighlight() }
+        } else {
+            placeHighlight()
+        }
+        scrollView.scrollRectToVisible(stackView.convert(button.frame, to: scrollView).insetBy(dx: -40, dy: 0), animated: animated)
     }
 
     func setSelectedOption(_ indexPath: IndexPath) {
@@ -122,54 +171,57 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
     }
 }
 
-/// Nom, nombre de séries et trait sous l'onglet choisi.
+/// Nom de la catégorie et nombre de séries dans un petit badge.
 private final class CategoryTab: UIButton {
-    private let mark = UIView()
+    private let nameLabel = UILabel()
+    private let countLabel = UILabel()
+    private let badge = UIView()
+    private let lock = UIImageView(image: UIImage(systemName: "lock.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11)))
 
-    init(title: String, count: Int?, icon: String?) {
+    override var isSelected: Bool { didSet { updateColors() } }
+    override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }
+
+    init(title: String, count: Int?, isLocked: Bool) {
         super.init(frame: .zero)
-        var configuration = UIButton.Configuration.plain()
-        configuration.contentInsets = .init(top: 8, leading: 10, bottom: 8, trailing: 10)
-        configuration.imagePadding = 5
-        if let icon {
-            configuration.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11))
-        }
-        configurationUpdateHandler = { [weak self] button in
-            let color: UIColor = button.isSelected ? .tintColor : .secondaryLabel
-            var name = AttributedString(title)
-            name.font = .systemFont(ofSize: 15, weight: button.isSelected ? .semibold : .medium)
-            name.foregroundColor = color
-            if let count {
-                var number = AttributedString("  \(count)")
-                number.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-                number.foregroundColor = button.isSelected ? color : .tertiaryLabel
-                name += number
-            }
-            button.configuration?.attributedTitle = name
-            button.configuration?.baseForegroundColor = color
-            button.configuration?.background.backgroundColor = .clear
-            self?.mark.isHidden = !button.isSelected
-        }
-        self.configuration = configuration
-        titleLabel?.numberOfLines = 1
-        accessibilityLabel = count.map { "\(title), \($0) séries" } ?? title
+        nameLabel.text = title
+        nameLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        countLabel.text = count.map(String.init)
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .regular)
+        badge.backgroundColor = .quaternarySystemFill
+        badge.layer.cornerRadius = 9
+        badge.isHidden = count == nil
+        lock.isHidden = !isLocked
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        badge.addSubview(countLabel)
 
-        mark.backgroundColor = .tintColor
-        mark.layer.cornerRadius = 1.5
-        mark.isUserInteractionEnabled = false
-        mark.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(mark)
+        let stack = UIStackView(arrangedSubviews: [lock, nameLabel, badge])
+        stack.alignment = .center
+        stack.spacing = 5
+        stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            mark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            mark.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
-            mark.heightAnchor.constraint(equalToConstant: 3)
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 11),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: count == nil ? -11 : -9),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            badge.heightAnchor.constraint(equalToConstant: 18),
+            countLabel.leadingAnchor.constraint(equalTo: badge.leadingAnchor, constant: 5),
+            countLabel.trailingAnchor.constraint(equalTo: badge.trailingAnchor, constant: -5),
+            countLabel.centerYAnchor.constraint(equalTo: badge.centerYAnchor)
         ])
-        setContentHuggingPriority(.required, for: .horizontal)
-        setContentCompressionResistancePriority(.required, for: .horizontal)
+        accessibilityLabel = count.map { "\(title), \($0) séries" } ?? title
+        updateColors()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    private func updateColors() {
+        nameLabel.textColor = isSelected ? .label : .secondaryLabel
+        lock.tintColor = nameLabel.textColor
+        countLabel.textColor = .label
+        accessibilityTraits = isSelected ? [.button, .selected] : .button
     }
 }

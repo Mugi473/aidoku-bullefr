@@ -67,9 +67,10 @@ extension ReadingMode {
         func named(_ value: String?) -> ReadingMode? {
             value == "scroll" ? .webtoon : value.flatMap(ReadingMode.init)
         }
-        if let own = UserDefaults.standard.string(forKey: "Reader.readingMode.\(manga.identifier)"), own != "default" {
-            if let mode = named(own) { return mode }
-        } else if let mode = named(UserDefaults.standard.string(forKey: "Reader.readingMode")) {
+        let own = UserDefaults.standard.string(forKey: "Reader.readingMode.\(manga.identifier)")
+        if let mode = named(own) { return mode }
+        if let format = ReaderComfort.format(for: manga) { return format }
+        if own == nil || own == "default", let mode = named(UserDefaults.standard.string(forKey: "Reader.readingMode")) {
             return mode
         }
         switch manga.viewer {

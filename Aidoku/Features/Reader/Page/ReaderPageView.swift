@@ -38,6 +38,11 @@ class ReaderPageView: UIView {
 
     private var imageWidthConstraint: NSLayoutConstraint?
     private var imageHeightConstraint: NSLayoutConstraint?
+    private lazy var uprightLimits = [
+        imageView.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor),
+        imageView.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor)
+    ]
+    private(set) var isRotated = false
     private var imageTask: ImageTask?
     private var sourceId: String?
     private var shouldShowLiveTextButton = false
@@ -111,14 +116,13 @@ class ReaderPageView: UIView {
     }
 
     func constrain() {
+        NSLayoutConstraint.activate(uprightLimits)
         NSLayoutConstraint.activate([
             progressView.widthAnchor.constraint(equalToConstant: progressView.frame.width),
             progressView.heightAnchor.constraint(equalToConstant: progressView.frame.height),
             progressView.centerXAnchor.constraint(equalTo: centerXAnchor),
             progressView.centerYAnchor.constraint(equalTo: centerYAnchor),
 
-            imageView.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor),
-            imageView.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
             imageView.centerXAnchor.constraint(equalTo: centerXAnchor),
             imageView.centerYAnchor.constraint(equalTo: centerYAnchor),
 
@@ -410,6 +414,23 @@ extension ReaderPageView {
 
         imageHeightConstraint?.isActive = false
         imageWidthConstraint?.isActive = false
+
+        // Yomibulle : une double page se couche pour remplir un écran debout
+        let imageSize = imageView.image?.size ?? .zero
+        isRotated = ReaderComfort.rotates(imageSize, in: bounds.size)
+            && (parent as? ReaderPageViewController)?.isInDoublePageController != true
+            && !UserDefaults.standard.bool(forKey: "Reader.splitWideImages")
+        imageView.transform = isRotated ? CGAffineTransform(rotationAngle: ReaderComfort.wide.angle) : .identity
+        if isRotated {
+            NSLayoutConstraint.deactivate(uprightLimits)
+            let scale = min(bounds.height / imageSize.width, bounds.width / imageSize.height)
+            imageWidthConstraint = imageView.widthAnchor.constraint(equalToConstant: imageSize.width * scale)
+            imageHeightConstraint = imageView.heightAnchor.constraint(equalToConstant: imageSize.height * scale)
+            imageWidthConstraint?.isActive = true
+            imageHeightConstraint?.isActive = true
+            return
+        }
+        NSLayoutConstraint.activate(uprightLimits)
 
         if
             case let height = imageView.image!.size.height * (bounds.width / imageView.image!.size.width),

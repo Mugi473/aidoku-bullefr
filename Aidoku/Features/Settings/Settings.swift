@@ -292,6 +292,18 @@ extension Settings {
                     title: NSLocalizedString("SHOW_UNCATEGORIZED_CATEGORY"),
                     notification: "updateCategories",
                     value: .toggle(.init())
+                ),
+                .init(
+                    key: AppSettings.library.showAllCategory.key,
+                    title: "Onglet « Tout »",
+                    notification: "updateCategories",
+                    value: .toggle(.init())
+                ),
+                .init(
+                    key: AppSettings.library.categoryCounts.key,
+                    title: "Nombre de séries sur les onglets",
+                    notification: "updateCategories",
+                    value: .toggle(.init())
                 )
             ]))
         )

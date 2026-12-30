@@ -222,6 +222,9 @@ extension LibraryViewModel {
                 await loadLibrary()
             }
             await countCategories()
+            let previous = currentCategory
+            chooseVisibleCategory()
+            if currentCategory != previous { await loadLibrary() }
         }
     }
 
@@ -244,11 +247,32 @@ extension LibraryViewModel {
         onCounts?()
     }
 
+    var showsAll: Bool { AppSettings.library.showAllCategory.get() || (categories.isEmpty && !showsUncategorized) }
+    /// Vide, « Par défaut » n'apprend rien.
+    var showsUncategorized: Bool {
+        AppSettings.library.showUncategorizedCategory.get() && (categoryCounts?.uncategorized ?? 1 > 0 || categories.isEmpty)
+    }
+
+    /// L'onglet gardé n'est plus affiché : la bibliothèque s'ouvre sur le premier qui l'est.
+    private func chooseVisibleCategory() {
+        guard !categories.isEmpty || !filterGroups.isEmpty else { return }
+        let isHidden = currentCategory == nil ? !showsAll : currentCategory == "" && !showsUncategorized
+        guard isHidden else { return }
+        let first = showsAll ? nil : showsUncategorized ? "" : categories.first ?? filterGroups.first?.title
+        guard first != currentCategory else { return }
+        currentCategory = first
+        onCounts?()
+    }
+
     // swiftlint:disable:next cyclomatic_complexity
     func loadLibrary() async {
+        await countCategories()
+        chooseVisibleCategory()
+
         // handle filter groups
         let filters = self.activeFilters
-        let currentCategory = (isInUncategorizedCategory || isInRealCategory) ? self.currentCategory : nil
+        // sans onglet « Tout », une recherche regarde dans toutes les catégories
+        let currentCategory = (isInUncategorizedCategory || isInRealCategory) && (searchQuery.isEmpty || showsAll) ? self.currentCategory : nil
 
         let (
             success,
@@ -393,7 +417,6 @@ extension LibraryViewModel {
         }
 
         guard success else { return }
-        await countCategories()
 
         self.pinnedManga = pinnedManga
         self.manga = manga
@@ -691,7 +714,12 @@ extension LibraryViewModel {
     }
 
     func search(query: String) async {
+        let isWider = searchQuery.isEmpty != query.isEmpty && !showsAll
         searchQuery = query
+        if isWider {
+            // relit les séries, puis cherche dedans
+            return await loadLibrary()
+        }
 
         guard !query.isEmpty else {
             var shouldResort = false

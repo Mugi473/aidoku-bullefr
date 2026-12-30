@@ -65,6 +65,7 @@ class ReaderPageViewController: BaseObservingViewController {
             if isInDoublePageController {
                 zoomView?.zoomEnabled = false
             }
+            if oldValue != isInDoublePageController { pageView?.fixImageSize() }
         }
     }
     var doublePageRestorationConstraints: [NSLayoutConstraint] = []
@@ -107,6 +108,7 @@ class ReaderPageViewController: BaseObservingViewController {
                 guard let infoView else { return }
                 infoView.translatesAutoresizingMaskIntoConstraints = false
                 view.addSubview(infoView)
+                loadPageBackground()
 
             case .page:
                 // zoom view
@@ -249,7 +251,8 @@ class ReaderPageViewController: BaseObservingViewController {
                     view.layer.insertSublayer(gradient, at: 0)
             }
         } else {
-            view.backgroundColor = nil
+            // une page qui se tourne ne doit pas laisser voir celle d'en dessous
+            view.backgroundColor = ReaderComfort.isOn(ReaderComfort.curlKey) ? ReaderComfort.pageColor : nil
         }
     }
 

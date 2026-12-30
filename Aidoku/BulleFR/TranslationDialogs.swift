@@ -51,7 +51,7 @@ final class ConverterViewController: UIViewController {
         // une alerte ou le choix des fichiers par-dessus ne ferme pas la fenêtre
         guard engine.dialogHost === self, isBeingDismissed || navigationController?.isBeingDismissed == true || view.window == nil && presentedViewController == nil else { return }
         engine.dialogHost = nil
-        UIApplication.shared.isIdleTimerDisabled = ChapterTranslator.shared.isRunning
+        ReaderComfort.updateScreen()
         engine.closeDialog()
         if let webView = engine.webView {
             webView.alpha = 1

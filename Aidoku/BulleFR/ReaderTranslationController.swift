@@ -61,6 +61,8 @@ final class ReaderTranslationController: NSObject {
         return [UIBarButtonItem(customView: stack)]
     }
 
+    func updateButtons() { updateCompactButtons() }
+
     private func updateCompactButtons() {
         for (source, button) in compactButtons {
             button.setImage(source.image, for: .normal)

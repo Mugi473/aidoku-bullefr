@@ -213,6 +213,17 @@ enum TachimangaImport {
 }
 
 private extension TachimangaBackup.Title {
+    /// Mêmes numéros que dans Tachiyomi.
+    private var publishing: AidokuRunner.PublishingStatus {
+        switch status {
+            case 1: .ongoing
+            case 2, 4: .completed
+            case 5: .cancelled
+            case 6: .hiatus
+            default: .unknown
+        }
+    }
+
     var manga: AidokuRunner.Manga {
         AidokuRunner.Manga(
             sourceKey: source,
@@ -224,13 +235,7 @@ private extension TachimangaBackup.Title {
             description: details,
             url: url.flatMap { URL(string: $0) },
             tags: tags.isEmpty ? nil : tags,
-            status: switch status {
-                case 1: .ongoing
-                case 2, 4: .completed
-                case 5: .cancelled
-                case 6: .hiatus
-                default: .unknown
-            },
+            status: publishing,
             viewer: mode == "webtoon" ? .webtoon : mode == "ltr" ? .leftToRight : .unknown
         )
     }

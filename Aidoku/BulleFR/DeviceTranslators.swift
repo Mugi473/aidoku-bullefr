@@ -22,11 +22,18 @@ enum DeviceTranslators {
             let en: String
             let fr: String
         }
+        struct Person: Decodable {
+            let nom: String
+            let genre: String?
+            let details: String?
+        }
         let cmd: String
         var model: String?
         var bubbles: [Bubble]?
         var only: [Int]?
         var previous: [Line]?
+        var people: [Person]?
+        var rel: [String]?
         var vary: Bool?
     }
 
@@ -34,6 +41,18 @@ enum DeviceTranslators {
     private(set) static var intelligenceError = ""
     static let appleID = "apple"
     static let appleIntelligenceID = "apple-ia"
+
+    /// Consignes données à l'IA d'Apple. Modifiables dans les réglages.
+    static let guidelinesKey = "Yomibulle.consignesIA"
+    static let usualGuidelines = """
+        Tu es le traducteur d'une maison d'édition de mangas. Tu traduis des dialogues de fiction, de l'anglais vers le français. \
+        Écris un français parlé et naturel. Rends les expressions par leur équivalent, jamais mot à mot. \
+        Garde le même tutoiement ou vouvoiement entre deux personnages. Reste aussi court que l'anglais.
+        """
+    private static var guidelines: String {
+        let own = UserDefaults.standard.string(forKey: guidelinesKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return own.isEmpty ? usualGuidelines : String(own.prefix(1500))
+    }
     private static let english = Locale.Language(identifier: "en")
     private static let french = Locale.Language(identifier: "fr")
 
@@ -101,7 +120,10 @@ enum DeviceTranslators {
             case appleID:
                 return try await apple(wanted)
             case appleIntelligenceID:
-                var result = try await inGroups(wanted, previous: request.previous ?? [], generate: intelligence)
+                let about = context(request)
+                var result = try await inGroups(wanted, previous: request.previous ?? []) { prompt, previous, _ in
+                    try await intelligence(prompt, about: about, previous: previous)
+                }
                 // ce que l'IA refuse ou oublie passe par le traducteur d'Apple, puis par le moteur hors ligne
                 let missing = wanted.filter { result[$0.id] == nil }
                 if !missing.isEmpty, let rest = try? await apple(missing) { result.merge(rest) { first, _ in first } }
@@ -113,7 +135,7 @@ enum DeviceTranslators {
                 // iOS interdit la carte graphique en arrière-plan
                 while UIApplication.shared.applicationState == .background { try await Task.sleep(nanoseconds: 500_000_000) }
                 let url = LocalModelStore.shared.file(model)
-                return try await inGroups(wanted, previous: request.previous ?? []) { prompt, count in
+                return try await inGroups(wanted, previous: []) { prompt, _, count in
                     try await LocalModelRunner.shared.generate(model, at: url, prompt: prompt, lines: count)
                 }
         }
@@ -132,9 +154,13 @@ enum DeviceTranslators {
         }
     }
 
+    /// Prêt depuis la dernière vérification, et session déjà ouverte : les refaire à chaque page prend du temps.
+    private static var isAppleReady = false
+    private static var appleSession: Any?
+
     @available(iOS 26.0, *)
     private static func apple(_ bubbles: [Request.Bubble]) async throws -> [Int: String] {
-        let status = await appleStatus()
+        let status = isAppleReady ? .installed : await appleStatus()
         if status == .unavailable {
             throw TranslationFailure(kind: "local", message: "Le traducteur d'Apple n'est pas disponible sur cet appareil.")
         }
@@ -144,6 +170,7 @@ enum DeviceTranslators {
                 message: "Le français du traducteur d'Apple n'est pas encore téléchargé. Ouvre les réglages de traduction, puis touche Télécharger."
             )
         }
+        isAppleReady = true
         let requests = bubbles.map { TranslationSession.Request(sourceText: $0.en, clientIdentifier: String($0.id)) }
         func run(_ session: TranslationSession) async throws -> [Int: String] {
             var result: [Int: String] = [:]
@@ -153,29 +180,60 @@ enum DeviceTranslators {
             }
             return result
         }
+        if let session = appleSession as? TranslationSession, let result = try? await run(session), !result.isEmpty { return result }
+        // première page, ou session fermée par iOS
+        appleSession = nil
+        var sessions: [TranslationSession] = []
         if #available(iOS 26.4, *) {
             // la version soignée s'appuie sur Apple Intelligence quand elle est là
-            if let result = try? await run(.init(installedSource: english, target: french, preferredStrategy: .highFidelity)), !result.isEmpty {
-                return result
-            }
-            return try await run(.init(installedSource: english, target: french, preferredStrategy: .lowLatency))
+            sessions = [
+                .init(installedSource: english, target: french, preferredStrategy: .highFidelity),
+                .init(installedSource: english, target: french, preferredStrategy: .lowLatency)
+            ]
+        } else {
+            sessions = [.init(installedSource: english, target: french)]
         }
-        return try await run(.init(installedSource: english, target: french))
+        var problem: Error?
+        for session in sessions {
+            do {
+                let result = try await run(session)
+                guard !result.isEmpty else { continue }
+                appleSession = session
+                return result
+            } catch {
+                problem = error
+            }
+        }
+        isAppleReady = false
+        if let problem { throw problem }
+        return [:]
     }
 
     // MARK: IA d'Apple
 
+    /// Personnages de la série et qui tutoie qui, en quelques lignes : la mémoire de ce modèle est courte.
+    private static func context(_ request: Request) -> String {
+        let people = (request.people ?? []).prefix(8).map { person in
+            let details = [person.genre, person.details].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            return details.isEmpty ? person.nom : "\(person.nom) (\(details.prefix(80)))"
+        }
+        let lines = [people.isEmpty ? "" : "Personnages : " + people.joined(separator: " ; ") + "."] + (request.rel ?? []).prefix(8).map { $0 + "." }
+        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
     @available(iOS 26.0, *)
-    private static func intelligence(_ prompt: String, _ count: Int) async throws -> String {
+    private static func intelligence(_ prompt: String, about: String, previous: [Request.Line]) async throws -> String {
         #if canImport(FoundationModels)
         if let intelligenceProblem { throw TranslationFailure(kind: "local", message: intelligenceProblem) }
         let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
-        let session = LanguageModelSession(model: model, instructions: """
-            Tu es le traducteur d'une maison d'édition de mangas. Tu traduis des dialogues de fiction, de l'anglais vers le français. \
-            Écris un français parlé et naturel. Rends les expressions par leur équivalent, jamais mot à mot. \
-            Garde le même tutoiement ou vouvoiement entre deux personnages. Reste aussi court que l'anglais. \
-            Réponds uniquement par les répliques traduites, avec le même numéro au début de chaque ligne.
-            """)
+        var instructions = guidelines
+        if !about.isEmpty { instructions += "\n\n" + about }
+        if !previous.isEmpty {
+            instructions += "\n\nRépliques juste avant, déjà traduites. Elles servent seulement à suivre la conversation :\n"
+                + previous.suffix(6).map { "\($0.en.prefix(140)) → \($0.fr.prefix(140))" }.joined(separator: "\n")
+        }
+        instructions += "\n\nRéponds uniquement par les répliques demandées, traduites, avec le même numéro au début de chaque ligne."
+        let session = LanguageModelSession(model: model, instructions: instructions)
         do {
             return try await session.respond(to: prompt, options: GenerationOptions(temperature: 0.2)).content
         } catch {
@@ -197,14 +255,16 @@ enum DeviceTranslators {
     private static func inGroups(
         _ bubbles: [Request.Bubble],
         previous: [Request.Line],
-        generate: (String, Int) async throws -> String
+        generate: (String, [Request.Line], Int) async throws -> String
     ) async throws -> [Int: String] {
         var result: [Int: String] = [:]
+        var previous = previous
         for start in stride(from: 0, to: bubbles.count, by: 12) {
             try Task.checkCancellation()
             let group = Array(bubbles[start..<min(start + 12, bubbles.count)])
-            let lines = parse(try await generate(number(group.map(\.en)), group.count), count: group.count)
+            let lines = parse(try await generate(number(group.map(\.en)), previous, group.count), count: group.count)
             for (index, line) in lines { result[group[index].id] = line }
+            previous += lines.sorted { $0.key < $1.key }.map { .init(en: group[$0.key].en, fr: $0.value) }
         }
         return result
     }

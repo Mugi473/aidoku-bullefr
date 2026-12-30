@@ -46,6 +46,11 @@ enum Settings {
                 key: AppSettings.general.incognitoMode.key,
                 title: NSLocalizedString("INCOGNITO_MODE"),
                 value: .toggle(.init(subtitle: NSLocalizedString("INCOGNITO_MODE_TEXT")))
+            ),
+            .init(
+                key: PrivacyCover.key,
+                title: "Écran noir dans le multitâche",
+                value: .toggle(.init(subtitle: "Cache la bibliothèque et la page en cours quand tu passes d'une app à l'autre."))
             )
         ]))),
         .init(value: .group(.init(items: [

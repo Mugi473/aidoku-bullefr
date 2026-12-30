@@ -679,6 +679,7 @@ extension ReaderViewController {
 
     @objc func close() {
         translationController.close()
+        CloudSync.shared.readerDidClose()
         Task {
             await temporaryPageStore.removeAll()
         }

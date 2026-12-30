@@ -129,6 +129,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                 "Reader.pagedPageLayout": "auto",
                 "Reader.pagedPageOffset": false,
                 "Reader.splitWideImages": false,
+                PrivacyCover.key: true,
                 "Reader.reverseSplitOrder": false,
                 "Reader.verticalInfiniteScroll": true,
                 "Reader.pillarbox": false,

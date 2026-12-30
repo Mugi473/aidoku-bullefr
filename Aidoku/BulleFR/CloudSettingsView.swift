@@ -21,8 +21,12 @@ struct CloudSettingsView: View {
     var body: some View {
         List {
             Section {
-                if let name = CloudFolder.name {
-                    LabeledContent("Dossier", value: name)
+                if let place = CloudFolder.place {
+                    LabeledContent("Dossier") { Text(place.path).multilineTextAlignment(.trailing) }
+                    if !place.isCloud {
+                        Label("Ce dossier n'est pas dans iCloud Drive : tes autres appareils ne le verront pas.", systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
                     LabeledContent("État") {
                         HStack(spacing: 6) {
                             Image(systemName: sync.status.symbol).accessibilityHidden(true)
@@ -39,7 +43,21 @@ struct CloudSettingsView: View {
                     Button("Choisir un dossier iCloud Drive", systemImage: "folder.badge.plus") { isChoosing = true }
                 }
             } footer: {
-                Text("Choisis le même dossier sur l'iPad et l'iPhone. L'avance de lecture se synchronise à l'ouverture de l'app et peu après chaque lecture. iCloud peut mettre un moment à la transmettre à l'autre appareil.")
+                Text("Choisis le même dossier sur l'iPad et l'iPhone. L'avance part dès que tu quittes un chapitre, et arrive toute seule quand l'app est ouverte. iCloud peut mettre un moment à la transmettre.")
+            }
+            if CloudFolder.name != nil {
+                Section {
+                    LabeledContent("Cet appareil", value: UIDevice.current.model)
+                    ForEach(sync.devices) { device in
+                        LabeledContent(device.name, value: device.date.map { "envoi " + $0.formatted(.relative(presentation: .named)) } ?? "")
+                    }
+                    if sync.devices.isEmpty, sync.status == .done {
+                        Label("Aucun autre appareil dans ce dossier. Vérifie que l'emplacement affiché est le même sur les deux.", systemImage: "exclamationmark.triangle")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("Appareils reliés")
+                }
             }
             if CloudFolder.name != nil {
                 Section {
@@ -50,7 +68,7 @@ struct CloudSettingsView: View {
                     Text("Aussi partagés")
                 } footer: {
                     if library.missing.isEmpty {
-                        Text("Un chapitre traduit sur un appareil s'ouvre en français sur l'autre. Les pages partagées depuis plus de trois mois sont retirées d'iCloud, sauf celles que tu as corrigées.")
+                        Text("Un chapitre traduit sur un appareil s'ouvre en français sur l'autre. Les pages partagées depuis plus d'un mois sont retirées d'iCloud, sauf celles que tu as corrigées.")
                     } else {
                         Text("Séries en attente, car leur source n'est pas installée ici ou leur CBZ n'est pas encore dans iCloud : \(library.missing.joined(separator: ", ")).")
                     }

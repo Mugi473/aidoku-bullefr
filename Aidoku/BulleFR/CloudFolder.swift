@@ -37,9 +37,25 @@ actor CloudFolder {
         return (try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &isStale))?.lastPathComponent
     }
 
+    /// Où se trouve le dossier, pour comparer d'un appareil à l'autre.
+    nonisolated static var place: (path: String, isCloud: Bool)? {
+        guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else { return nil }
+        var isStale = false
+        guard let url = try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &isStale) else { return nil }
+        let parts = url.pathComponents
+        if let index = parts.firstIndex(of: "Mobile Documents"), index + 1 < parts.count {
+            return ((["iCloud Drive"] + parts[(index + 2)...]).joined(separator: " › "), true)
+        }
+        return (url.lastPathComponent, false)
+    }
+
     func choose(_ url: URL) throws {
         let isGranted = url.startAccessingSecurityScopedResource()
         defer { if isGranted { url.stopAccessingSecurityScopedResource() } }
+        // le sous-dossier de l'app, pris à la place du dossier principal : les deux appareils ne se verraient pas
+        if url.lastPathComponent == Self.progressFolder, let names = try? names(in: url), names.contains(where: { $0.hasPrefix("avance-") }) {
+            throw Failure(message: "C'est le dossier que l'app a créé. Choisis plutôt celui qui le contient.")
+        }
         UserDefaults.standard.set(try url.bookmarkData(), forKey: Self.bookmarkKey)
         close()
     }
@@ -121,11 +137,47 @@ actor CloudFolder {
         try folder().appendingPathComponent(Self.progressFolder, isDirectory: true)
     }
 
+    /// Contenu du dossier, en demandant à iCloud sa dernière version. Sans réseau, celle déjà connue.
+    private func freshNames(in folder: URL) throws -> [String] {
+        (try? read(folder, timeout: 5) { try names(in: $0) }) ?? (try names(in: folder))
+    }
+
+    /// Nom, date et taille des fichiers des autres appareils : change dès que l'un d'eux arrive.
+    func othersStamp() -> String {
+        guard let folder = try? progressFolderURL(), let names = try? names(in: folder) else { return "" }
+        return names.filter { Self.isFromOther($0) }.sorted().map { name in
+            let url = folder.appendingPathComponent(name)
+            // un fichier signalé mais pas encore descendu
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+            let values = try? FileManager.default.attributesOfItem(atPath: url.path)
+            let date = (values?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            return "\(name) \(date) \(values?[.size] as? Int ?? 0)"
+        }.joined(separator: "|")
+    }
+
+    nonisolated static func isFromOther(_ name: String) -> Bool {
+        let name = realName(name)
+        return ["avance-", "bibliotheque-"].contains { name.hasPrefix($0) } && name.hasSuffix(".json") && !name.contains(CloudSync.device)
+    }
+
+    /// Autres appareils qui utilisent ce dossier, et leur dernier envoi.
+    func otherDevices() -> [CloudSync.Device] {
+        struct Header: Decodable { let device: String; let name: String? }
+        guard let folder = try? progressFolderURL(), let names = try? names(in: folder) else { return [] }
+        return names.filter { $0.hasPrefix("avance-") && Self.isFromOther($0) }.compactMap { name in
+            let url = folder.appendingPathComponent(name)
+            guard let data = try? read(url, timeout: 5, { try Data(contentsOf: $0) }) else { return nil }
+            let header = try? JSONDecoder().decode(Header.self, from: data)
+            let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            return .init(id: name, name: header?.name ?? "Autre appareil", date: date)
+        }
+    }
+
     /// Fichiers des autres appareils : « avance » ou « bibliotheque ».
     func deviceFiles(_ kind: String) throws -> [Data] {
         let folder = try progressFolderURL()
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
-        return try names(in: folder)
+        return try freshNames(in: folder)
             .filter { $0.hasPrefix(kind + "-") && $0.hasSuffix(".json") && $0 != "\(kind)-\(CloudSync.device).json" }
             .map { try read(folder.appendingPathComponent($0)) { try Data(contentsOf: $0) } }
     }
@@ -266,9 +318,17 @@ final class CloudSync: ObservableObject {
         var key: String { [source, manga, chapter].joined(separator: "\u{1}") }
     }
 
+    struct Device: Identifiable {
+        let id: String
+        let name: String
+        let date: Date?
+    }
+
     private struct File: Codable {
         var version = 1
         var device: String
+        /// iPhone ou iPad. Absent des anciennes versions.
+        var name: String?
         var records: [Record]
     }
 
@@ -279,7 +339,12 @@ final class CloudSync: ObservableObject {
     @Published private(set) var upload: (done: Int, total: Int)?
     @Published private(set) var uploadMessage: String?
 
+    @Published private(set) var devices: [Device] = []
     private var isDirty = false
+    private var needsAgain = false
+    private var watch: Task<Void, Never>?
+    private var presenter: Presenter?
+    private var lastStamp = ""
     private var delayed: Task<Void, Never>?
     private static let removedKey = "Yomibulle.nonLus"
 
@@ -317,7 +382,7 @@ final class CloudSync: ObservableObject {
         // peu après la dernière page tournée, donc aussi en quittant un chapitre
         delayed?.cancel()
         delayed = Task {
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled else { return }
             await sync()
         }
@@ -377,8 +442,9 @@ final class CloudSync: ObservableObject {
             status = .pending
             await LocalFileManager.shared.scanLocalFiles()
             await sync()
+            startWatching()
         } catch {
-            status = .failed("Ce dossier n'a pas pu être ouvert.")
+            status = .failed((error as? CloudFolder.Failure)?.message ?? "Ce dossier n'a pas pu être ouvert.")
         }
     }
 
@@ -387,12 +453,79 @@ final class CloudSync: ObservableObject {
         await CloudFolder.pages.close()
         LibrarySync.forget()
         delayed?.cancel()
+        stopWatching()
+        devices = []
         status = .off
+    }
+
+    /// Chapitre quitté : l'avance part tout de suite.
+    func readerDidClose() {
+        guard CloudFolder.isChosen else { return }
+        Task {
+            // la dernière page est enregistrée juste après la fermeture
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if isDirty { await sync() }
+        }
+    }
+
+    // MARK: Arrivées
+
+    /// iOS prévient quand un fichier du dossier change. Il l'oublie parfois : un coup d'œil régulier complète.
+    private func startWatching() {
+        guard CloudFolder.isChosen, watch == nil else { return }
+        watch = Task {
+            if let folder = try? await CloudFolder.pages.progressFolderURL(), !Task.isCancelled {
+                let presenter = Presenter(folder) { Task { @MainActor in await CloudSync.shared.checkArrivals() } }
+                self.presenter = presenter
+                NSFileCoordinator.addFilePresenter(presenter)
+            }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { return }
+                await checkArrivals()
+            }
+        }
+    }
+
+    /// À retirer avant l'arrière-plan : iOS arrête une app qui surveille un dossier en dormant.
+    private func stopWatching() {
+        watch?.cancel()
+        watch = nil
+        if let presenter { NSFileCoordinator.removeFilePresenter(presenter) }
+        presenter = nil
+    }
+
+    private func checkArrivals() async {
+        guard CloudFolder.isChosen, watch != nil, status != .running else { return }
+        let stamp = await CloudFolder.pages.othersStamp()
+        guard stamp != lastStamp else { return }
+        await sync()
+    }
+
+    private final class Presenter: NSObject, NSFilePresenter {
+        let presentedItemURL: URL?
+        let presentedItemOperationQueue = OperationQueue()
+        private let onChange: () -> Void
+
+        init(_ url: URL, onChange: @escaping () -> Void) {
+            presentedItemURL = url
+            self.onChange = onChange
+            presentedItemOperationQueue.maxConcurrentOperationCount = 1
+        }
+
+        func presentedSubitemDidChange(at url: URL) {
+            if CloudFolder.isFromOther(url.lastPathComponent) { onChange() }
+        }
+
+        func presentedSubitemDidAppear(at url: URL) {
+            if CloudFolder.isFromOther(url.lastPathComponent) { onChange() }
+        }
     }
 
     /// À l'ouverture de l'app.
     func appDidOpen() {
         guard CloudFolder.isChosen else { return }
+        startWatching()
         if let lastDate, lastDate.timeIntervalSinceNow > -20, status == .done { return }
         Task {
             await sync()
@@ -402,6 +535,7 @@ final class CloudSync: ObservableObject {
 
     /// Quand l'app passe en arrière-plan : iOS laisse quelques secondes pour finir.
     func appDidClose() {
+        stopWatching()
         guard CloudFolder.isChosen, isDirty else { return }
         var id = UIBackgroundTaskIdentifier.invalid
         func end() {
@@ -418,10 +552,12 @@ final class CloudSync: ObservableObject {
 
     func sync() async {
         guard CloudFolder.isChosen else { return status = .off }
-        guard status != .running else { return }
+        guard status != .running else { return needsAgain = true }
         delayed?.cancel()
         status = .running
         isDirty = false
+        needsAgain = false
+        let stamp = await CloudFolder.pages.othersStamp()
         do {
             let others = try await CloudFolder.pages.deviceFiles("avance")
             let decoder = JSONDecoder()
@@ -438,11 +574,13 @@ final class CloudSync: ObservableObject {
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
-            let own = File(device: Self.device, records: result.own + removed)
+            let own = File(device: Self.device, name: UIDevice.current.model, records: result.own + removed)
             try await CloudFolder.pages.saveDeviceFile("avance", encoder.encode(own))
             try await LibrarySync.shared.sync()
             Task { await CloudFolder.pages.pruneSharedPages() }
             if result.changes > 0 { NotificationCenter.default.post(name: .updateHistory, object: nil) }
+            lastStamp = stamp
+            devices = await CloudFolder.pages.otherDevices()
             lastDate = Date()
             UserDefaults.standard.set(lastDate, forKey: "Yomibulle.synchro")
             // une page a pu être tournée pendant ce temps
@@ -451,6 +589,11 @@ final class CloudSync: ObservableObject {
             LogManager.logger.error("Synchronisation : \(error)")
             isDirty = true
             status = .failed((error as? CloudFolder.Failure)?.message ?? "iCloud n'a pas répondu. Vérifie la connexion.")
+        }
+        // une demande arrivée pendant ce temps
+        if needsAgain, status != .off {
+            needsAgain = false
+            await sync()
         }
     }
 

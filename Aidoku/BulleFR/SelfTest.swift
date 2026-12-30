@@ -365,6 +365,7 @@ enum SelfTest {
         save()
         await icons()
         await dismiss()
+        await cover()
         save()
         await cloud()
     }
@@ -459,6 +460,16 @@ enum SelfTest {
         await pause(1)
         result["nuage-avance"] = [page(essai, chapter) ?? -9, page(cloudManga, cloudChapter) ?? -9]
         result["nuage-synchro"] = page(essai, chapter) == 2 && page(cloudManga, cloudChapter) == 3
+        result["nuage-appareils"] = sync.devices.map(\.name) == ["Autre appareil"]
+        // une nouvelle avance arrive pendant que l'app est ouverte : elle s'applique sans rien toucher
+        var later = record(essai.key, name, 1)
+        later["date"] = date + 60
+        let arrival: [String: Any] = ["version": 1, "device": "autre", "name": "iPad", "records": [later, record(serie, "Chapitre 007.cbz", 3)]]
+        try? JSONSerialization.data(withJSONObject: arrival).write(to: progress.appendingPathComponent("avance-autre.json"), options: .atomic)
+        let sent = Date()
+        result["nuage-arrivee"] = await wait(25) { page(essai, chapter) == 1 }
+        result["nuage-arrivee-secondes"] = Date().timeIntervalSince(sent)
+        result["nuage-lieu"] = CloudFolder.place?.path ?? "-"
         result["nuage-lecture"] = (try? await LocalFileManager.shared.fetchPages(mangaId: cloudManga.key, chapterId: cloudChapter.key).count) == 3
         open(cloudManga)
         await pause(3)
@@ -495,6 +506,22 @@ enum SelfTest {
         await pause(2)
         photo("9c-reglages-nuage")
         host?.dismiss(animated: false)
+    }
+
+    /// Écran noir du multitâche.
+    private static func cover() async {
+        guard let scene = window?.windowScene, let delegate = scene.delegate as? SceneDelegate else { return result["ecran-noir"] = false }
+        delegate.privacyCover.show(in: scene)
+        await pause(0.7)
+        let shown = scene.windows.max { $0.windowLevel < $1.windowLevel }
+        if let shown {
+            let image = UIGraphicsImageRenderer(bounds: shown.bounds).image { _ in shown.drawHierarchy(in: shown.bounds, afterScreenUpdates: true) }
+            try? image.jpegData(compressionQuality: 0.7)?.write(to: documents.appendingPathComponent("vue-8b-ecran-noir.jpg"))
+        }
+        let isShown = delegate.privacyCover.isShown
+        delegate.privacyCover.hide()
+        await pause(0.5)
+        result["ecran-noir"] = isShown && !delegate.privacyCover.isShown && scene.windows.allSatisfy { $0.windowLevel <= .alert || $0.isHidden }
     }
 
     private static func inLibrary(_ manga: AidokuRunner.Manga, category: String) async -> Bool {

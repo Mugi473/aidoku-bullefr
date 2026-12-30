@@ -41,6 +41,9 @@ struct TranslationSettingsView: View {
             Section {
                 Button("Clés, style et plafond de dépense", systemImage: "key") { open(.keys) }
                 Toggle("Style manga avec DeepL", isOn: $usesStyleRules)
+                if DeviceTranslators.intelligenceProblem == nil {
+                    NavigationLink("Consignes de l'IA d'Apple") { GuidelinesView() }
+                }
             } footer: {
                 Text("DeepL reçoit des consignes : français parlé, expressions adaptées, phrases courtes. Si DeepL te paraît plus lent, désactive-les. Les pages déjà traduites ne changent pas, pour ne pas dépenser ton crédit : touche « Refaire cette page » pour comparer.")
             }

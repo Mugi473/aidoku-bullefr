@@ -12,6 +12,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     var window: UIWindow?
     private var incognitoBannerView: UIView?
+    let privacyCover = PrivacyCover()
 
     var totalBannerHeight: CGFloat {
         incognitoBannerView?.frame.height ?? 0
@@ -69,7 +70,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         contentHideView.removeFromSuperview()
     }
 
+    func sceneWillResignActive(_ scene: UIScene) {
+        privacyCover.show(in: scene)
+    }
+
     func sceneDidBecomeActive(_ scene: UIScene) {
+        privacyCover.hide()
         contentHideView.removeFromSuperview()
         CloudSync.shared.appDidOpen()
 

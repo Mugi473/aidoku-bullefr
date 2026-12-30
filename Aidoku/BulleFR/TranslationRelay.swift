@@ -45,7 +45,8 @@ enum TranslationRelay {
     static func rank(_ id: String) -> Int {
         if id.isEmpty { return 0 }
         if id == DeviceTranslators.appleID { return 1 }
-        return id == DeviceTranslators.appleIntelligenceID || id.hasPrefix("ia:") ? 2 : 3
+        // à qualité proche, mieux vaut reprendre la page d'un autre appareil que la refaire
+        return 3
     }
 }
 

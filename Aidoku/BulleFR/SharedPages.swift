@@ -62,7 +62,7 @@ extension CloudFolder {
     static let pages = CloudFolder()
 
     private static let sharedFolder = "Traductions"
-    private static let keptDays = 90.0
+    private static let keptDays = 30.0
 
     private func sharedFolder(_ series: String) throws -> URL {
         // un nom de série peut contenir des caractères interdits dans un nom de dossier
@@ -149,7 +149,7 @@ extension CloudFolder {
         NSFileCoordinator().coordinate(writingItemAt: folder, options: .forDeleting, error: &coordination) { try? FileManager.default.removeItem(at: $0) }
     }
 
-    /// Une fois par jour : les pages partagées par cet appareil il y a plus de trois mois partent. Les corrections restent.
+    /// Une fois par jour : les pages partagées par cet appareil il y a plus d'un mois partent. Les corrections restent.
     func pruneSharedPages() {
         let key = "Yomibulle.menagePages"
         if let last = UserDefaults.standard.object(forKey: key) as? Date, last.timeIntervalSinceNow > -86400 { return }

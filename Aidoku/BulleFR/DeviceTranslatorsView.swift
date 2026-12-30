@@ -161,35 +161,83 @@ struct DeviceTranslatorsSection: View {
     }
 }
 
-/// Temps mesurés sur l'appareil pendant les dernières pages.
+/// Temps mesurés sur l'appareil pendant les dernières pages, un traducteur à la fois.
 struct TranslationTimesSection: View {
     @State private var isCopied = false
+    @State private var durations = TranslationEngine.shared.durations
 
-    private static let steps = [("lecture", "Trouver et lire les bulles"), ("texte", "Traduire (une demande)"), ("dessin", "Dessiner la page")]
+    private static let reading = [
+        ("trouver", "chercher les bulles"), ("lire", "lire le texte"), ("police", "reconnaître la police"),
+        ("forme", "forme des bulles"), ("puce", "dont calculs de la puce")
+    ]
+
+    private var rows: [(step: String, name: String)] {
+        let translators = durations.keys.filter { $0.hasPrefix(TranslationEngine.textStep) }.sorted()
+        return [("lecture", "Trouver et lire les bulles")]
+            + translators.map { ($0, "Traduire : " + $0.dropFirst(TranslationEngine.textStep.count)) }
+            + [("dessin", "Dessiner la page")]
+    }
 
     private func median(_ step: String) -> Double? {
-        let values = (TranslationEngine.shared.durations[step] ?? []).sorted()
+        let values = (durations[step] ?? []).sorted()
         return values.isEmpty ? nil : Double(values[values.count / 2]) / 1000
     }
 
     private func text(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(value < 1 ? 2 : 1))) + " s" }
 
+    private func line(_ step: String, _ name: String) -> String {
+        "\(name) : \((durations[step] ?? []).map(String.init).joined(separator: ", ")) ms"
+    }
+
     var body: some View {
         Section {
-            ForEach(Self.steps, id: \.0) { step, name in
-                LabeledContent(name, value: median(step).map(text) ?? "Pas encore mesuré")
-            }
-            Button(isCopied ? "Copié" : "Copier les temps", systemImage: isCopied ? "checkmark" : "doc.on.doc") {
-                let lines = Self.steps.map { step, name in
-                    "\(name) : \((TranslationEngine.shared.durations[step] ?? []).map(String.init).joined(separator: ", ")) ms"
+            if durations.isEmpty {
+                Text("Pas encore mesuré").foregroundStyle(.secondary)
+            } else {
+                ForEach(rows, id: \.step) { row in
+                    LabeledContent(row.name, value: median(row.step).map(text) ?? "–")
                 }
-                UIPasteboard.general.string = (["Yomibulle, \(UIDevice.current.model), \(UIDevice.current.systemVersion)"] + lines).joined(separator: "\n")
-                isCopied = true
+                Button(isCopied ? "Copié" : "Copier les temps", systemImage: isCopied ? "checkmark" : "doc.on.doc") {
+                    let lines = rows.map { line($0.step, $0.name) }
+                        + Self.reading.filter { durations["lecture." + $0.0] != nil }.map { line("lecture." + $0.0, "  " + $0.1) }
+                    UIPasteboard.general.string = (["Yomibulle, \(UIDevice.current.model), \(UIDevice.current.systemVersion)"] + lines).joined(separator: "\n")
+                    isCopied = true
+                }
+                Button("Effacer les temps", systemImage: "arrow.counterclockwise") {
+                    TranslationEngine.shared.forgetDurations()
+                    durations = [:]
+                    isCopied = false
+                }
             }
         } header: {
             Text("Temps de traduction")
         } footer: {
-            Text("Valeur du milieu sur les 20 dernières mesures, depuis l'ouverture de l'app. Plusieurs pages avancent en même temps : l'attente réelle est plus courte que la somme.")
+            Text("Temps par page, valeur du milieu sur les 20 dernières mesures depuis l'ouverture de l'app. Plusieurs pages avancent en même temps : l'attente réelle est plus courte que la somme.")
         }
+        .onAppear { durations = TranslationEngine.shared.durations }
+    }
+}
+
+/// Ce que l'IA d'Apple reçoit avant chaque traduction.
+struct GuidelinesView: View {
+    @AppStorage(DeviceTranslators.guidelinesKey) private var own = ""
+
+    var body: some View {
+        Form {
+            Section {
+                TextEditor(text: Binding(
+                    get: { own.isEmpty ? DeviceTranslators.usualGuidelines : own },
+                    set: { own = $0 == DeviceTranslators.usualGuidelines ? "" : $0 }
+                ))
+                .frame(minHeight: 220)
+            } footer: {
+                Text("L'app ajoute d'elle-même les dernières répliques, les personnages de la série et la façon de répondre. Reste court, 1 500 caractères au plus. Les pages déjà traduites ne changent pas : touche « Refaire cette page » pour comparer.")
+            }
+            Section {
+                Button("Revenir aux consignes de départ", role: .destructive) { own = "" }.disabled(own.isEmpty)
+            }
+        }
+        .navigationTitle("Consignes de l'IA d'Apple")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

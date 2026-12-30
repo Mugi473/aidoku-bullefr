@@ -92,6 +92,9 @@ final class TranslationCenter {
     /// Traducteur qui remplace celui des réglages quand il ne répond pas. Vide : le moteur hors ligne.
     private(set) var relay: String?
     private var relayDate = Date.distantPast
+    /// Durée du relais. Courte après une limite de débit, qui passe vite.
+    private var relayTime = 600.0
+    private var lastRequest = Date.distantPast
     var isOffline: Bool { relay == "" }
     /// Un échec du traducteur arrête la file, pour ne pas répéter la même erreur à chaque page.
     private(set) var blockingError: TranslationError?
@@ -264,6 +267,7 @@ final class TranslationCenter {
         LogManager.logger.info("Relais de traduction : \(next.isEmpty ? "hors ligne" : next), \(failure.message)")
         relay = next
         relayDate = Date()
+        relayTime = failure.kind == "limite" && !failure.message.contains("du jour") ? 90 : 600
         generation += 1
         signatures = [:]
         keepFinishedPages()
@@ -277,7 +281,7 @@ final class TranslationCenter {
     /// De temps en temps, le traducteur des réglages a une nouvelle chance. Jamais au milieu d'une page.
     private func forgetOldRelay() {
         guard
-            TranslationRelay.isOn, relay != nil, relayDate.timeIntervalSinceNow < -600,
+            TranslationRelay.isOn, relay != nil, relayDate.timeIntervalSinceNow < -relayTime,
             queue.isEmpty, pages.isEmpty, readers == 0, translating == nil
         else { return }
         relay = nil
@@ -379,6 +383,13 @@ final class TranslationCenter {
         if translating == nil, !pages.isEmpty {
             translating = Task {
                 while blockingError == nil, !pages.isEmpty {
+                    // un service qui compte les demandes : les pages lues pendant l'attente partiront ensemble
+                    let rest = (pages.map(\.reading.interval).max() ?? 0) + lastRequest.timeIntervalSinceNow
+                    if rest > 0 {
+                        try? await Task.sleep(nanoseconds: UInt64(rest * 1_000_000_000))
+                        guard !pages.isEmpty else { break }
+                    }
+                    lastRequest = Date()
                     let group = nextGroup()
                     // la place libérée permet de continuer à lire pendant la traduction
                     start()
@@ -510,7 +521,7 @@ final class TranslationCenter {
         let isUrgent = first.job.priority == 0
         let limit = isUrgent ? first.reading.maxBubbles / 2 : first.reading.maxBubbles
         // en manga, elle part même seule : c'est elle que l'on attend
-        let maxPages = isUrgent && first.job.mode != "w" ? 1 : first.reading.maxPages
+        let maxPages = isUrgent && first.job.mode != "w" && first.reading.interval == 0 ? 1 : first.reading.maxPages
         var count = first.reading.count
         if !first.job.again {
             for page in sorted.dropFirst() where group.count < maxPages {

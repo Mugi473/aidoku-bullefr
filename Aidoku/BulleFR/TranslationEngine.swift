@@ -286,6 +286,8 @@ extension TranslationEngine {
         /// Taille conseillée d'un groupe de pages, selon le traducteur.
         let maxPages: Int
         let maxBubbles: Int
+        /// Secondes à laisser entre deux demandes, pour les services qui les comptent.
+        let interval: Double
     }
 
     struct Input {
@@ -367,13 +369,15 @@ extension TranslationEngine {
             throw TranslationError(kind: "moteur", message: "Réponse illisible du moteur.")
         }
         time("lecture", result)
+        for (step, value) in result["temps"] as? [String: Double] ?? [:] { add("lecture." + step, value) }
         let group = result["lot"] as? [String: Any]
         return Reading(
             signature: signature,
             key: result["cle"] as? Int,
             count: result["n"] as? Int ?? 0,
             maxPages: group?["pages"] as? Int ?? 1,
-            maxBubbles: group?["bulles"] as? Int ?? 1
+            maxBubbles: group?["bulles"] as? Int ?? 1,
+            interval: group?["pause"] as? Double ?? 0
         )
     }
 
@@ -381,7 +385,11 @@ extension TranslationEngine {
     func translate(_ keys: [Int], relay: String?, again: Bool) async throws {
         var options: [String: Any] = ["cles": keys, "refaire": again, "vite": Self.isFast, "regles": Self.usesStyleRules]
         if let relay { options["modele"] = relay }
-        time("texte", try checked(try await call("return await window.lecteur.traduireLot(o)", ["o": options])))
+        let id = relay ?? selected
+        let name = id.isEmpty ? "Hors ligne" : known.first { $0.id == id }?.name ?? id
+        let result = try checked(try await call("return await window.lecteur.traduireLot(o)", ["o": options]))
+        // une demande peut porter plusieurs pages
+        if let duration = result["ms"] as? Double { add(Self.textStep + name, duration / Double(max(1, keys.count))) }
     }
 
     /// Étape 3 : dessiner la page finie.
@@ -411,10 +419,17 @@ extension TranslationEngine {
     }
 
     private func time(_ step: String, _ result: [String: Any]) {
-        guard let duration = result["ms"] as? Double else { return }
+        if let duration = result["ms"] as? Double { add(step, duration) }
+    }
+
+    static let textStep = "texte."
+
+    private func add(_ step: String, _ duration: Double) {
         durations[step, default: []].append(Int(duration))
         durations[step] = durations[step]?.suffix(20)
     }
+
+    func forgetDurations() { durations = [:] }
 
     /// Ouvre une page traduite pour la corriger.
     func openPage(_ input: Input, bubbles: String) async throws -> PageDialogues {

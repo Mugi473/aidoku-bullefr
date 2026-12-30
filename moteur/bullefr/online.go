@@ -50,7 +50,7 @@ func models() map[string]model {
 		"gemini-3.8-flash": f, "gemini-3.5-flash-lite": {"gemini", 0.30, 2.50},
 		"deepl": {"deepl", 27.5, 0},
 		// IA locale : gratuite, noms de la bibliothèque Ollama
-		"gemma4:26b-a4b-it-qat": {"local", 0, 0}, "gemma4:12b-it-qat": {"local", 0, 0}, "gemma4:31b-it-qat": {"local", 0, 0}}
+		"gemma4:26b-a4b-it-qat": {"local", 0, 0}, "gemma4:12b-it-qat": {"local", 0, 0}, "gemma4:31b-it-qat": {"local", 0, 0}, "translategemma:12b": {"local", 0, 0}}
 	if mobile {
 		for k, m := range l {
 			if m.Provider == "local" {
@@ -295,7 +295,11 @@ func call(ctx context.Context, p, method, path, key string, body any) ([]byte, *
 				s, _ := strconv.Atoi(string(m[1]))
 				w = time.Duration(s+1) * time.Second
 			}
-			if w <= 65*time.Second {
+			most := 65 * time.Second
+			if mobile { // on lit : mieux vaut passer le relais que faire attendre
+				most = 20 * time.Second
+			}
+			if w <= most {
 				select {
 				case <-ctx.Done():
 				case <-time.After(w):
@@ -513,6 +517,9 @@ func translate(ctx context.Context, key string, q trReq) (*trRes, *apiErr) {
 	}
 	user, _ := json.Marshal(in)
 	if m.Provider == "local" {
+		if strings.HasPrefix(q.Model, "translategemma") {
+			return localPlain(ctx, q)
+		}
 		return localTranslate(ctx, q, sys, string(user))
 	}
 	str, integer := map[string]any{"type": "string"}, map[string]any{"type": "integer"}

@@ -112,7 +112,7 @@ struct TranslationSettingsView: View {
                 Text(errorMessage)
                 Button("Réessayer") { Task { await reload() } }
             } else {
-                ForEach(translators.filter { $0.id == selected || !hidden.contains($0.id) }) { translator in
+                ForEach(translators.filter { $0.id == selected || (!hidden.contains($0.id) && TranslationRelay.isLiveCapable($0.id)) }) { translator in
                     Button { choose(translator) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -136,9 +136,9 @@ struct TranslationSettingsView: View {
                 }
             }
         } header: {
-            Text("Traducteur")
+            Text("Traducteur pour la lecture")
         } footer: {
-            Text("Avec un service en ligne, seul le texte des bulles est envoyé, jamais les images.")
+            Text((TranslationRelay.isLiveCapable(selected) ? "" : "Celui-ci est trop lent ou trop limité pour lire en direct : choisis-en un autre ici, et garde-le pour les chapitres préparés à l'avance, plus bas.\n\n") + "Avec un service en ligne, seul le texte des bulles est envoyé, jamais les images.")
         }
     }
 

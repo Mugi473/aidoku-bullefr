@@ -61,6 +61,10 @@ struct MangaView: View {
             List(selection: $selectedChapters) {
                 headerView
 
+                if isWaitingForSource {
+                    TachimangaRelinkRow(site: String(viewModel.manga.sourceKey.dropFirst(TachimangaBackup.prefix.count))) { relink() }
+                }
+
                 if let error = viewModel.error {
                     ErrorView(
                         error: error,
@@ -279,6 +283,13 @@ struct MangaView: View {
 }
 
 extension MangaView {
+    /// Titre venu de Tachimanga, sans source ici.
+    var isWaitingForSource: Bool { viewModel.source == nil && viewModel.manga.sourceKey.hasPrefix(TachimangaBackup.prefix) }
+
+    func relink() {
+        path.present(SwiftUINavigationViewController(rootView: MigrateSelectDestinationView(selectedSeries: [viewModel.manga])))
+    }
+
     var headerView: some View {
         ZStack {
             MangaDetailsHeaderView(
@@ -359,6 +370,7 @@ extension MangaView {
         ChapterCellView(
             source: viewModel.source,
             sourceKey: viewModel.manga.sourceKey,
+            mangaKey: viewModel.manga.key,
             translationID: ChapterTranslator.id(viewModel.manga, chapter),
             chapter: chapter,
             read: viewModel.readingHistory[chapter.key]?.page == -1,
@@ -368,7 +380,9 @@ extension MangaView {
             displayMode: viewModel.chapterTitleDisplayMode,
             isEditing: editMode == .active
         ) {
-            if editMode == .inactive {
+            if editMode == .inactive, isWaitingForSource {
+                relink()
+            } else if editMode == .inactive {
                 openChapter = chapter
             } else {
                 if selectedChapters.contains(chapter.key) {
@@ -457,10 +471,20 @@ extension MangaView {
             } else {
                 buttons
             }
+            if viewModel.source != nil, !viewModel.manga.isLocal(), !secondSection {
+                Menu {
+                    ForEach([5, 10], id: \.self) { count in
+                        Button("Les \(count) suivants") { downloadFollowing(chapter, count: count) }
+                    }
+                } label: {
+                    Label("Télécharger la suite", systemImage: "arrow.down.to.line")
+                }
+            }
         }
 
         Section {
             ChapterTranslationButton(manga: viewModel.manga, chapter: chapter)
+            ChapterBookmarkButton(id: identifier)
         }
 
         Section {
@@ -602,6 +626,16 @@ extension MangaView {
             },
             editMode: $editMode
         ).equatable()
+    }
+
+    /// Ce chapitre n'est pas compris : il a son propre bouton.
+    func downloadFollowing(_ chapter: AidokuRunner.Chapter, count: Int) {
+        guard AutomaticDownloads.isAllowed else {
+            showConnectionAlert = true
+            return
+        }
+        let chapters = AutomaticDownloads.following(chapter, in: viewModel.manga.chapters ?? viewModel.chapters, count: count)
+        Task { await AutomaticDownloads.download(chapters, of: viewModel.manga) }
     }
 
     func downloadChapters(unread: Bool, limit: Int? = nil) {
@@ -856,6 +890,7 @@ extension MangaView {
 private struct ChapterCellView<T: View>: View, Equatable {
     let source: AidokuRunner.Source?
     let sourceKey: String
+    let mangaKey: String
     let translationID: String
     let chapter: AidokuRunner.Chapter
     let read: Bool
@@ -883,7 +918,8 @@ private struct ChapterCellView<T: View>: View, Equatable {
                 downloadStatus: downloadStatus,
                 downloadProgress: downloadProgress,
                 displayMode: displayMode,
-                translationID: translationID
+                translationID: translationID,
+                bookmarkID: .init(sourceKey: sourceKey, mangaKey: mangaKey, chapterKey: chapter.key)
             )
         }
         if isEditing {
@@ -1023,12 +1059,10 @@ private struct RightNavbarButton: View, Equatable {
                         Label(NSLocalizedString("SELECT_CHAPTERS"), systemImage: "checkmark.circle")
                     }
                     if bookmarked {
-                        if hasCategories {
-                            Button {
-                                editCategories()
-                            } label: {
-                                Label(NSLocalizedString("EDIT_CATEGORIES"), systemImage: "folder.badge.gearshape")
-                            }
+                        Button {
+                            editCategories()
+                        } label: {
+                            Label(NSLocalizedString("EDIT_CATEGORIES"), systemImage: "folder.badge.gearshape")
                         }
                         Button {
                             migrate()

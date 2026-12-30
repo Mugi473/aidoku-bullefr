@@ -12,7 +12,10 @@ struct DownloadsSettings: Sendable {
             parallel,
             background,
             downloadOnlyOnWifi,
-            deleteDownloadAfterReading
+            deleteDownloadAfterReading,
+            newChapters,
+            newChapterCategories,
+            whileReading
         ]
     }
 
@@ -22,4 +25,11 @@ struct DownloadsSettings: Sendable {
 
     let downloadOnlyOnWifi = SettingsKey<Bool>("Library.downloadOnlyOnWifi", default: false)
     let deleteDownloadAfterReading = SettingsKey<Bool>("Library.deleteDownloadAfterReading", default: false)
+
+    /// Yomibulle : nouveaux chapitres trouvés par la mise à jour de la bibliothèque.
+    let newChapters = SettingsKey<Bool>("Yomibulle.telechargeNouveaux", default: false)
+    /// Vide : toutes les séries.
+    let newChapterCategories = SettingsKey<[String]>("Yomibulle.telechargeCategories", default: [])
+    /// Nombre de chapitres suivants à télécharger pendant la lecture.
+    let whileReading = SettingsKey<String>("Yomibulle.telechargeEnLisant", default: "0")
 }

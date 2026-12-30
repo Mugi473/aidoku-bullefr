@@ -324,7 +324,7 @@ struct MangaDetailsHeaderView: View {
                 // on long hold, show category select
                 LongPressGesture()
                     .onEnded { _ in
-                        if bookmarked && hasCategories {
+                        if bookmarked {
                             longHeldBookmark = true
                             path.present(
                                 UINavigationController(

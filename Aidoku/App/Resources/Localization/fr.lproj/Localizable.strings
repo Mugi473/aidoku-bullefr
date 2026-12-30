@@ -666,12 +666,12 @@
 "UNAVAILABLE_TRACKER_ITEM_INFO" = "L'élément de traceur lié est associé à un traceur qui n'est plus disponible. Vous devez soit enlever cet élément soit vous connecter à nouveau au traceur associé.";
 "EDIT" = "Editer";
 "CATEGORY" = "Catégorie";
-"UNCATEGORIZED" = "Sans catégorie";
+"UNCATEGORIZED" = "Par défaut";
 "FILTER_GROUPS" = "Groupes de filtres";
 "CREATE_FILTER_GROUP" = "Créer un groupe de filtre";
 "EDIT_FILTER_GROUP" = "éditer un groupe de filtre";
 "CLEAR_FILTERS" = "Effacer les filtres";
-"SHOW_UNCATEGORIZED_CATEGORY" = "Afficher la catégorie non-classé";
+"SHOW_UNCATEGORIZED_CATEGORY" = "Onglet « Par défaut » (séries non classées)";
 "MISSING_SOURCE_LIST" = "Liste de source manquante";
 "MISSING_SOURCE_LIST_INFO" = "Cette source externe n'est pas disponible sur les listes de sources configurées. Cela signifie qu'elle ne recevra pas de mises à jour et peut être supprimée dans l'avenir.";
 "LEGACY_SOURCE_LIST" = "Liste des sources héritées";

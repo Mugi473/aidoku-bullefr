@@ -593,6 +593,7 @@ extension ReaderViewController {
             }
         }
         reader?.setChapter(chapter, startPage: currentPage)
+        AutomaticDownloads.whileReading(chapter, in: chapterList, of: manga)
     }
 
     func loadNavbarTitle() {
@@ -665,7 +666,8 @@ extension ReaderViewController {
 
         var view = ReaderChapterListView(
             chapterList: chapterList,
-            chapter: chapter
+            chapter: chapter,
+            manga: manga.identifier
         )
         view.chapterSet = { [weak self] chapter in
             guard let self else { return }
@@ -1087,6 +1089,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
         configureDictionaryLookupGesture()
         configureDictionaryOverlayInteractionMode()
         loadNavbarTitle()
+        AutomaticDownloads.whileReading(chapter, in: chapterList, of: manga)
     }
 
     func setCurrentPage(_ page: Int, position: Double? = nil) {

@@ -86,7 +86,9 @@ final class ChapterTranslator: ObservableObject {
     func prepareNext(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter) {
         let id = Self.id(manga, chapter)
         let engine = TranslationEngine.shared
-        let isPaid = engine.known.first { $0.id == engine.selected }?.isPaid ?? true
+        let model = TranslationRelay.ahead ?? engine.selected
+        // l'offre gratuite de Gemini suffit pour préparer un chapitre
+        let isPaid = !model.isEmpty && !model.hasPrefix("gemini") && engine.known.first { $0.id == model }?.isPaid ?? true
         guard
             TranslationRelay.preparesNext, !isPaid || TranslationRelay.preparesNextWhenPaid,
             TranslationCenter.shared.blockingError == nil, finished[id] == nil, item(id) == nil

@@ -393,6 +393,11 @@ extension TranslationEngine {
         if let duration = result["ms"] as? Double { add(Self.textStep + name, duration / Double(max(1, keys.count))) }
     }
 
+    /// Abandonne la demande en cours : `translate` échoue alors avec « interrompu », et ses pages restent lues.
+    func interrupt() {
+        webView?.evaluateJavaScript("window.lecteur.interrompre(); 1", completionHandler: nil)
+    }
+
     /// Étape 3 : dessiner la page finie.
     func render(_ key: Int) async throws -> Output {
         var options: [String: Any] = ["cle": key]

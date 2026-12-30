@@ -325,6 +325,15 @@ extension MangaView.ViewModel {
     }
 
     private func registerSettingsNotifications() {
+        NotificationCenter.default.publisher(for: .chapterBookmarksDidChange)
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.chapterFilters.contains(where: { $0.type == .bookmarked }) else { return }
+                    withAnimation { self.chapters = self.filteredChapters() }
+                }
+            }
+            .store(in: &cancellables)
+
         NotificationCenter.default.publisher(for: .init(AppSettings.library.resumeLastOpenedChapter.key))
             .sink { [weak self] _ in
                 Task { @MainActor in
@@ -842,6 +851,13 @@ extension MangaView.ViewModel {
                     chapters = chapters.filter {
                         filter.exclude ? !$0.locked : $0.locked
                     }
+                case .bookmarked:
+                    chapters = chapters.filter {
+                        let isMarked = ChapterBookmarks.shared.contains(
+                            .init(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: $0.key)
+                        )
+                        return filter.exclude ? !isMarked : isMarked
+                    }
             }
         }
 
@@ -917,6 +933,11 @@ extension MangaView.ViewModel {
                     flags |= ChapterFlagMask.lockedFilterEnabled
                     if filter.exclude {
                         flags |= ChapterFlagMask.lockedFilterExcluded
+                    }
+                case .bookmarked:
+                    flags |= ChapterFlagMask.bookmarkFilterEnabled
+                    if filter.exclude {
+                        flags |= ChapterFlagMask.bookmarkFilterExcluded
                     }
             }
         }

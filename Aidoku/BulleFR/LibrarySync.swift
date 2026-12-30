@@ -172,11 +172,12 @@ final class LibrarySync: ObservableObject {
             } else {
                 if !isHere {
                     guard await add(entry) else {
-                        waiting.append(entry.title)
+                        // un titre de Tachimanga arrive avec son import
+                        if !entry.source.hasPrefix(TachimangaBackup.prefix) { waiting.append(entry.title) }
                         continue
                     }
                 }
-                await setCategories(entry)
+                if current[entry.key]?.categories != entry.categories { await setCategories(entry) }
             }
             journal[entry.key] = entry
             Self.saveJournal(journal)

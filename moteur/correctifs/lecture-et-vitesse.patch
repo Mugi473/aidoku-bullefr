@@ -1,6 +1,6 @@
 diff -ru a/app.mjs b/app.mjs
 --- a/app.mjs	2026-12-29 13:26:42.523150464 +0100
-+++ b/app.mjs	2026-12-30 14:13:00.003869605 +0100
++++ b/app.mjs	2026-12-30 18:30:41.626450054 +0100
 @@ -19,22 +19,30 @@
  function engine(url) { let w, n = 0; const p = new Map();
    const call = (m, tr = []) => new Promise((ok, ko) => { if (!w) { w = new Worker(url, { type: 'module' }); w.onmessage = ({ data }) => { const q = p.get(data.id); p.delete(data.id); data.err ? q[1](Error(data.err)) : q[0](data.r); }; w.onerror = e => { for (const q of p.values()) q[1](Error(e.message || 'moteur arrêté')); p.clear(); }; } const id = ++n; p.set(id, [ok, ko]); w.postMessage({ ...m, id }, tr); });
@@ -35,7 +35,7 @@ diff -ru a/app.mjs b/app.mjs
 +async function puce(q) { const r = await NATIF.postMessage(JSON.stringify(q)).then(JSON.parse, () => ({ kind: 'moteur', msg: 'L\'app n\'a pas répondu.' })); if (r.msg) throw r; return r; }
 +async function api(path, method, body) { if (NATIF && path === 'api/translate') { const q = JSON.parse(body); if (surPuce(q.model)) return puce({ cmd: 'traduire', ...q }); }
 +  if (NATIF && path === 'api/conf' && method === 'GET') { const r = await (await fetch(path, { headers: H })).json(), l = await puce({ cmd: 'liste' }); for (const m of l.modeles) r.models[m] = { provider: m.startsWith('ia:') ? 'ia' : 'apple', in: 0, out: 0 }; r.keys.apple = r.keys.ia = true; return r; }
-+  let r; try { r = await fetch(path, { method, headers: H, body }); } catch { throw { kind: 'reseau', msg: 'BulleFR ne répond plus.' }; } if (r.ok) return r.json(); let e; try { e = await r.json(); } catch { e = { kind: 'autre', msg: 'Erreur ' + r.status }; } throw e; }
++  let r; try { r = await fetch(path, { method, headers: H, body, signal: path === 'api/translate' ? window.bulleArret?.signal : undefined }); } catch { throw { kind: 'reseau', msg: 'BulleFR ne répond plus.' }; } if (r.ok) return r.json(); let e; try { e = await r.json(); } catch { e = { kind: 'autre', msg: 'Erreur ' + r.status }; } throw e; }
  // --- Réglages par série : lexique et sens de lecture
  let series = {}; const skey = s => clean(s || '').toLowerCase(), sget = s => series[skey(s)] ??= { terms: [] };
  let sk; const saveSeries = () => { clearTimeout(sk); sk = setTimeout(() => fetch('api/series', { method: 'PUT', headers: H, body: JSON.stringify(series) }).catch(() => toast('Le lexique n\'a pas pu être enregistré.')), 400); };
@@ -188,7 +188,7 @@ diff -ru a/convert.mjs b/convert.mjs
    return { draw, add, drop }; }
 diff -ru a/vision.worker.mjs b/vision.worker.mjs
 --- a/vision.worker.mjs	2026-12-29 13:26:42.727221640 +0100
-+++ b/vision.worker.mjs	2026-12-30 13:34:32.059585706 +0100
++++ b/vision.worker.mjs	2026-12-30 18:31:42.922709250 +0100
 @@ -3,15 +3,21 @@
  import { FONTS, loadFonts, spec, addUserFont } from './fonts.mjs';
  ort.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
@@ -346,7 +346,7 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
    for (const r of res) { let i = pg; if (r.sty) { const j = top(r.sty.s); if (r.sty.s[j] - r.sty.s[pg] > .18 && r.sty.s[j] > (r.sty.k > 14 ? .2 : .5)) i = j; } if (res.some(x => x.sty)) { r.font = STY[i][0]; r.ital = STY[i][1]; } } }
  
 -async function analyse({ bitmap, region }) {
-+async function analyse({ bitmap, region, serie }) {
++async function analyse({ bitmap, region, serie, haut }) {
 +  const T0 = performance.now(), D0 = { puce: 0 }; mesure = D0;
    const W = bitmap.width, H = bitmap.height, cv = new OffscreenCanvas(W, H), G = cv.getContext('2d', { willReadFrequently: true });
    G.fillStyle = '#fff'; G.fillRect(0, 0, W, H); G.drawImage(bitmap, 0, 0); bitmap.close();
@@ -363,9 +363,13 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
    } else {
      const tiles = []; const L = Math.max(W, H), s = Math.min(W, H);
      if (L / s <= 1.9) tiles.push([0, 0, W, H]);
-@@ -214,10 +277,20 @@
+@@ -212,12 +275,23 @@
+     let bs = [], segs = [];
+     for (const t of tiles) { const { boxes, seg } = await detectTile(cv, ...t); bs.push(...boxes.map(b => ({ ...b, seg }))); segs.push(seg); }
      bs = nms(bs); const strong = bs.filter(b => b.s > .35 || b.w * b.h < W * H * .06); bs = strong.slice(); for (const s of segs) for (const x of leftovers(s, bs)) if (!strong.some(b => inter(x, b) > 0)) { bs.push(x); strong.push(x); }
-     for (const b of bs) jobs.push({ box: b, seg: b.seg });
+-    for (const b of bs) jobs.push({ box: b, seg: b.seg });
++    // au-delà de « haut » commence l'image suivante : elle sera lue à son tour
++    for (const b of bs) if (!haut || b.y < haut - 3) jobs.push({ box: b, seg: b.seg });
    }
 -  const res = [];
 +  const res = [], all = [];
@@ -386,7 +390,7 @@ diff -ru a/vision.worker.mjs b/vision.worker.mjs
      const n = L.reduce((a, l) => a + l.k, 0), conf = n ? L.reduce((a, l) => a + l.conf * l.k, 0) / n : 0, foreign = L.reduce((a, l) => a + l.foreign, 0);
      const en = joinLines(L.map(l => l.text));
      if (!region && /all rights reserved|copyright|https?:|www\.|\.(com|net|org)\b/i.test(en)) continue;
-@@ -225,19 +298,21 @@
+@@ -225,19 +299,21 @@
      const letters = (en.match(/[A-Za-z]/g) || []).length;
      if (!region && !unit && (!letters || conf < .55 || foreign > n * .5 || letters < en.replace(/[\s.!?]/g, '').length * .5)) continue;
      if (box.s < .35 && !region && !unit && (conf < (box.strict ? .85 : .75) || foreign > n * .2 || letters < 6 || (box.strict && !/[A-Za-z']{2,}\s+[A-Za-z']+/.test(en)))) continue;

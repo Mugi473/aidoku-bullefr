@@ -175,6 +175,18 @@ actor CloudFolder {
     }
 
     /// Fichiers des autres appareils : « avance » ou « bibliotheque ».
+    /// Nom, date et taille des fichiers d'un genre, sans les ouvrir.
+    func deviceFileStamps(_ kind: String) throws -> [String] {
+        let folder = try progressFolderURL()
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        return try names(in: folder)
+            .filter { $0.hasPrefix(kind + "-") && $0.hasSuffix(".json") && $0 != "\(kind)-\(CloudSync.device).json" }
+            .map { name in
+                let values = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)
+                return "\(name) \((values?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) \(values?[.size] as? Int ?? 0)"
+            }
+    }
+
     func deviceFiles(_ kind: String) throws -> [Data] {
         let folder = try progressFolderURL()
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
@@ -362,7 +374,7 @@ final class CloudSync: ObservableObject {
 
     private init() {
         // une série ajoutée ou retirée, ou rangée dans une autre catégorie
-        for name in [Notification.Name.historySet, .historyAdded, .addToLibrary, .removeFromLibrary, .updateMangaCategories] {
+        for name in [Notification.Name.historySet, .historyAdded, .addToLibrary, .removeFromLibrary, .updateMangaCategories, .chapterBookmarksDidChange] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
                 Task { @MainActor in CloudSync.shared.historyDidChange() }
             }
@@ -577,7 +589,9 @@ final class CloudSync: ObservableObject {
             encoder.outputFormatting = .sortedKeys
             let own = File(device: Self.device, name: UIDevice.current.model, records: result.own + removed)
             try await CloudFolder.pages.saveDeviceFile("avance", encoder.encode(own))
+            try await TachimangaImport.receive()
             try await LibrarySync.shared.sync()
+            try await ChapterBookmarks.shared.sync(files: files)
             Task { await CloudFolder.pages.pruneSharedPages() }
             if result.changes > 0 { NotificationCenter.default.post(name: .updateHistory, object: nil) }
             lastStamp = stamp
@@ -634,6 +648,8 @@ final class CloudSync: ObservableObject {
         var mine: [String: (record: Record, object: HistoryObject)] = [:]
         var changes = 0
         for object in CoreDataManager.shared.getHistory(context: context) {
+            // titre importé qui attend sa source : son avancement voyage avec l'import, une seule fois
+            if object.sourceId.hasPrefix(TachimangaBackup.prefix) { continue }
             let isLocal = object.sourceId == local
             guard let chapter = isLocal ? files[object.mangaId]?[object.chapterId] : object.chapterId else { continue }
             let record = Record(

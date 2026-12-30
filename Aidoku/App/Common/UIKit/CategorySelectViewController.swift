@@ -16,7 +16,7 @@ class CategorySelectViewController: UITableViewController {
 
     init(manga: AidokuRunner.Manga) {
         self.manga = manga
-        super.init(style: .plain)
+        super.init(style: .insetGrouped)
     }
 
     required init?(coder: NSCoder) {
@@ -85,34 +85,48 @@ class CategorySelectViewController: UITableViewController {
 
 // MARK: - Table View Data Source
 extension CategorySelectViewController {
+    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        categories.count
+        section == 0 ? categories.count : 1
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        section == 1 ? "Sans catégorie cochée, la série va dans « Par défaut »." : nil
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "UITableViewCell", for: indexPath)
-
-        cell.textLabel?.text = categories[indexPath.row]
-        if selectedCategories.contains(categories[indexPath.row]) {
-            cell.accessoryType = .checkmark
+        var content = cell.defaultContentConfiguration()
+        if indexPath.section == 0 {
+            content.text = categories[indexPath.row]
+            cell.accessoryType = selectedCategories.contains(categories[indexPath.row]) ? .checkmark : .none
         } else {
+            content.text = "Nouvelle catégorie…"
+            content.image = UIImage(systemName: "plus")
+            content.textProperties.color = .tintColor
             cell.accessoryType = .none
         }
-
+        cell.contentConfiguration = content
         return cell
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        if let cell = tableView.cellForRow(at: indexPath) {
-            if cell.accessoryType == .checkmark {
-                cell.accessoryType = .none
-                selectedCategories.removeAll(where: { $0 == categories[indexPath.row] })
-            } else {
-                cell.accessoryType = .checkmark
-                selectedCategories.append(categories[indexPath.row])
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard indexPath.section == 0 else {
+            return CategoryPrompt.present(from: self) { [weak self] title in
+                guard let self else { return }
+                if !categories.contains(title) { categories.append(title) }
+                if !selectedCategories.contains(title) { selectedCategories.append(title) }
+                self.tableView.reloadData()
             }
         }
-        tableView.deselectRow(at: indexPath, animated: true)
+        let title = categories[indexPath.row]
+        if let index = selectedCategories.firstIndex(of: title) {
+            selectedCategories.remove(at: index)
+        } else {
+            selectedCategories.append(title)
+        }
+        tableView.reloadRows(at: [indexPath], with: .none)
     }
 }

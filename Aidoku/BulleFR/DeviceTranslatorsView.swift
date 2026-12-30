@@ -30,7 +30,7 @@ struct ShownTranslatorsRows: View {
 
     var body: some View {
         DisclosureGroup {
-            ForEach(translators.filter { !$0.id.isEmpty }) { translator in
+            ForEach(translators.filter { !$0.id.isEmpty && ($0.id == selected || TranslationRelay.isLiveCapable($0.id)) }) { translator in
                 Toggle(translator.name, isOn: Binding(
                     get: { !hidden.contains(translator.id) },
                     set: { isShown in

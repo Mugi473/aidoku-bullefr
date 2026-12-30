@@ -34,24 +34,32 @@ const lkFlat = (im, y, h) => { const w = 96, n = Math.max(1, Math.min(2000, Math
 const lkPiece = (w, l) => { const c = new OffscreenCanvas(w, l.reduce((a, x) => a + x[2], 0)), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, c.height); let y = 0; for (const [im, sy, h] of l) { g.drawImage(im, 0, sy, w, h, 0, y, w, h); y += h; } return c.transferToImageBitmap(); };
 const lkOver = (a, b) => { const w = Math.min(a.px + a.patch.width, b.px + b.patch.width) - Math.max(a.px, b.px), h = Math.min(a.py + a.patch.height, b.py + b.patch.height) - Math.max(a.py, b.py); return w > 0 && h > 0 ? w * h / Math.min(a.patch.width * a.patch.height, b.patch.width * b.patch.height) : 0; };
 const lkMesure = (p, r) => { p.temps ??= {}; for (const k in r.temps) p.temps[k] = (p.temps[k] || 0) + r.temps[k]; return r; };
-async function lkRead(p, cur, o) { try {
-  const W = cur.width, H = p.h = cur.height, see = async (bm, y) => lkMesure(p, await vision.call({ bitmap: bm, serie: o.serie || 'x' }, [bm])).map(r => lkShift(r, y)), seam = []; p.w = W; p.bords = [false, false]; p.greffes = []; const C = p.ch; C.seams ??= new Map();
+// Nombre de passages du détecteur pour une bande de cette hauteur
+const lkPasses = (w, h) => { const l = Math.max(w, h), s = Math.min(w, h), t = s * 1.45; return l <= s * 1.9 ? 1 : 1 + Math.ceil((l - t) / (t * .82) - 1e-6); };
+const lkFenetres = (W, H) => { const V = Math.floor(Math.min(W * 3, 8e6 / W)), ov = Math.floor(Math.min(W * .7, V * .4)), t = []; if (H <= V * 1.15) t.push([0, H]); else for (let y = 0; ; y += V - ov) { const a = Math.min(y, H - V); t.push([a, a + V]); if (a + V >= H) break; } return t; };
+const lkFin = (W, H) => { const [a, z] = lkFenetres(W, H).at(-1); return z - a; };
+async function lkRead(p, cur, o) { let joint = null, later = []; try {
+  const W = cur.width, H = p.h = cur.height, see = async (bm, y, haut) => lkMesure(p, await vision.call({ bitmap: bm, serie: o.serie || 'x', haut }, [bm])).map(r => lkShift(r, y)), seam = []; p.w = W; p.bords = [false, false]; p.greffes = []; const C = p.ch; C.seams ??= new Map();
   for (const [d, q] of [[-1, o.avant], [1, o.apres]]) { if (!q) continue; const im = await createImageBitmap(await lkBlob(q)); try { if (im.width !== W) continue; const k = d < 0 ? 0 : 1, j = q.bulles && JSON.parse(q.bulles);
       // l'image voisine est déjà traduite : même bulle, même texte
       if (j?.bords?.[1 - k] && j.h === im.height) p.greffes.push(...(await lkUnpack(j.bubbles.filter(b => b.bord === -d))).map(b => ({ ...lkShift(b, d < 0 ? -im.height : H), bord: d })));
       // sinon la coupure est lue une seule fois, et sert aux deux images
-      else { const up = d < 0 ? o.i - 1 : o.i, s = d < 0 ? 0 : H; let l = C.seams.get(up); if (!l) { let ok; C.seams.set(up, new Promise(r => ok = r)); l = []; try { const [A, B] = d < 0 ? [im, cur] : [cur, im], a = Math.min(A.height, W * .7 | 0), b = Math.min(B.height, W * .7 | 0);
-          if (!lkFlat(A, A.height - 6, 6) || !lkFlat(B, 0, 6)) for (const r of await see(lkPiece(W, [[A, A.height - a, a], [B, 0, b]]), -a)) if (r.py < -3 && r.py + r.patch.height > 3) l.push({ ...r, sid: up + ':' + l.length }); } finally { ok(l); } } l = await l;
-        for (const r of l) seam.push({ ...lkShift(r, s), bord: d }); }
+      else { const up = d < 0 ? o.i - 1 : o.i, s = d < 0 ? 0 : H; let l = C.seams.get(up); if (!l) { let ok; C.seams.set(up, new Promise(r => ok = r)); l = [];
+          // la suite tient dans le même passage que l'image : une seule recherche pour les deux
+          if (d > 0) { const e = lkFin(W, H), b = [.7, .6, .5].map(x => Math.min(im.height, W * x | 0)).find(b => lkPasses(W, e + b) <= lkPasses(W, e)); if (b && (!lkFlat(cur, H - 6, 6) || !lkFlat(im, 0, 6))) { joint = { im: await createImageBitmap(im, 0, 0, W, b), b, up, ok }; p.bords[k] = true; continue; } } try { const [A, B] = d < 0 ? [im, cur] : [cur, im], a = Math.min(A.height, W * .7 | 0), b = Math.min(B.height, W * .7 | 0);
+          if (!lkFlat(A, A.height - 6, 6) || !lkFlat(B, 0, 6)) for (const r of await see(lkPiece(W, [[A, A.height - a, a], [B, 0, b]]), -a)) if (r.py < -3 && r.py + r.patch.height > 3) l.push({ ...r, sid: up + ':' + l.length }); } finally { ok(l); } } later.push([l, s, d]); }
       p.bords[k] = true; } finally { im.close(); } }
   // image très haute : lue par fenêtres qui se recouvrent, chaque bulle étant prise là où elle est entière
-  const V = Math.floor(Math.min(W * 3, 8e6 / W)), ov = Math.floor(Math.min(W * .7, V * .4)), t = []; if (H <= V * 1.15) t.push([0, H]); else for (let y = 0; ; y += V - ov) { const a = Math.min(y, H - V); t.push([a, a + V]); if (a + V >= H) break; }
-  const got = []; for (let i = 0; i < t.length; i++) { let [a, z] = t[i]; if (lkFlat(cur, a, z - a)) continue; const lo = i ? (t[i - 1][1] + a) / 2 - W * .04 : -1e9, hi = i < t.length - 1 ? (z + t[i + 1][0]) / 2 + W * .04 : 1e9;
-    const u = Math.max(40, W / 8 | 0), m = W * 1.45 + u; while (z - a > m && lkFlat(cur, a, 2 * u)) a += u; while (z - a > m && lkFlat(cur, z - 2 * u, 2 * u)) z -= u; // le vide autour des cases ne coûte rien
-    for (const r of await see(lkPiece(W, [[cur, a, z - a]]), a)) { const c = r.py + r.patch.height / 2; if (c >= lo && c < hi && !got.some(x => lkOver(x, r) > .45)) got.push(r); } }
+  const t = lkFenetres(W, H);
+  const got = []; for (let i = 0; i < t.length; i++) { const J = i === t.length - 1 ? joint : null; let [a, z] = t[i]; if (!J && lkFlat(cur, a, z - a)) continue; const lo = i ? (t[i - 1][1] + a) / 2 - W * .04 : -1e9, hi = i < t.length - 1 ? (z + t[i + 1][0]) / 2 + W * .04 : 1e9;
+    const u = Math.max(40, W / 8 | 0), m = W * 1.45 + u; while (z - a > m && lkFlat(cur, a, 2 * u)) a += u; while (!J && z - a > m && lkFlat(cur, z - 2 * u, 2 * u)) z -= u; // le vide autour des cases ne coûte rien
+    const found = await see(lkPiece(W, J ? [[cur, a, z - a], [J.im, 0, J.b]] : [[cur, a, z - a]]), a, J ? z - a : 0), across = J ? found.filter(r => r.py < H - 3 && r.py + r.patch.height > H + 3) : [];
+    if (J) { const l = across.map((r, n) => ({ ...lkShift(r, -H), sid: J.up + ':' + n })); J.ok(l); J.fini = true; for (const r of l) seam.push({ ...lkShift(r, H), bord: 1 }); }
+    for (const r of found) { if (across.includes(r)) continue; const c = r.py + r.patch.height / 2; if (c >= lo && c < hi && !got.some(x => lkOver(x, r) > .45)) got.push(r); } }
+  for (const [l, s, d] of later) for (const r of await l) seam.push({ ...lkShift(r, s), bord: d });
   const old = await Promise.all(p.greffes.map(async b => { const m = await createImageBitmap(b.patch), r = { px: b.px, py: b.py, patch: { width: m.width, height: m.height } }; m.close(); return r; }));
   return [...got.filter(r => ![...seam, ...old].some(x => lkOver(x, r) > .2)), ...seam];
-} finally { cur.close(); } }
+} finally { cur.close(); if (joint) { joint.im.close(); if (!joint.fini) joint.ok([]); } } }
 // Page trop grande pour un seul dessin : rendue en tranches, recollées par l'app
 async function lkSlices(p) { const im = await createImageBitmap(p.blob), out = [], n = 3000; p.w = im.width; p.h = im.height; const q = await Promise.all(p.bubbles.map(b => createImageBitmap(b.patch)));
   for (let y = 0; y < p.h; y += n) { const cv = document.createElement('canvas'), h = Math.min(n, p.h - y), g = cv.getContext('2d'); cv.width = p.w; cv.height = h; g.fillStyle = '#fff'; g.fillRect(0, 0, p.w, h); g.translate(0, -y); g.drawImage(im, 0, y, p.w, h, 0, y, p.w, h);
@@ -97,7 +105,7 @@ window.lecteur = {
     p.raw = await build(order(o.mode === 'w' ? await lkRead(p, b, o) : lkMesure(p, await vision.call({ bitmap: b, serie: o.serie || 'x' }, [b])), p, H0), []);
     const n = p.raw.length + (p.greffes?.length || 0); if (!n) return { sig, n: 0, ms: performance.now() - t0, temps: p.temps };
     const k = ++lkN; LR.set(k, { p, o, sig }); while (LR.size > 60) LR.delete(LR.keys().next().value); return { sig, n, cle: k, lot: lkLot(lkMod(o)), ms: performance.now() - t0, temps: p.temps }; }); },
-  async traduireLot(o) { return lkTry(async () => { const l = o.cles.map(k => LR.get(k)); if (l.some(x => !x)) throw { kind: 'perdu', msg: 'Pages à relire.' }; await lkWait(); busy = true; lkVrai = conf.model; const t0 = performance.now(); vite = !!o.vite; lkRegles = !!o.regles;
+  async traduireLot(o) { return lkTry(async () => { const l = o.cles.map(k => LR.get(k)); if (l.some(x => !x)) throw { kind: 'perdu', msg: 'Pages à relire.' }; await lkWait(); busy = true; lkVrai = conf.model; window.bulleArret = new AbortController(); const t0 = performance.now(); vite = !!o.vite; lkRegles = !!o.regles;
     try { claudeOff = relay = null; if (liveCap !== conf.cap) { liveCap = conf.cap; live0 = spent; } budget = live0 + conf.cap; conf.model = o.modele ?? lkVrai; strict = !!conf.model; fresh = !!o.refaire; await engines();
       l.sort((a, b) => a.o.i - b.o.i); const c = l[0].p.ch, sig = l[0].sig; if (c.sfrSig !== sig) { c.sfr = new Map(); c.sfrSig = sig; } for (const x of l) { x.p.warn = ''; lkPut(c, x.p); }
       const go = async g => { const U = [], seen = new Set(); for (const [k, x] of g.entries()) for (const b of x.p.raw) { if (b.sid) { if (seen.has(b.sid) || (!fresh && c.sfr.has(b.sid))) continue; seen.add(b.sid); } U.push([b, k + 1]); }
@@ -105,10 +113,12 @@ window.lecteur = {
         for (const x of g) { const p = x.p; for (const b of p.raw) if (b.sid) b.fr = c.sfr.get(b.sid); p.bubbles = p.raw; delete p.raw; dropUnits(p); if (p.greffes?.length) p.bubbles = order([...p.bubbles, ...p.greffes], p, p.w * 1.45); delete p.greffes; p.engine = p.warn ? '' : conf.model; if (x.o.i === x.o.total) keepStory(c); } };
       try { await go(l); } catch (e) { if (!e?.split) throw e; for (const x of l) await go([x]); }
       return { ok: true, ms: performance.now() - t0, pages: l.length };
-    } catch (e) { for (const x of l) if (x.p.raw) x.p.ch.pages = x.p.ch.pages.filter(q => q !== x.p); if (e?.halt) throw { kind: claudeOff?.kind || 'autre', msg: claudeOff?.msg || e.message }; throw e; }
-    finally { busy = strict = fresh = false; budget = Infinity; conf.model = $('#eng').value = lkVrai; lkVrai = null; if (lkGarde) { lkGarde = false; await saveConf(); } } }); },
+    } catch (e) { for (const x of l) if (x.p.raw) x.p.ch.pages = x.p.ch.pages.filter(q => q !== x.p); if (window.bulleArret?.signal.aborted) throw { kind: 'interrompu', msg: 'Une page affichée passe devant.' }; if (e?.halt) throw { kind: claudeOff?.kind || 'autre', msg: claudeOff?.msg || e.message }; throw e; }
+    finally { window.bulleArret = null; busy = strict = fresh = false; budget = Infinity; conf.model = $('#eng').value = lkVrai; lkVrai = null; if (lkGarde) { lkGarde = false; await saveConf(); } } }); },
   async rendre(o) { return lkTry(async () => { const x = LR.get(o.cle); if (!x || x.p.raw) throw { kind: 'perdu', msg: 'Page à relire.' }; const { p, sig } = x, t0 = performance.now(); LR.delete(o.cle);
     const img = await lkImage(p), bulles = await lkPack(p); if (p !== LP) { p.blob = null; for (const q of p.bubbles) q.patch = null; } return { sig, n: p.bubbles.length, sure: !p.warn, fr: o.texte ? p.bubbles.map(q => [q.en, q.fr]) : undefined, ...img, bulles, ms: performance.now() - t0 }; }); },
+  // Laisse la place à une page affichée : la demande en cours est abandonnée, ses pages restent lues.
+  interrompre() { window.bulleArret?.abort(); return true; },
   oublier(l) { for (const k of l) LR.delete(k); return true; },
   // Une page d'un seul coup. Ne lève jamais d'exception : les erreurs reviennent en clair.
   async traduire(o) { const a = await this.lire(o); if (a.err || !a.n) return a; const b = await this.traduireLot({ cles: [a.cle], modele: o.modele, refaire: o.refaire, vite: o.vite }); if (b.err) { LR.delete(a.cle); return b; } return this.rendre({ cle: a.cle, texte: o.texte }); },

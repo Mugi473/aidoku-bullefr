@@ -52,6 +52,7 @@ struct DownloadsView: View {
             ForEach(Settings.downloadSettings, id: \.key) { setting in
                 SettingView(setting: setting)
             }
+            AutomaticDownloadsSection()
 
             if viewModel.downloadedManga.isEmpty && viewModel.isLoading {
                 Section {

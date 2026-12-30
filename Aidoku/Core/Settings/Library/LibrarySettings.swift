@@ -52,7 +52,7 @@ struct LibrarySettings: Sendable {
     let currentCategory = SettingsKey<String?>("Library.currentCategory")
     let defaultCategory = SettingsKey<String?>("Library.defaultCategory")
     let lockedCategories = SettingsKey<[String]>("Library.lockedCategories", default: [])
-    let showUncategorizedCategory = SettingsKey<Bool>("Library.showUncategorizedCategory", default: false)
+    let showUncategorizedCategory = SettingsKey<Bool>("Library.showUncategorizedCategory", default: true)
 
     let updateInterval = SettingsKey<String>("Library.updateInterval", default: "daily")
     let skipTitles = SettingsKey<[String]>("Library.skipTitles", default: ["hasUnread", "completed", "notStarted"])

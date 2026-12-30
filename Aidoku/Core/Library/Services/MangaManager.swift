@@ -302,7 +302,7 @@ extension MangaManager {
         let categories = await CoreDataManager.shared.container.performBackgroundTask { context in
             CoreDataManager.shared.getCategoryTitles(sorted: false, context: context)
         }
-        guard !categories.isEmpty else { return false }
+        // sans aucune catégorie, la fenêtre permet d'en créer une
         if
             let defaultCategory = AppSettings.library.defaultCategory.get(),
             defaultCategory == "none" || categories.contains(defaultCategory)
@@ -613,7 +613,7 @@ extension MangaManager {
                 let mangaId = manga.identifier
                 let mangaTitle = manga.title
 
-                let summary = await CoreDataManager.shared.container.performBackgroundTask { context -> NotificationManager.NewChaptersSummary? in
+                let (summary, chaptersToDownload) = await CoreDataManager.shared.container.performBackgroundTask { context -> (NotificationManager.NewChaptersSummary?, [AidokuRunner.Chapter]) in
                     guard
                         let libraryObject = CoreDataManager.shared.getLibraryManga(
                             mangaId: mangaId,
@@ -621,7 +621,7 @@ extension MangaManager {
                         ),
                         let mangaObject = libraryObject.manga
                     else {
-                        return nil
+                        return (nil, [])
                     }
 
                     // update details
@@ -630,7 +630,7 @@ extension MangaManager {
                     }
 
                     // update chapters
-                    guard let chapters = newManga.chapters, !chapters.isEmpty else { return nil }
+                    guard let chapters = newManga.chapters, !chapters.isEmpty else { return (nil, []) }
 
                     let newChapters = CoreDataManager.shared.setChapters(
                         chapters,
@@ -638,6 +638,7 @@ extension MangaManager {
                         context: context
                     )
                     var notifiableCount = 0
+                    var found: [AidokuRunner.Chapter] = []
                     if !newChapters.isEmpty {
                         // add manga updates
                         let scanlatorFilter = mangaObject.scanlatorFilter ?? []
@@ -652,6 +653,7 @@ extension MangaManager {
                                 context: context
                             )
                             notifiableCount += 1
+                            found.append(chapter.toNewChapter())
                         }
                         libraryObject.lastChapter = chapters.compactMap { $0.dateUploaded }.max()
                         libraryObject.lastUpdatedChapters = Date.now
@@ -665,13 +667,23 @@ extension MangaManager {
                         try? context.save()
                     }
 
-                    guard notifiableCount > 0 else { return nil }
+                    guard notifiableCount > 0 else { return (nil, []) }
+                    let categories = (libraryObject.categories?.allObjects as? [CategoryObject])?.compactMap { $0.title } ?? []
+                    // ordre de la source, du plus récent au plus ancien
+                    let order = Dictionary(chapters.enumerated().map { ($0.element.key, $0.offset) }) { first, _ in first }
+                    let wanted = AutomaticDownloads.wants(categories)
+                        ? found.sorted { order[$0.key] ?? .max < order[$1.key] ?? .max }
+                        : []
                     let title = mangaObject.title.isEmpty ? (mangaTitle ?? "") : mangaObject.title
-                    return NotificationManager.NewChaptersSummary(
+                    return (NotificationManager.NewChaptersSummary(
                         mangaIdentifier: mangaId,
                         mangaTitle: title,
                         chapterCount: notifiableCount
-                    )
+                    ), wanted)
+                }
+
+                if !chaptersToDownload.isEmpty {
+                    await AutomaticDownloads.newChapters(chaptersToDownload, of: newManga)
                 }
 
                 if notificationsEnabled, let summary {
@@ -1043,6 +1055,8 @@ extension MangaManager {
                 return nil
             }
         }
+
+        if result != nil { TachimangaImport.didMigrate(oldManga.identifier, to: newManga.identifier) }
 
         if copy && result != nil {
             // remove old item from library

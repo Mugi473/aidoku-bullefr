@@ -18,6 +18,7 @@ struct ChapterTableCell: View {
     var downloadProgress: Float?
     let displayMode: ChapterTitleDisplayMode
     var translationID: String?
+    var bookmarkID: ChapterIdentifier?
 
     var downloaded: Bool {
         downloadStatus == .finished
@@ -61,6 +62,9 @@ struct ChapterTableCell: View {
                 }
             }
             Spacer(minLength: 0)
+            if let bookmarkID {
+                ChapterBookmarkBadge(id: bookmarkID)
+            }
             if let translationID {
                 ChapterTranslationBadge(id: translationID)
             }

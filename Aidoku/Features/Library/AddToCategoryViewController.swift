@@ -48,6 +48,18 @@ class AddToCategoryViewController: BaseTableViewController {
             )
         }
 
+        if !multiselect {
+            let add = UIBarButtonItem(systemItem: .add, primaryAction: UIAction { [weak self] _ in
+                guard let self else { return }
+                CategoryPrompt.present(from: self) { [weak self] title in
+                    self?.selectedCategories = [title]
+                    self?.done()
+                }
+            })
+            add.accessibilityLabel = "Nouvelle catégorie"
+            navigationItem.rightBarButtonItem = add
+        }
+
         tableView.dataSource = dataSource
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "UITableViewCell")
 

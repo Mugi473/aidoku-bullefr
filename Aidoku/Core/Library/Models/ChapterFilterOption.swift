@@ -25,6 +25,9 @@ struct ChapterFilterOption: Hashable {
         if locked {
             result.append(.init(type: .locked, exclude: flags & ChapterFlagMask.lockedFilterExcluded != 0))
         }
+        if flags & ChapterFlagMask.bookmarkFilterEnabled != 0 {
+            result.append(.init(type: .bookmarked, exclude: flags & ChapterFlagMask.bookmarkFilterExcluded != 0))
+        }
         return result
     }
 }
@@ -33,12 +36,14 @@ enum ChapterFilterMethod: CaseIterable, Hashable {
     case downloaded
     case unread
     case locked
+    case bookmarked
 
     var stringValue: String {
         switch self {
             case .downloaded: NSLocalizedString("DOWNLOADED")
             case .unread: NSLocalizedString("UNREAD")
             case .locked: NSLocalizedString("LOCKED")
+            case .bookmarked: "Marque-page"
         }
     }
 }

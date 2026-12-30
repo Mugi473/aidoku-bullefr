@@ -139,6 +139,15 @@ class LibraryViewModel {
         }
     }
 
+    /// Nombre de séries par onglet, sans tenir compte des filtres.
+    struct CategoryCounts: Equatable {
+        var all = 0
+        var uncategorized = 0
+        var byTitle: [String: Int] = [:]
+    }
+    private(set) var categoryCounts: CategoryCounts?
+    var onCounts: (() -> Void)?
+
     var categories: [String] = []
     var filterGroups: [FilterGroup] = []
     lazy var currentCategory: String? = AppSettings.library.currentCategory.get() {
@@ -212,7 +221,27 @@ extension LibraryViewModel {
                 // refresh filter group in case filters changed
                 await loadLibrary()
             }
+            await countCategories()
         }
+    }
+
+    private func countCategories() async {
+        guard !categories.isEmpty || !filterGroups.isEmpty else { return }
+        let counts = await CoreDataManager.shared.container.performBackgroundTask { @Sendable context in
+            func count(_ format: String, _ arguments: Any...) -> Int {
+                let request = LibraryMangaObject.fetchRequest()
+                request.predicate = NSPredicate(format: format, argumentArray: arguments)
+                return (try? context.count(for: request)) ?? 0
+            }
+            var counts = CategoryCounts(all: count("manga != nil"), uncategorized: count("manga != nil AND categories.@count == 0"))
+            for title in CoreDataManager.shared.getCategoryTitles(context: context) {
+                counts.byTitle[title] = count("manga != nil AND ANY categories.title == %@", title)
+            }
+            return counts
+        }
+        guard counts != categoryCounts else { return }
+        categoryCounts = counts
+        onCounts?()
     }
 
     // swiftlint:disable:next cyclomatic_complexity
@@ -364,6 +393,7 @@ extension LibraryViewModel {
         }
 
         guard success else { return }
+        await countCategories()
 
         self.pinnedManga = pinnedManga
         self.manga = manga

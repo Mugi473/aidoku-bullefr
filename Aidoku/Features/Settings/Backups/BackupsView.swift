@@ -19,6 +19,7 @@ struct BackupsView: View {
     @State private var showImportSheet = false
     @State private var showAutoBackupsSheet = false
     @State private var showImportFailAlert = false
+    @State private var showTachimanga = false
 
     @EnvironmentObject private var path: NavigationCoordinator
 
@@ -34,6 +35,13 @@ struct BackupsView: View {
 
     var body: some View {
         let list = List {
+            Section {
+                Button { showTachimanga = true } label: {
+                    Label("Importer depuis Tachimanga", systemImage: "books.vertical")
+                }
+            } footer: {
+                Text("Titres, catégories et chapitres lus d'une sauvegarde « .tmb ».")
+            }
             Section {
                 ForEach(backupUrls, id: \.self) { url in
                     let backup = backups[url]
@@ -80,6 +88,7 @@ struct BackupsView: View {
             )
             .ignoresSafeArea()
         }
+        .sheet(isPresented: $showTachimanga) { TachimangaImportView() }
         .sheet(isPresented: $showAutoBackupsSheet) {
             AutomaticBackupsView()
                 .navigationTransitionZoom(sourceID: SheetID.autoBackup, in: transitionNamespace)
@@ -143,6 +152,11 @@ struct BackupsView: View {
                 showImportSheet = true
             } label: {
                 Label(NSLocalizedString("IMPORT_BACKUP"), systemImage: "square.and.arrow.down")
+            }
+            Button {
+                showTachimanga = true
+            } label: {
+                Label("Importer depuis Tachimanga", systemImage: "books.vertical")
             }
         } label: {
             Image(systemName: "plus")

@@ -13,6 +13,7 @@ import Foundation
 // dwnld filter:  0b0000000000110000
 // unread filter: 0b0000000011000000
 // locked filter: 0b0000001100000000
+// bookmarks:     0b0000110000000000
 struct ChapterFlagMask {
     static let sortAscending: Int = 1
     static let sortMethod: Int = 0b1110
@@ -22,4 +23,6 @@ struct ChapterFlagMask {
     static let unreadFilterExcluded: Int = 1 << 7
     static let lockedFilterEnabled: Int = 1 << 8
     static let lockedFilterExcluded: Int = 1 << 9
+    static let bookmarkFilterEnabled: Int = 1 << 10
+    static let bookmarkFilterExcluded: Int = 1 << 11
 }

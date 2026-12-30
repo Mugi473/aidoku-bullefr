@@ -42,6 +42,9 @@ enum DeviceTranslators {
     static let appleID = "apple"
     static let appleIntelligenceID = "apple-ia"
 
+    /// Moteur hors ligne, outils d'Apple et modèles téléchargés.
+    static func isOnDevice(_ id: String) -> Bool { id.isEmpty || id == appleID || id == appleIntelligenceID || id.hasPrefix("ia:") }
+
     /// Consignes données à l'IA d'Apple. Modifiables dans les réglages.
     static let guidelinesKey = "Yomibulle.consignesIA"
     static let usualGuidelines = """
@@ -185,10 +188,10 @@ enum DeviceTranslators {
         appleSession = nil
         var sessions: [TranslationSession] = []
         if #available(iOS 26.4, *) {
-            // la version soignée s'appuie sur Apple Intelligence quand elle est là
+            // la version soignée s'appuie sur Apple Intelligence : 25 fois plus lente sur iPad, et l'IA d'Apple fait mieux
             sessions = [
-                .init(installedSource: english, target: french, preferredStrategy: .highFidelity),
-                .init(installedSource: english, target: french, preferredStrategy: .lowLatency)
+                .init(installedSource: english, target: french, preferredStrategy: .lowLatency),
+                .init(installedSource: english, target: french, preferredStrategy: .highFidelity)
             ]
         } else {
             sessions = [.init(installedSource: english, target: french)]

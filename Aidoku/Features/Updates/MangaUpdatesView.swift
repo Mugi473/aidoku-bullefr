@@ -35,11 +35,20 @@ struct MangaUpdatesView: View {
     @State private var hasNoUpdates = false
     @State private var loadingTask: Task<(), Never>?
 
+    /// Une série dans un jour : la même série peut figurer dans plusieurs jours.
+    struct Choice: Hashable {
+        let day: Int
+        let mangaId: MangaIdentifier
+    }
+    @State private var editMode = EditMode.inactive
+    @State private var selection = Set<Choice>()
+    @State private var confirmsErase = false
+
     @EnvironmentObject private var path: NavigationCoordinator
 
     var body: some View {
         Group {
-            List {
+            List(selection: $selection) {
                 listItemsWithSections
 
                 if !reachedEnd {
@@ -70,7 +79,33 @@ struct MangaUpdatesView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .navigationTitle(NSLocalizedString("MANGA_UPDATES"))
+        .navigationTitle(editMode == .active && !selection.isEmpty ? "\(selection.count) choisies" : NSLocalizedString("MANGA_UPDATES"))
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                if editMode == .active {
+                    DoneButton { stopSelecting() }
+                } else {
+                    Menu {
+                        Button("Sélectionner", systemImage: "checkmark.circle") { withAnimation { editMode = .active } }
+                        Button("Tout effacer", systemImage: "trash", role: .destructive) { confirmsErase = true }
+                    } label: {
+                        MoreIcon()
+                    }
+                    .disabled(entries.isEmpty)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) { if editMode == .active { selectionBar } }
+        .confirmationDialogOrAlert(
+            "Effacer toutes les mises à jour ?",
+            isPresented: $confirmsErase,
+            actions: {
+                Button(NSLocalizedString("CANCEL"), role: .cancel) {}
+                Button("Tout effacer", role: .destructive) { eraseAll() }
+            },
+            message: { Text("Seule la liste est vidée : les séries et les chapitres restent.") }
+        )
+        .environment(\.editMode, $editMode)
         .onReceive(NotificationCenter.default.publisher(for: .mangaUpdatesViewed)) { notification in
             guard let objects = notification.object as? [MangaUpdateItem] else { return }
 
@@ -103,7 +138,16 @@ struct MangaUpdatesView: View {
                             MangaUpdateItemView(updates: updates)
                         }
                         .offsetListSeparator()
-                        .id(item.mangaId)
+                        .id(Choice(day: entry.day, mangaId: item.mangaId))
+                        .tag(Choice(day: entry.day, mangaId: item.mangaId))
+                        .swipeActions(edge: .leading) {
+                            Button {
+                                markRead([Choice(day: entry.day, mangaId: item.mangaId)])
+                            } label: {
+                                Label("Lu", systemImage: "checkmark.circle")
+                            }
+                            .tint(.blue)
+                        }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
                                 removeUpdateItem(item: item, day: entry.day)
@@ -219,10 +263,90 @@ extension MangaUpdatesView {
         }
     }
 
+    private var selectionBar: some View {
+        HStack {
+            Button(selection.count == allChoices.count ? "Tout désélectionner" : "Tout sélectionner") {
+                selection = selection.count == allChoices.count ? [] : allChoices
+            }
+            Spacer()
+            Button("Lu", systemImage: "checkmark.circle") {
+                markRead(selection)
+                stopSelecting()
+            }
+            .disabled(selection.isEmpty)
+            Button("Effacer", systemImage: "trash", role: .destructive) {
+                remove(selection)
+                stopSelecting()
+            }
+            .disabled(selection.isEmpty)
+            .padding(.leading, 12)
+        }
+        .labelStyle(.iconOnly)
+        .font(.body)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(.bar)
+    }
+
+    private var allChoices: Set<Choice> {
+        Set(entries.flatMap { entry in entry.items.map { Choice(day: entry.day, mangaId: $0.mangaId) } })
+    }
+
+    private func stopSelecting() {
+        withAnimation { editMode = .inactive }
+        selection = []
+    }
+
+    private func items(_ choices: Set<Choice>) -> [Item] {
+        entries.flatMap { entry in entry.items.filter { choices.contains(Choice(day: entry.day, mangaId: $0.mangaId)) } }
+    }
+
+    private func remove(_ choices: Set<Choice>) {
+        for choice in choices {
+            guard let item = entries.first(where: { $0.day == choice.day })?.items.first(where: { $0.mangaId == choice.mangaId }) else { continue }
+            removeUpdateItem(item: item, day: choice.day)
+        }
+    }
+
+    /// Les chapitres annoncés passent en « lu ».
+    private func markRead(_ choices: Set<Choice>) {
+        let items = items(choices)
+        for section in entries.indices {
+            for index in entries[section].items.indices where choices.contains(Choice(day: entries[section].day, mangaId: entries[section].items[index].mangaId)) {
+                for update in entries[section].items[index].updates.indices { entries[section].items[index].updates[update].viewed = true }
+            }
+        }
+        Task {
+            for item in items {
+                await HistoryManager.shared.addHistory(mangaId: item.mangaId, chapters: item.updates.compactMap { $0.chapter?.toNew() })
+                if let manga = item.updates.first?.manga { await MangaUpdateManager.shared.viewAllUpdates(of: manga) }
+            }
+        }
+    }
+
+    private func eraseAll() {
+        loadingTask?.cancel()
+        withAnimation {
+            entries = []
+            hasNoUpdates = true
+            reachedEnd = true
+            loadingMore = false
+        }
+        Task {
+            await CoreDataManager.shared.container.performBackgroundTask { context in
+                CoreDataManager.shared.clearUpdates(context: context)
+                try? context.save()
+            }
+        }
+    }
+
     private func removeUpdateItem(item: Item, day: Int) {
         let updates = item.updates.map {
             $0.chapterIdentifier
         }
+
+        // la suite de la liste se rapproche d'autant
+        offset = max(0, offset - updates.count)
 
         var newEntries = entries
         if let sectionIndex = newEntries.firstIndex(where: { $0.day == day }) {

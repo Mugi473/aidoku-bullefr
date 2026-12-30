@@ -335,6 +335,8 @@ enum SelfTest {
         await pause(1.5)
         photo("5-gemma")
         save()
+        await separateTranslator(done)
+        save()
 
         // 5. PC coupé : le lecteur doit le dire, puis continuer hors ligne
         let flag = documents.appendingPathComponent("couper-le-pc")
@@ -369,6 +371,8 @@ enum SelfTest {
         await cover()
         save()
         await cloud()
+        save()
+        await library()
     }
 
     /// Modèle téléchargé, choisi, utilisé puis désinstallé ; et état des outils d'Apple.
@@ -507,6 +511,199 @@ enum SelfTest {
         await pause(2)
         photo("9c-reglages-nuage")
         host?.dismiss(animated: false)
+    }
+
+    /// Lecture hors ligne pendant que le PC prépare un autre chapitre, puis pages gardées après un changement de réglage.
+    private static func separateTranslator(_ done: (Int) -> Bool) async {
+        guard let (manga, chapter) = await find("Webtoon") else { return }
+        let center = TranslationCenter.shared, engine = TranslationEngine.shared, translator = ChapterTranslator.shared
+        let computer = engine.selected, id = ChapterTranslator.id(manga, chapter)
+        guard computer.hasPrefix("pc:"), (try? await engine.select("")) == true else { return }
+        await center.store.removeAll()
+        translator.forgetAll()
+        UserDefaults.standard.set(computer, forKey: TranslationRelay.aheadKey)
+        TranslationRelay.didChooseAhead(computer)
+        center.settingsDidChange()
+        translator.add(manga, [chapter])
+        var isFromComputer = false
+        let isReady = await wait(150) {
+            isFromComputer = isFromComputer || center.lastTexts.contains { $0.last?.contains("Pour de vrai") == true }
+            return translator.finished[id] != nil
+        }
+        let isLive = await wait(60) { done(0) }
+        result["avance-separee"] = isReady && isFromComputer && isLive
+        result["avance-separee-detail"] = [isReady, isFromComputer, isLive]
+        // retour au même traducteur : les pages faites par le PC ne sont pas refaites
+        let files = translator.finished[id]
+        translator.forgetAll()
+        UserDefaults.standard.set(TranslationRelay.sameAsReading, forKey: TranslationRelay.aheadKey)
+        center.settingsDidChange()
+        translator.add(manga, [chapter])
+        _ = await wait(60) { translator.finished[id] != nil }
+        result["avance-gardee"] = files != nil && translator.finished[id] == files
+        _ = try? await engine.select(computer)
+        await center.store.removeAll()
+        translator.forgetAll()
+        center.settingsDidChange()
+        _ = await wait(60) { done(0) }
+    }
+
+    /// Catégories, marque-pages, mises à jour, téléchargements et import de Tachimanga.
+    private static func library() async {
+        guard let (essai, chapter) = await find("Essai") else { return }
+        window?.rootViewController?.dismiss(animated: false)
+        await pause(1)
+        let data = CoreDataManager.shared
+        let isCreated = await CategoryPrompt.create("À lire")
+        let isKnown = await CategoryPrompt.create("À lire")
+        await MangaManager.shared.addToLibrary(manga: essai, chapters: await LocalFileDataManager.shared.fetchChapters(mangaId: essai.key))
+        await MangaManager.shared.setCategories(mangaId: essai.identifier, categories: ["À lire"])
+        result["categories"] = isCreated && isKnown && !(await CategoryPrompt.create("none"))
+        let host = UIApplication.shared.appDelegate?.topViewController
+        host?.present(UINavigationController(rootViewController: CategorySelectViewController(manga: essai)), animated: false)
+        await pause(1.5)
+        photo("b1-choix-categorie")
+        host?.dismiss(animated: false)
+
+        // marque-page, et suite à télécharger
+        let id = ChapterIdentifier(sourceKey: essai.sourceKey, mangaKey: essai.key, chapterKey: chapter.key)
+        ChapterBookmarks.shared.set([id], true)
+        let marks = { (date: Double, removed: Bool) in
+            ChapterBookmarks.Entry(source: "s", manga: "m", chapter: "c", date: Date(timeIntervalSince1970: date), isRemoved: removed)
+        }
+        let merged = ChapterBookmarks.merge([marks(1, false).key: marks(1, false)], [marks(5, true), marks(3, false)])
+        result["marque-pages"] = ChapterBookmarks.shared.contains(id) && merged.values.first == marks(5, true)
+        let list = (1...20).reversed().map { AidokuRunner.Chapter(key: "\($0)", chapterNumber: Float($0), locked: $0 == 7) }
+        result["telechargements"] = AutomaticDownloads.following(list[15], in: list, count: 3).map(\.key) == ["6", "8", "9"]
+            && AutomaticDownloads.pick(list).map(\.key) == (11...20).map(String.init)
+        open(essai)
+        await pause(3)
+        photo("b2-marque-page")
+
+        // mises à jour
+        await data.container.performBackgroundTask { context in
+            for object in data.getChapters(mangaId: essai.identifier, context: context) {
+                data.createMangaUpdate(mangaId: essai.identifier, chapterObject: object, context: context)
+            }
+            try? context.save()
+        }
+        let updates = UINavigationController(rootViewController: UIHostingController(
+            rootView: MangaUpdatesView().environmentObject(NavigationCoordinator(rootViewController: host))
+        ))
+        host?.present(updates, animated: false)
+        await pause(2.5)
+        photo("b3-mises-a-jour")
+        result["mises-a-jour"] = await data.container.performBackgroundTask { context in
+            let count = data.getUpdates(context: context).count
+            data.clearUpdates(context: context)
+            try? context.save()
+            return count > 0 && data.getUpdates(context: context).isEmpty
+        }
+        host?.dismiss(animated: false)
+        host?.present(form(AutomaticDownloadsPreview()), animated: false)
+        await pause(1.5)
+        photo("b4-telechargements")
+        host?.dismiss(animated: false)
+        await pause(1)
+        save()
+        await tachimanga(relinkedTo: essai, host: host)
+    }
+
+    private struct AutomaticDownloadsPreview: View {
+        var body: some View {
+            List { AutomaticDownloadsSection() }
+                .onAppear { AppSettings.downloads.newChapters.set(true) }
+                .navigationTitle("Téléchargements")
+        }
+    }
+
+    private static func tachimanga(relinkedTo essai: AidokuRunner.Manga, host: UIViewController?) async {
+        let data = CoreDataManager.shared
+        let backup: TachimangaBackup
+        do {
+            backup = try TachimangaBackup.load(from: documents.appendingPathComponent("essai.tmb"))
+        } catch {
+            result["import-erreur"] = "\(error)"
+            return
+        }
+        let light = backup.titles.first { $0.title == "Le Phare de minuit" }
+        result["import-lu"] = backup.titles.count == 3 && backup.categories.map(\.name) == ["mag an", "Manga"] && backup.uncategorized == 1
+            && backup.read == 15 && backup.started == 3 && backup.sources == 3 && light?.mode == "webtoon"
+            && light?.chapters.first?.number == 12 && light?.chapters.last?.name == nil && light?.chapters.first?.name != nil
+        host?.present(UIHostingController(rootView: TachimangaImportView(preview: backup)), animated: false)
+        await pause(2.5)
+        photo("b5-import")
+        host?.dismiss(animated: false)
+        await pause(1)
+
+        let chosen = backup.keeping(["Manga": "Manga", "mag an": "Manga VF"], uncategorized: true, progress: true, modes: true)
+        guard let light else { return }
+        func state() async -> (titles: Int, read: Int, page: Int, categories: [String]) {
+            await data.container.performBackgroundTask { context in
+                let all = data.getLibraryManga(context: context).filter { $0.manga?.sourceId.hasPrefix(TachimangaBackup.prefix) == true }
+                let history = data.getHistoryForManga(mangaId: light.identifier, context: context)
+                return (
+                    all.count, history.filter(\.completed).count, history.filter { !$0.completed }.map { Int($0.progress) }.first ?? 0,
+                    data.getCategories(mangaId: light.identifier, context: context).compactMap(\.title)
+                )
+            }
+        }
+        let first = try? await TachimangaImport.run(chosen) { _ in }
+        let after = await state()
+        result["import"] = first == .init(added: 3, updated: 0) && after == (3, 5, 7, ["Manga"])
+            && ChapterBookmarks.shared.contains(.init(sourceKey: light.source, mangaKey: light.key, chapterKey: "/m/1/3"))
+        result["import-detail"] = "\(String(describing: first)) \(after)"
+        let second = try? await TachimangaImport.run(chosen) { _ in }
+        result["import-double"] = second == .init(added: 0, updated: 3) && (await state()) == (3, 5, 7, ["Manga"])
+        await pause(2)
+        photo("b6-bibliotheque")
+        if let bar = window?.rootViewController as? UITabBarController { bar.selectedIndex = 0 }
+        await pause(2)
+        photo("b7-onglets")
+        result["onglets"] = tabs(in: window)
+        if let manga = await TachimangaImport.waiting().first(where: { $0.title == light.title }) {
+            let path = NavigationCoordinator(rootViewController: host)
+            host?.present(UINavigationController(rootViewController: MangaViewController(manga: manga, parent: host)), animated: false)
+            _ = path
+            await pause(3)
+            photo("b8-sans-source")
+            host?.dismiss(animated: false)
+        }
+
+        // un import fait ailleurs arrive ici, sans remettre deux fois la même chose
+        await TachimangaImport.share(chosen)
+        let folder = documents.appendingPathComponent("Nuage/Yomibulle", isDirectory: true)
+        let mine = folder.appendingPathComponent("tachimanga-\(CloudSync.device).json")
+        result["import-partage"] = mine.exists
+        await MangaManager.shared.removeFromLibrary(mangaId: light.identifier)
+        try? FileManager.default.moveItem(at: mine, to: folder.appendingPathComponent("tachimanga-autre.json"))
+        try? await TachimangaImport.receive()
+        let received = await state()
+        result["import-recu"] = received.titles == 3 && received.read == 5
+        await MangaManager.shared.removeFromLibrary(mangaId: light.identifier)
+        try? await TachimangaImport.receive()
+        result["import-recu"] = result["import-recu"] as? Bool == true && (await state()).titles == 2
+
+        // relié à une vraie série : une nouvelle sauvegarde ne le remet pas
+        _ = try? await TachimangaImport.run(chosen) { _ in }
+        if let manga = await TachimangaImport.waiting().first(where: { $0.title == light.title }) {
+            await MangaManager.shared.migrate(copy: false, fromSeries: [manga], toSeries: [manga.identifier: essai])
+        }
+        let relinked = await state()
+        let third = try? await TachimangaImport.run(chosen) { _ in }
+        result["import-relie"] = relinked.titles == 2 && third == .init(added: 0, updated: 3) && (await state()).titles == 2
+        result["import-relie-detail"] = "\(relinked) \(String(describing: third))"
+    }
+
+    /// Onglets visibles, avec leur nombre de séries.
+    private static func tabs(in view: UIView?) -> Bool {
+        guard let view else { return false }
+        if let header = view as? LibraryCategorySelectionHeader, !header.isHidden, header.window != nil {
+            result["onglets-detail"] = header.options.map { section in zip(section.options, section.counts).map { "\($0) \($1 ?? -1)" } }
+            let titles = header.options.flatMap(\.options)
+            return titles.contains("Par défaut") && titles.contains("Manga VF") && header.options.first?.counts.first ?? nil ?? 0 >= 4
+        }
+        return view.subviews.contains { tabs(in: $0) }
     }
 
     private static func form(_ view: some View) -> UIViewController { UIHostingController(rootView: NavigationStack { view }) }

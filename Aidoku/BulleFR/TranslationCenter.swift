@@ -178,6 +178,7 @@ final class TranslationCenter {
         pages.removeAll { keys.contains($0.key) }
         TranslationEngine.shared.forget(Array(keys))
         queue.append(contentsOf: moved.map(\.job))
+        start()
     }
 
     /// La page affichée passe devant une longue demande faite pour l'avance.

@@ -682,6 +682,7 @@ extension LibraryViewController {
     func openCalendar() {
         let path = NavigationCoordinator(rootViewController: self)
         let viewController = UIHostingController(rootView: ReleaseCalendarView().environmentObject(path))
+        viewController.title = ReleaseCalendarView.title
         viewController.navigationItem.largeTitleDisplayMode = .never
         navigationController?.pushViewController(viewController, animated: true)
     }

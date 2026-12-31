@@ -71,6 +71,8 @@ struct ReleaseRhythm: Equatable {
 }
 
 struct ReleaseCalendarView: View {
+    static let title = "Calendrier"
+
     struct Release: Identifiable {
         let manga: AidokuRunner.Manga
         var chapters: [String]
@@ -111,11 +113,11 @@ struct ReleaseCalendarView: View {
                     Text(isLoaded ? "Aucun chapitre ce jour-là." : "Chargement…").foregroundStyle(.secondary)
                 }
                 ForEach(list) { release in
-                    NavigationLink { MangaView(manga: release.manga, path: path) } label: { row(release) }
+                    NavigationLink { AnyView(MangaView(manga: release.manga, path: path)) } label: { row(release) }
                 }
             }
         }
-        .navigationTitle("Calendrier des sorties")
+        .navigationTitle(Self.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             Button("Aujourd'hui") {

@@ -222,7 +222,7 @@ enum YomibulleBar {
         guard
             !(controller is MangaViewController), !(controller is LibraryViewController),
             // le titre a besoin de la place sur iPhone
-            controller.title != LibraryRefreshView.title,
+            controller.title != LibraryRefreshView.title, controller.title != ReleaseCalendarView.title,
             !isInstalled(in: controller.navigationItem)
         else { return }
         controller.navigationItem.leftItemsSupplementBackButton = true

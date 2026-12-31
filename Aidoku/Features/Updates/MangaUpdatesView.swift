@@ -83,7 +83,7 @@ struct MangaUpdatesView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 if editMode != .active {
-                    NavigationLink { ReleaseCalendarView().environmentObject(path) } label: { Image(systemName: "calendar") }
+                    NavigationLink { AnyView(ReleaseCalendarView().environmentObject(path)) } label: { Image(systemName: "calendar") }
                         .accessibilityLabel("Calendrier des sorties")
                 }
             }

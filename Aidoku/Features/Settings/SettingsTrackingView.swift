@@ -192,35 +192,7 @@ struct SettingsTrackingView: View {
         } message: {
             Text(NSLocalizedString("TRACKER_LOGOUT_INFO"))
         }
-        .alert(passwordTracker?.name ?? "", isPresented: Binding { passwordTracker != nil } set: { if !$0 { passwordTracker = nil } }) {
-            TextField("Nom d'utilisateur", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("Mot de passe", text: $password)
-            Button(NSLocalizedString("CANCEL"), role: .cancel) { password = "" }
-            Button("Se connecter") { signIn() }
-        } message: {
-            Text("Le mot de passe sert une seule fois et n'est pas gardé dans l'app.")
-        }
-        .alert("Connexion impossible", isPresented: Binding { loginProblem != nil } set: { if !$0 { loginProblem = nil } }) {
-            Button(NSLocalizedString("OK"), role: .cancel) {}
-        } message: {
-            Text(loginProblem ?? "")
-        }
-        .alert("Identifiant Comick", isPresented: $asksComickApp) {
-            TextField("Client ID", text: $comickApp).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button(NSLocalizedString("CANCEL"), role: .cancel) {}
-            Button("Ouvrir le site") {
-                UIPasteboard.general.string = ComickTracker.callback
-                openURL(ComickTracker.registration)
-            }
-            Button("Continuer") {
-                let value = comickApp.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !value.isEmpty else { return }
-                UserDefaults.standard.set(value, forKey: ComickTracker.clientKey)
-                Task { await login(to: TrackerManager.comick) }
-            }
-        } message: {
-            Text("Comick demande un identifiant par app. Sur son site, crée une app publique avec l'adresse de retour \(ComickTracker.callback) (copiée quand tu ouvres le site), puis colle ici le Client ID.")
-        }
+        .background { connection }
         .onReceive(NotificationCenter.default.publisher(for: .updateSourceList)) { _ in
             Task {
                 await loadEnhancedTrackerSources()
@@ -340,6 +312,42 @@ extension SettingsTrackingView {
                 }
             }
         }
+    }
+
+    /// À part du reste : tout empiler sur la liste ralentit beaucoup sa première ouverture.
+    private var connection: AnyView {
+        AnyView(
+            Color.clear
+                .alert(passwordTracker?.name ?? "", isPresented: Binding { passwordTracker != nil } set: { if !$0 { passwordTracker = nil } }) {
+                    TextField("Nom d'utilisateur", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    SecureField("Mot de passe", text: $password)
+                    Button(NSLocalizedString("CANCEL"), role: .cancel) { password = "" }
+                    Button("Se connecter") { signIn() }
+                } message: {
+                    Text("Le mot de passe sert une seule fois et n'est pas gardé dans l'app.")
+                }
+                .alert("Connexion impossible", isPresented: Binding { loginProblem != nil } set: { if !$0 { loginProblem = nil } }) {
+                    Button(NSLocalizedString("OK"), role: .cancel) {}
+                } message: {
+                    Text(loginProblem ?? "")
+                }
+                .alert("Identifiant Comick", isPresented: $asksComickApp) {
+                    TextField("Client ID", text: $comickApp).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button(NSLocalizedString("CANCEL"), role: .cancel) {}
+                    Button("Ouvrir le site") {
+                        UIPasteboard.general.string = ComickTracker.callback
+                        openURL(ComickTracker.registration)
+                    }
+                    Button("Continuer") {
+                        let value = comickApp.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !value.isEmpty else { return }
+                        UserDefaults.standard.set(value, forKey: ComickTracker.clientKey)
+                        Task { await login(to: TrackerManager.comick) }
+                    }
+                } message: {
+                    Text("Comick demande un identifiant par app. Sur son site, crée une app publique avec l'adresse de retour \(ComickTracker.callback) (copiée quand tu ouvres le site), puis colle ici le Client ID.")
+                }
+        )
     }
 
     private func signIn() {

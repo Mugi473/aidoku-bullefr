@@ -192,7 +192,7 @@ struct YomibullePage: View {
             case "Yomibulle.confort.page": ReaderComfortView()
             case "Yomibulle.barre.page": ReaderBarSettingsView()
             case "Yomibulle.icloud": CloudSettingsView(showsOriginal: true)
-            case "Yomibulle.stockage": StorageView().environmentObject(path)
+            case "Yomibulle.stockage": AnyView(StorageView().environmentObject(path))
             default: EmptyView()
         }
     }

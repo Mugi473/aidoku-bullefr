@@ -94,6 +94,21 @@ enum SelfTest {
         return pixels.filter { $0 > 14 }.count > 200
     }
 
+    /// Toutes les vues de la fenêtre, avec leur place et leur opacité.
+    private static func dump(_ name: String) {
+        guard let window else { return }
+        var lines: [String] = []
+        func visit(_ view: UIView, _ depth: Int) {
+            guard depth < 40, lines.count < 900 else { return }
+            let layer = view.layer
+            lines.append(String(repeating: " ", count: depth) + "\(type(of: view)) \(view.frame) a\(view.alpha)\(view.isHidden ? " CACHE" : "")"
+                + "\(layer.animationKeys().map { " anim\($0)" } ?? "")\(layer.speed == 1 ? "" : " vitesse\(layer.speed)")\(layer.contents == nil ? "" : " image")")
+            view.subviews.forEach { visit($0, depth + 1) }
+        }
+        visit(window, 0)
+        result["vues-\(name)"] = lines
+    }
+
     /// Ouvre le calendrier, regarde s'il s'affiche, et revient.
     private static func checkCalendar(_ step: String) async {
         guard isQuick, let host = window?.rootViewController as? TabBarController, host.presentedViewController == nil else { return }
@@ -125,6 +140,7 @@ enum SelfTest {
             navigation.pushViewController(make(), animated: animated)
             await pause(2.5)
             found[name] = isDrawn()
+            photo("v-\(name.replacingOccurrences(of: " ", with: "-"))")
             navigation.popToRootViewController(animated: false)
         }
         let path = NavigationCoordinator(rootViewController: library)
@@ -1091,9 +1107,21 @@ enum SelfTest {
             return controller as? T ?? controller.children.lazy.compactMap { find(type, in: $0) }.first
         }
         if let library = find(LibraryViewController.self, in: host) {
+            // un écran quelconque d'abord : est-ce le calendrier, ou la première ouverture qui reste vide ?
+            result["pile-avant"] = library.navigationController?.viewControllers.map { "\(type(of: $0))" } ?? []
+            if let navigation = library.navigationController {
+                navigation.pushViewController(
+                    UIHostingController(rootView: List { ForEach(0..<20, id: \.self) { Text("Ligne \($0)") } }.navigationTitle("Temoin")), animated: true
+                )
+                await pause(3)
+                let isWitnessDrawn = isDrawn()
+                result["calendrier-temoin"] = isWitnessDrawn ? "visible" : "vide"
+                photo("f0-temoin")
+                if !isWitnessDrawn { dump("temoin") }
+                navigation.popToRootViewController(animated: false)
+                await pause(0.7)
+            }
             let start = Date()
-            sample()
-            await pause(2.5)
             library.openCalendar()
             result["calendrier-ouverture"] = Date().timeIntervalSince(start)
             await pause(2.5)
@@ -1105,6 +1133,7 @@ enum SelfTest {
             let isCalendarDrawn = isDrawn()
             result["calendrier-visible"] = isCalendarDrawn
             if !isCalendarDrawn {
+                dump("calendrier")
                 sample()
                 await pause(10)
             }

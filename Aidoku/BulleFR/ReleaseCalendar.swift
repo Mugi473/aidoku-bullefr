@@ -73,21 +73,35 @@ struct ReleaseRhythm: Equatable {
 struct ReleaseCalendarView: View {
     static let title = "Calendrier"
 
-    struct Release: Identifiable {
+    /// Une classe : SwiftUI compare une simple référence, au lieu d'analyser toute la fiche de la série à la première ouverture.
+    final class Release: Identifiable, @unchecked Sendable {
         let manga: AidokuRunner.Manga
-        var chapters: [String]
+        let chapters: [String]
         /// Rythme, pour un chapitre pas encore sorti.
-        var rhythm: ReleaseRhythm?
+        let rhythm: ReleaseRhythm?
+
+        init(manga: AidokuRunner.Manga, chapters: [String], rhythm: ReleaseRhythm? = nil) {
+            self.manga = manga
+            self.chapters = chapters
+            self.rhythm = rhythm
+        }
+
         var id: String { "\(manga.identifier)\(rhythm == nil ? "" : "?")" }
     }
 
+    @MainActor
+    private final class Model: ObservableObject {
+        @Published var releases: [Date: [Release]] = [:]
+        @Published var isLoaded = false
+    }
+
+    @StateObject private var model = Model()
     @State private var month = Date()
     @State private var day = Calendar.current.startOfDay(for: Date())
-    @State private var releases: [Date: [Release]] = [:]
-    @State private var isLoaded = false
     @EnvironmentObject private var path: NavigationCoordinator
 
     private var calendar: Calendar { .current }
+    private var releases: [Date: [Release]] { model.releases }
 
     var body: some View {
         List {
@@ -110,7 +124,7 @@ struct ReleaseCalendarView: View {
             Section(day.formatted(.dateTime.weekday(.wide).day().month(.wide)).capitalized) {
                 let list = releases[day] ?? []
                 if list.isEmpty {
-                    Text(isLoaded ? "Aucun chapitre ce jour-là." : "Chargement…").foregroundStyle(.secondary)
+                    Text(model.isLoaded ? "Aucun chapitre ce jour-là." : "Chargement…").foregroundStyle(.secondary)
                 }
                 ForEach(list) { release in
                     NavigationLink { AnyView(MangaView(manga: release.manga, path: path)) } label: { row(release) }
@@ -233,8 +247,8 @@ struct ReleaseCalendarView: View {
     }
 
     private func load() async {
-        releases = await Self.releases()
-        isLoaded = true
+        model.releases = await Self.releases()
+        model.isLoaded = true
     }
 
     /// Une année en arrière, et deux mois de prévisions.

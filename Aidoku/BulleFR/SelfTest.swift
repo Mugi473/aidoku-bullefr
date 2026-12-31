@@ -96,7 +96,7 @@ enum SelfTest {
 
     /// Ouvre le calendrier, regarde s'il s'affiche, et revient.
     private static func checkCalendar(_ step: String) async {
-        guard let host = window?.rootViewController as? TabBarController, host.presentedViewController == nil else { return }
+        guard isQuick, let host = window?.rootViewController as? TabBarController, host.presentedViewController == nil else { return }
         let index = host.selectedIndex
         host.selectedIndex = 0
         await pause(0.7)
@@ -109,33 +109,36 @@ enum SelfTest {
         let isVisible = isDrawn()
         result["cal-\(step)"] = isVisible
         navigation.popToRootViewController(animated: false)
-        if !isVisible, result["cal-variantes"] == nil {
-            // le même écran d'autres façons, pour savoir ce qui casse
-            var found: [String: Bool] = [:]
-            func test(_ name: String, animated: Bool = true, _ make: () -> UIViewController) async {
-                await pause(0.5)
-                navigation.pushViewController(make(), animated: animated)
-                await pause(2.5)
-                found[name] = isDrawn()
-                navigation.popToRootViewController(animated: false)
-            }
-            let path = NavigationCoordinator(rootViewController: library)
-            await test("sans animation", animated: false) { UIHostingController(rootView: ReleaseCalendarView().environmentObject(path)) }
-            await test("liste simple") { UIHostingController(rootView: List { ForEach(0..<20, id: \.self) { Text("Ligne \($0)") } }) }
-            await test("texte") { UIHostingController(rootView: VStack { ForEach(0..<20, id: \.self) { Text("Ligne \($0)").font(.largeTitle) } }) }
-            await test("stockage") { UIHostingController(rootView: StorageView().environmentObject(path)) }
-            await test("mises a jour") { UIHostingController(rootView: MangaUpdatesView().environmentObject(path)) }
-            await test("uikit") {
-                let controller = UIViewController()
-                controller.view.backgroundColor = .systemTeal
-                return controller
-            }
-            result["cal-variantes"] = found
-        }
+        if !isVisible { await tryOtherScreens(library, navigation) }
         await pause(0.5)
         host.selectedIndex = index
         await pause(0.7)
         save()
+    }
+
+    private static func tryOtherScreens(_ library: LibraryViewController, _ navigation: UINavigationController) async {
+        guard result["cal-variantes"] == nil else { return }
+        // le même écran d'autres façons, pour savoir ce qui casse
+        var found: [String: Bool] = [:]
+        func test(_ name: String, animated: Bool = true, _ make: () -> UIViewController) async {
+            await pause(0.5)
+            navigation.pushViewController(make(), animated: animated)
+            await pause(2.5)
+            found[name] = isDrawn()
+            navigation.popToRootViewController(animated: false)
+        }
+        let path = NavigationCoordinator(rootViewController: library)
+        await test("sans animation", animated: false) { UIHostingController(rootView: ReleaseCalendarView().environmentObject(path)) }
+        await test("liste simple") { UIHostingController(rootView: List { ForEach(0..<20, id: \.self) { Text("Ligne \($0)") } }) }
+        await test("texte") { UIHostingController(rootView: VStack { ForEach(0..<20, id: \.self) { Text("Ligne \($0)").font(.largeTitle) } }) }
+        await test("stockage") { UIHostingController(rootView: StorageView().environmentObject(path)) }
+        await test("mises a jour") { UIHostingController(rootView: MangaUpdatesView().environmentObject(path)) }
+        await test("uikit") {
+            let controller = UIViewController()
+            controller.view.backgroundColor = .systemTeal
+            return controller
+        }
+        result["cal-variantes"] = found
     }
 
     /// Demande au script de noter ce que fait l'app en ce moment.
@@ -1099,16 +1102,20 @@ enum SelfTest {
             photo("f1-calendrier")
             await pause(5)
             photo("f1b-calendrier")
-            result["calendrier-visible"] = isDrawn()
+            let isCalendarDrawn = isDrawn()
+            result["calendrier-visible"] = isCalendarDrawn
+            if !isCalendarDrawn {
+                sample()
+                await pause(10)
+            }
             let top = library.navigationController?.topViewController
             result["calendrier-etat"] = [
                 "\(type(of: top))", "\(top?.view.frame ?? .zero)", "transition \(library.navigationController?.transitionCoordinator != nil)",
                 "animations \(UIView.areAnimationsEnabled)", "vitesse \(window?.layer.speed ?? 0)",
                 "fenetre \(window?.isUserInteractionEnabled ?? false)", "actif \(UIApplication.shared.applicationState.rawValue)"
             ]
-            await pause(10)
-            photo("f1c-calendrier")
             library.navigationController?.popToRootViewController(animated: false)
+            if !isCalendarDrawn, let navigation = library.navigationController { await tryOtherScreens(library, navigation) }
             if let info = (library.viewModel.pinnedManga + library.viewModel.manga).first(where: { $0.title == "Sans rangement" }) {
                 library.openInfoView(info: info, zoom: false)
                 await pause(2.5)

@@ -663,7 +663,11 @@ enum SelfTest {
         let series = reader.manga.title, chapter = reader.chapter.translationName, computer = engine.selected
         guard let page = reader.pages.first?.translationID, computer.hasPrefix("pc:") else { return }
         func shown() -> String { center.served[page] ?? "?" }
-        let isMade = shown() == computer
+        // les essais d'avant ont refait et corrigé des pages : on repart sans choix
+        versions.forgetAll()
+        await center.store.removeAll()
+        center.settingsDidChange()
+        let isMade = await wait(60) { done(0) && shown() == computer }
         // le geste est bien posé sur le bouton
         func button(_ view: UIView) -> UIView? {
             if view.gestureRecognizers?.contains(where: { $0 is UILongPressGestureRecognizer && $0.name == "traducteurs" }) == true { return view }

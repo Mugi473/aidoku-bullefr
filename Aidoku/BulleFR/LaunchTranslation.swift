@@ -27,7 +27,7 @@ struct LaunchModelPicker: View {
 
     var body: some View {
         Picker("Traducteur", selection: Binding(get: { current }, set: { model = $0 == usual ? nil : $0 })) {
-            ForEach(choices) { Text($0.id == usual ? "\($0.name) (par défaut)" : $0.name).tag($0.id) }
+            ForEach(choices) { Text($0.name).tag($0.id) }
             if !choices.contains(where: { $0.id == current }) {
                 Text(translators.isEmpty ? "Chargement…" : "À choisir").tag(current)
             }

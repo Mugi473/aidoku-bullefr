@@ -42,9 +42,9 @@ struct QuickTranslationMenu: View {
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(TranslationRelay.name(version.id)).foregroundStyle(Color.primary)
+                                    Text(version.id.isEmpty ? "Hors ligne, gratuit" : TranslationRelay.name(version.id)).foregroundStyle(Color.primary)
                                     Text("\(version.count) page\(version.count > 1 ? "s" : "") sur \(max(version.count, versions.total(series, chapter)))")
-                                        .font(.footnote).foregroundStyle(.secondary)
+                                        .font(.footnote).foregroundStyle(Color.secondary)
                                 }
                                 Spacer()
                                 if version.id == shownModel { Image(systemName: "checkmark").fontWeight(.semibold) }
@@ -88,6 +88,7 @@ struct QuickTranslationMenu: View {
                 row("Réglages de traduction", "gearshape", .settings)
             }
         }
+        .contentMargins(.top, 28, for: .scrollContent)
         .task { await load() }
     }
 

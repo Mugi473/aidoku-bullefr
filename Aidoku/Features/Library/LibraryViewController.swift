@@ -1549,6 +1549,9 @@ extension LibraryViewController {
                 self.present(viewController, animated: true)
             })
 
+            actions.append(UIAction(title: "Traduire les non lus", image: UIImage(systemName: "character.bubble")) { _ in
+                UnreadTranslation.ask(mangaInfo.map { $0.toManga().toNew() })
+            })
             actions.append(UIAction(title: "Suivre sur un service", image: UIImage(systemName: "clock.arrow.2.circlepath")) { _ in
                 let view = BulkTrackingView(manga: mangaInfo.map { $0.toManga().toNew() })
                 self.present(UIHostingController(rootView: view), animated: true)

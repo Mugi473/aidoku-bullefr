@@ -39,6 +39,8 @@ final class TranslationCenter {
         var again = false
         /// Demandée par « Traduire à l'avance » : elle passe après les pages en cours de lecture, et survit au lecteur.
         var isAhead = false
+        /// Demandée par le lecteur pour plus tard : la qualité passe avant la vitesse, tant qu'il ne l'attend pas.
+        var isQuality = false
         /// Webtoon : images voisines dans le chapitre.
         var before: Neighbour?
         var after: Neighbour?
@@ -64,6 +66,7 @@ final class TranslationCenter {
         let reading: TranslationEngine.Reading
         /// Traducteur demandé à la lecture. Rien : celui des réglages.
         let model: String?
+        let isQuality: Bool
         /// Faux si une image voisine manquait : la page est montrée, mais sera refaite la prochaine fois.
         let isWhole: Bool
     }
@@ -89,7 +92,7 @@ final class TranslationCenter {
     /// Pages voulues par le lecteur, même si elles ont d'abord été demandées à l'avance.
     private var wanted: [String: Int] = [:]
     /// Le traducteur de l'avance ne répond pas : celui de la lecture prend la suite jusque-là.
-    private var aheadPause = Date.distantPast
+    private var aheadPauses: [String: Date] = [:]
     /// Limites de débit d'affilée.
     private var aheadLimits = 0
     private var losses = 0
@@ -166,13 +169,19 @@ final class TranslationCenter {
 
     /// Rien : le traducteur des réglages.
     private func model(for job: Job) -> String? {
-        guard job.isAhead, job.priority >= Self.aheadPriority, aheadPause < Date() else { return relay }
-        return TranslationRelay.ahead ?? relay
+        guard job.isAhead, job.priority >= Self.aheadPriority else { return relay }
+        return [isQuality(job) ? QualityMode.translator : nil, TranslationRelay.ahead].compactMap { $0 }
+            .first { (aheadPauses[$0] ?? .distantPast) < Date() } ?? relay
     }
+
+    /// Une page que l'on attend maintenant repasse en mode rapide.
+    private func isQuality(_ job: Job) -> Bool { job.isQuality && job.isAhead && job.priority >= Self.aheadPriority }
 
     /// Une page préparée à l'avance et maintenant affichée change de traducteur : elle n'attend pas le plus lent.
     private func reroute() {
-        let moved = pages.filter { $0.model != model(for: $0.job) && $0.job.priority < Self.aheadPriority }
+        let moved = pages.filter {
+            ($0.model != model(for: $0.job) || $0.isQuality != isQuality($0.job)) && $0.job.priority < Self.aheadPriority
+        }
         guard !moved.isEmpty else { return }
         let keys = Set(moved.map(\.key))
         pages.removeAll { keys.contains($0.key) }
@@ -308,7 +317,7 @@ final class TranslationCenter {
     /// Le traducteur ne répond pas : le suivant prend la suite, sans rien demander.
     private func passOn(after failure: TranslationError) -> Bool {
         guard
-            TranslationRelay.isOn, !["page", "moteur", "perdu", "occupe"].contains(failure.kind),
+            TranslationRelay.isOn, UIApplication.shared.applicationState != .background, !["page", "moteur", "perdu", "occupe"].contains(failure.kind),
             let next = TranslationRelay.next(after: relay, selected: TranslationEngine.shared.selected)
         else { return false }
         LogManager.logger.info("Relais de traduction : \(next.isEmpty ? "hors ligne" : next), \(failure.message)")
@@ -343,7 +352,7 @@ final class TranslationCenter {
         clear()
         blockingError = nil
         relay = nil
-        aheadPause = .distantPast
+        aheadPauses = [:]
         TranslationEngine.shared.forgetTranslators()
         ChapterTranslator.shared.recheck()
         answerAll()
@@ -367,6 +376,22 @@ final class TranslationCenter {
         revisions[id, default: 0] += 1
         set(.translated(url), for: id)
         if let job = webtoonJobs[id] { await propagate(job, change.bubbles) }
+    }
+
+    /// Répliques changées par la relecture : la page garde son nom, donc les réglages qui l'ont faite.
+    func apply(_ texts: [Int: String], to job: Job, at url: URL) async throws {
+        guard let bubbles = await store.bubbles(beside: url), let data = await job.load() else {
+            throw TranslationError(kind: "page", message: "Cette page n'est plus gardée.")
+        }
+        let result = try await TranslationEngine.shared.apply(texts, to: .init(
+            data: data, type: data.imageMimeType, series: job.series, chapter: job.chapter,
+            index: job.index, total: job.total, mode: job.mode, relay: nil, again: false
+        ), bubbles: bubbles)
+        try await store.replace(url, with: result.image, bubbles: result.bubbles)
+        let parts = url.deletingPathExtension().lastPathComponent.split(separator: "-", maxSplits: 1).map(String.init)
+        if parts.count == 2, parts[1] != "partiel" { share(result.image, result.bubbles, parts[0], series: job.series, signature: parts[1]) }
+        revisions[job.id, default: 0] += 1
+        if case .translated(url) = states[job.id] { set(.translated(url), for: job.id) }
     }
 
     /// Une bulle à cheval doit rester la même des deux côtés de la coupure.
@@ -504,7 +529,7 @@ final class TranslationCenter {
                     return
                 }
             }
-            let model = model(for: job)
+            let model = model(for: job), isQuality = isQuality(job)
             let before = await neighbour(job.before)
             let after = await neighbour(job.after)
             let isWhole = (job.before == nil) == (before == nil) && (job.after == nil) == (after == nil)
@@ -518,6 +543,7 @@ final class TranslationCenter {
                 mode: job.mode,
                 relay: model,
                 again: job.again,
+                isQuality: isQuality,
                 before: before,
                 after: after
             ))
@@ -533,11 +559,11 @@ final class TranslationCenter {
                 TranslationEngine.shared.forget([key])
                 return set(.failed(blockingError), for: job.id)
             }
-            pages.append(.init(job: withWish(job), hash: hash, key: key, reading: result, model: model, isWhole: isWhole))
+            pages.append(.init(job: withWish(job), hash: hash, key: key, reading: result, model: model, isQuality: isQuality, isWhole: isWhole))
             reroute()
         } catch {
             guard generation == self.generation else { return }
-            if skipsAhead([job], after: error) { return }
+            if skipsAhead([job], from: model(for: job), after: error) { return }
             fail([job], error)
         }
     }
@@ -551,13 +577,13 @@ final class TranslationCenter {
     }
 
     /// Le traducteur de l'avance a échoué : la lecture n'est pas touchée, et ces pages iront à l'autre traducteur.
-    private func skipsAhead(_ jobs: [Job], after error: Error) -> Bool {
+    private func skipsAhead(_ jobs: [Job], from model: String?, after error: Error) -> Bool {
         guard
             let failure = error as? TranslationError, !["page", "moteur", "perdu", "occupe"].contains(failure.kind),
-            jobs.allSatisfy({ $0.isAhead }), aheadPause < Date(), let model = TranslationRelay.ahead
+            jobs.allSatisfy({ $0.isAhead }), let model, model != relay, (aheadPauses[model] ?? .distantPast) < Date()
         else { return false }
         LogManager.logger.info("Avance : \(model) ne répond pas, \(failure.message)")
-        aheadPause = Date().addingTimeInterval(600)
+        aheadPauses[model] = Date().addingTimeInterval(600)
         aheadLimits = 0
         let read = pages.filter { $0.model == model }
         TranslationEngine.shared.forget(read.map(\.key))
@@ -609,7 +635,7 @@ final class TranslationCenter {
             for page in sorted where page.key != first.key && group.count < maxPages {
                 guard
                     !page.job.again, page.job.series == first.job.series, page.job.chapter == first.job.chapter,
-                    page.reading.signature == first.reading.signature
+                    page.reading.signature == first.reading.signature, page.isQuality == first.isQuality
                 else { continue }
                 guard count + page.reading.count <= limit else { break }
                 group.append(page)
@@ -624,13 +650,13 @@ final class TranslationCenter {
     /// Étapes 2 et 3 : traduire le groupe, puis dessiner et garder chaque page.
     private func translate(_ group: [ReadPage]) async {
         let generation = generation
-        let model = group[0].model
+        let model = group[0].model, isQuality = group[0].isQuality
         do {
-            let isAhead = model != relay && group.allSatisfy(\.job.isAhead)
+            let isAhead = (model != relay || isQuality) && group.allSatisfy(\.job.isAhead)
             // un modèle de l'appareil ne s'interrompt pas, et il est court
             current = (Set(group.map(\.job.id)), isAhead && !DeviceTranslators.isOnDevice(model ?? ""))
             defer { current = nil }
-            try await TranslationEngine.shared.translate(group.map(\.key), relay: model, again: group.contains(where: \.job.again))
+            try await TranslationEngine.shared.translate(group.map(\.key), relay: model, again: group.contains(where: \.job.again), isQuality: isQuality)
         } catch {
             guard generation == self.generation else { return }
             if (error as? TranslationError)?.kind == "interrompu" {
@@ -650,7 +676,7 @@ final class TranslationCenter {
                 pages.append(contentsOf: group)
                 return reroute()
             }
-            if model != relay, skipsAhead(group.map(\.job), after: error) { return }
+            if model != relay, skipsAhead(group.map(\.job), from: model, after: error) { return }
             return again(group.map(\.job), after: error)
         }
         if model != relay { aheadLimits = 0 }

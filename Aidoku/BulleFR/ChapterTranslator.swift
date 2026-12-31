@@ -2,7 +2,7 @@
 //  ChapterTranslator.swift
 //  Yomibulle
 //
-//  « Traduire à l'avance » : prépare des chapitres entiers avant de les lire, tant que l'app reste ouverte.
+//  « Traduire à l'avance » : prépare des chapitres entiers avant de les lire.
 //
 
 import AidokuRunner
@@ -27,6 +27,8 @@ final class ChapterTranslator: ObservableObject {
         var phase = Phase.waiting
         /// Demandé par l'app à la fin du chapitre d'avant : un échec ne dérange pas le lecteur.
         var isAutomatic = false
+        /// Ce qui se passe après la dernière page.
+        var step: String?
         /// Fabrique un CBZ français quand tout est traduit.
         var exports = false
 
@@ -44,6 +46,10 @@ final class ChapterTranslator: ObservableObject {
     private var worker: Task<Void, Never>?
     /// CBZ prêts, proposés ensemble à la fin.
     private(set) var exported: [URL] = []
+    /// Chapitres demandés et finis depuis le début de ce travail, pour la notification.
+    private var delivered: [(series: String, chapter: String)] = []
+    /// Pourquoi la relecture ou la mémoire n'ont pas marché. La traduction, elle, est bonne.
+    @Published private(set) var notice: String?
     private static let pagesAtOnce = 14
     /// Pas de feuille de partage pendant l'essai automatique.
     static var isTesting = false
@@ -84,6 +90,7 @@ final class ChapterTranslator: ObservableObject {
             }
         }
         start()
+        if isRunning { BackgroundTranslation.begin(chapters.count == 1 ? manga.title : "\(items.count) chapitres") }
     }
 
     /// Sans demande de sa part : le chapitre en cours de lecture en entier, puis le suivant.
@@ -147,6 +154,7 @@ final class ChapterTranslator: ObservableObject {
     func forgetAll() {
         checked = []
         finished = [:]
+        QualityMode.forgetReviews()
         save()
     }
 
@@ -170,13 +178,20 @@ final class ChapterTranslator: ObservableObject {
         guard worker == nil, items.contains(where: { $0.phase == .waiting }) else { return }
         // un écran qui s'éteint mettrait l'app en pause
         UIApplication.shared.isIdleTimerDisabled = true
+        delivered = []
+        notice = nil
         worker = Task {
             while let item = items.first(where: { $0.phase == .waiting }) {
                 await translate(item)
+                if !item.isAutomatic, finished[item.id] != nil, self.item(item.id) == nil {
+                    delivered.append((item.manga.title, item.chapter.formattedTitle()))
+                }
                 dropAutomatic(item.id)
             }
             worker = nil
             ReaderComfort.updateScreen()
+            BackgroundTranslation.notify(delivered, failures: items.filter { if case .failed = $0.phase { !$0.isAutomatic } else { false } }.count)
+            BackgroundTranslation.end()
             shareExports()
             if ReaderTranslationController.active == nil { TranslationCenter.shared.endSession() }
         }
@@ -187,31 +202,17 @@ final class ChapterTranslator: ObservableObject {
         update(id) { $0.phase = .running }
         let store = ReaderTemporaryPageStore()
         defer { Task { await store.removeAll() } }
-        let pages = await ReaderPagedViewModel(
-            source: await SourceManager.shared.source(for: item.manga.sourceKey),
-            manga: item.manga,
-            temporaryPageStore: store
-        )
-        .preload(chapter: item.chapter)
-        .filter { $0.type == .imagePage && !$0.isTextPage }
-        guard !pages.isEmpty else {
+        let jobs = await Self.jobs(item.manga, item.chapter, store: store).map { job in
+            var job = job
+            job.isQuality = !item.isAutomatic
+            return job
+        }
+        guard !jobs.isEmpty else {
             return update(id) { $0.phase = .failed("Aucune page trouvée. Vérifie la connexion ou télécharge le chapitre.") }
         }
-        update(id) { $0.total = pages.count }
+        update(id) { $0.total = jobs.count }
 
         let center = TranslationCenter.shared
-        let mode = ReadingMode.expected(for: item.manga).translationMode
-        let jobs = pages.indices.compactMap { index in
-            TranslationCenter.Job.make(
-                pages[index],
-                in: pages,
-                at: index + 1,
-                series: item.manga.title,
-                chapter: item.chapter.translationName,
-                mode: mode,
-                store: store
-            )
-        }
         var results: [Int: TranslationCenter.State] = [:]
         var attempts = 0
         while results.count < jobs.count {
@@ -224,10 +225,8 @@ final class ChapterTranslator: ObservableObject {
                     guard let index = waiting.popFirst() else { return }
                     let job = jobs[index]
                     group.addTask { @MainActor in
-                        // en arrière-plan, iOS arrête le moteur : on attend le retour dans l'app
-                        while UIApplication.shared.applicationState != .active {
-                            try? await Task.sleep(nanoseconds: 1_000_000_000)
-                        }
+                        // en arrière-plan sans accord d'iOS, le moteur s'arrête : on attend le retour dans l'app
+                        await BackgroundTranslation.waitUntilAllowed()
                         return (index, await center.prepare(job))
                     }
                 }
@@ -237,11 +236,13 @@ final class ChapterTranslator: ObservableObject {
                         case .translated, .empty:
                             results[index] = state
                             attempts = 0
-                        case .failed(let error) where error.kind == "page": results[index] = state
+                            BackgroundTranslation.pageDone()
+                        case .failed(let error) where error.kind == "page" && UIApplication.shared.applicationState == .active: results[index] = state
                         case .failed(let error): failure = error
                         case nil, .waiting, .running: hasChanged = true
                     }
                     update(id) { $0.done = results.count }
+                    reportProgress(item)
                     if self.item(id) != nil, failure == nil, !hasChanged { ask() }
                 }
             }
@@ -252,7 +253,14 @@ final class ChapterTranslator: ObservableObject {
                 await Task.yield()
             } else if let failure {
                 attempts += 1
-                guard failure.kind == "moteur" || failure.kind == "occupe", attempts < 4 else {
+                if UIApplication.shared.applicationState != .active, attempts >= 2 {
+                    // loin de l'écran, réseau et moteur peuvent manquer : rien n'est perdu, la suite attend le retour
+                    await BackgroundTranslation.waitForReturn()
+                    attempts = 0
+                    if center.blockingError != nil { center.retry(offline: center.isOffline) }
+                    continue
+                }
+                guard failure.kind == "moteur" || failure.kind == "occupe" || UIApplication.shared.applicationState != .active, attempts < 4 else {
                     return update(id) { $0.phase = .failed(failure.message) }
                 }
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -274,6 +282,7 @@ final class ChapterTranslator: ObservableObject {
         finished[id] = files
         checked.insert(id)
         save()
+        if self.item(id)?.isAutomatic == false { await polish(item, jobs, results) }
         if self.item(id)?.exports == true {
             do {
                 exported.append(try await ChapterExport.write(
@@ -294,6 +303,75 @@ final class ChapterTranslator: ObservableObject {
 }
 
 extension ChapterTranslator {
+    /// Pages d'un chapitre, prêtes à être demandées.
+    static func jobs(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter, store: ReaderTemporaryPageStore) async -> [TranslationCenter.Job] {
+        let pages = await ReaderPagedViewModel(
+            source: await SourceManager.shared.source(for: manga.sourceKey),
+            manga: manga,
+            temporaryPageStore: store
+        )
+        .preload(chapter: chapter)
+        .filter { $0.type == .imagePage && !$0.isTextPage }
+        let mode = ReadingMode.expected(for: manga).translationMode
+        return pages.indices.compactMap { index in
+            TranslationCenter.Job.make(
+                pages[index], in: pages, at: index + 1,
+                series: manga.title, chapter: chapter.translationName, mode: mode, store: store
+            )
+        }
+    }
+
+    private func reportProgress(_ item: Item) {
+        guard let current = self.item(item.id), current.total > 0 else { return }
+        let left = items.filter { $0.phase == .waiting && !$0.isAutomatic }.count
+        let all = Double(delivered.count + 1 + left)
+        BackgroundTranslation.update(
+            done: (Double(delivered.count) + current.progress) / all,
+            title: "\(item.manga.title), \(current.done)/\(current.total)" + (left > 0 ? " · encore \(left) après" : "")
+        )
+    }
+
+    /// Relecture et résumé. Un échec ici ne retire rien : le chapitre est déjà traduit.
+    private func polish(_ item: Item, _ jobs: [TranslationCenter.Job], _ results: [Int: TranslationCenter.State]) async {
+        let model = QualityMode.model, id = item.id
+        let reviews = QualityMode.reviews && !QualityMode.isReviewed(id)
+        let summarizes = QualityMode.remembersAway && StoryMemory.shared.entry(item.manga, item.chapter) == nil
+        guard reviews || summarizes, QualityMode.allows(model) else { return }
+        update(id) { $0.step = reviews ? "Relecture…" : "Résumé…" }
+        defer { update(id) { $0.step = nil } }
+        do {
+            let fixes = try await finish(item.manga, item.chapter, jobs, results, model: model, reviews: reviews, summarizes: summarizes)
+            for (index, list) in Dictionary(grouping: fixes, by: \.page) {
+                guard let place = jobs.firstIndex(where: { $0.index == index }), case .translated(let url) = results[place] else { continue }
+                await BackgroundTranslation.waitUntilAllowed()
+                try await TranslationCenter.shared.apply(Dictionary(list.map { ($0.bubble, $0.after) }) { $1 }, to: jobs[place], at: url)
+            }
+            if reviews { QualityMode.didReview(id) }
+        } catch {
+            LogManager.logger.error("Relecture de \(id) : \(error)")
+            notice = (error as? TranslationError)?.message ?? "La relecture n'a pas pu se faire."
+        }
+    }
+
+    func finish(
+        _ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter,
+        _ jobs: [TranslationCenter.Job], _ results: [Int: TranslationCenter.State],
+        model: String, reviews: Bool, summarizes: Bool
+    ) async throws -> [TranslationEngine.Fix] {
+        var pages: [(index: Int, bubbles: String)] = []
+        for index in jobs.indices {
+            guard case .translated(let url) = results[index], let bubbles = await TranslationCenter.shared.store.bubbles(beside: url) else { continue }
+            pages.append((jobs[index].index, bubbles))
+        }
+        guard !pages.isEmpty else { return [] }
+        await BackgroundTranslation.waitUntilAllowed()
+        let result = try await TranslationEngine.shared.finish(
+            series: manga.title, chapter: chapter.translationName, pages: pages, model: model, reviews: reviews, summarizes: summarizes
+        )
+        if let story = result.story { StoryMemory.shared.save(story, manga, chapter) }
+        return result.fixes
+    }
+
     private func shareExports() {
         let files = exported.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !files.isEmpty, !Self.isTesting, let host = UIApplication.shared.appDelegate?.topViewController else { return }
@@ -358,6 +436,11 @@ struct ChapterTranslationButton: View {
             Button { translator.add(manga, [chapter], exports: true) } label: {
                 Label("Exporter en français (CBZ)", systemImage: "square.and.arrow.up")
             }
+            if translator.finished[id] != nil {
+                Button { ChapterReviewView.present(manga, chapter) } label: {
+                    Label("Relire la traduction", systemImage: "text.magnifyingglass")
+                }
+            }
         }
     }
 }
@@ -367,6 +450,13 @@ struct ChapterTranslationSection: View {
     @ObservedObject private var translator = ChapterTranslator.shared
 
     var body: some View {
+        if let notice = translator.notice {
+            Section {
+                Label(notice, systemImage: "exclamationmark.bubble").foregroundStyle(.orange)
+            } footer: {
+                Text("Les chapitres sont bien traduits : seules la relecture ou la mémoire de l'histoire manquent.")
+            }
+        }
         if !translator.items.isEmpty {
             Section {
                 ForEach(translator.items) { item in
@@ -377,7 +467,7 @@ struct ChapterTranslationSection: View {
                             case .waiting: Text("En attente").font(.footnote).foregroundStyle(.secondary)
                             case .running:
                                 ProgressView(value: item.progress)
-                                Text("\(item.done) sur \(item.total)").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                                Text(item.step ?? "\(item.done) sur \(item.total)").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                             case .failed(let message):
                                 Text(message).font(.footnote).foregroundStyle(.orange)
                                 Button("Reprendre") { translator.add(item.manga, [item.chapter]) }.buttonStyle(.borderless)
@@ -391,7 +481,9 @@ struct ChapterTranslationSection: View {
             } header: {
                 Text("Traduction à l'avance")
             } footer: {
-                Text("Garde l'app ouverte à l'écran : iOS met la traduction en pause dès que tu la quittes, et elle reprend à ton retour.")
+                Text(BackgroundTranslation.isOn
+                    ? "Tu peux quitter l'app : iOS affiche l'avancement. S'il arrête la tâche, la suite reprend à ton retour."
+                    : "Garde l'app ouverte à l'écran : iOS met la traduction en pause dès que tu la quittes, et elle reprend à ton retour.")
             }
         }
     }

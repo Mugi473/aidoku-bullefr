@@ -302,6 +302,8 @@ extension TranslationEngine {
         /// Traducteur de relais. Rien : celui des réglages.
         let relay: String?
         let again: Bool
+        /// Personne n'attend cette page : le traducteur prend le temps de bien faire.
+        var isQuality = false
         /// Webtoon : images collées au-dessus et en dessous, car une bulle peut être à cheval sur deux images.
         var before: Neighbour?
         var after: Neighbour?
@@ -360,7 +362,7 @@ extension TranslationEngine {
         var options: [String: Any] = [
             "b64": base64, "type": input.type, "serie": input.series, "chap": input.chapter,
             "i": input.index, "total": input.total, "mode": input.mode, "refaire": input.again,
-            "vite": Self.isFast
+            "vite": Self.isFast && !input.isQuality
         ]
         if let relay = input.relay { options["modele"] = relay }
         if let before = input.before { options["avant"] = await Task.detached { before.options }.value }
@@ -383,14 +385,17 @@ extension TranslationEngine {
     }
 
     /// Étape 2 : traduire les bulles de plusieurs pages en une demande.
-    func translate(_ keys: [Int], relay: String?, again: Bool) async throws {
-        var options: [String: Any] = ["cles": keys, "refaire": again, "vite": Self.isFast, "regles": Self.usesStyleRules]
+    func translate(_ keys: [Int], relay: String?, again: Bool, isQuality: Bool = false) async throws {
+        let remembers = (isQuality ? QualityMode.remembersAway : QualityMode.remembersWhileReading) && QualityMode.allows(relay ?? selected)
+        var options: [String: Any] = [
+            "cles": keys, "refaire": again, "vite": Self.isFast && !isQuality, "regles": Self.usesStyleRules, "memoire": remembers
+        ]
         if let relay { options["modele"] = relay }
         let id = relay ?? selected
         let name = id.isEmpty ? "Hors ligne" : known.first { $0.id == id }?.name ?? id
         let result = try checked(try await call("return await window.lecteur.traduireLot(o)", ["o": options]))
         // une demande peut porter plusieurs pages
-        if let duration = result["ms"] as? Double { add(Self.textStep + name, duration / Double(max(1, keys.count))) }
+        if let duration = result["ms"] as? Double { add(Self.textStep + name + (isQuality ? ", mode qualité" : ""), duration / Double(max(1, keys.count))) }
     }
 
     /// Abandonne la demande en cours : `translate` échoue alors avec « interrompu », et ses pages restent lues.
@@ -416,6 +421,61 @@ extension TranslationEngine {
             bubbles: result["bulles"] as? String,
             texts: result["fr"] as? [[String]] ?? []
         )
+    }
+
+    static let reviewStep = "relecture."
+
+    struct Fix: Identifiable, Hashable {
+        let page: Int
+        let bubble: Int
+        let english: String
+        let before: String
+        let after: String
+        let reason: String
+        var id: String { "\(page)-\(bubble)" }
+    }
+
+    /// Chapitre fini : ce qu'il faudrait corriger, et l'histoire jusqu'ici.
+    func finish(
+        series: String, chapter: String, pages: [(index: Int, bubbles: String)], model: String, reviews: Bool, summarizes: Bool
+    ) async throws -> (fixes: [Fix], story: StoryMemory.Entry?) {
+        let options: [String: Any] = [
+            "serie": series, "chap": chapter, "modele": model, "relire": reviews, "resumer": summarizes,
+            "pages": pages.map { ["i": $0.index, "bulles": $0.bubbles] as [String: Any] }
+        ]
+        let result = try checked(try await call("return await window.lecteur.finir(o)", ["o": options]))
+        if let duration = result["ms"] as? Double {
+            add(Self.reviewStep + (known.first { $0.id == model }?.name ?? model), duration / Double(max(1, pages.count)))
+        }
+        let fixes = (result["corrections"] as? [[String: Any]] ?? []).compactMap { item -> Fix? in
+            guard let page = item["i"] as? Int, let bubble = item["k"] as? Int, let after = item["fr"] as? String else { return nil }
+            return Fix(
+                page: page, bubble: bubble, english: item["en"] as? String ?? "",
+                before: item["avant"] as? String ?? "", after: after, reason: item["pourquoi"] as? String ?? ""
+            )
+        }
+        let story = result["resume"] as? String ?? ""
+        return (fixes, story.isEmpty ? nil : .init(story: story, chapter: result["chapitre"] as? String ?? ""))
+    }
+
+    /// Change des répliques d'une page déjà traduite, et la redessine.
+    func apply(_ texts: [Int: String], to input: Input, bubbles: String) async throws -> (image: Data, bubbles: String) {
+        let base64 = await Task.detached { input.data.base64EncodedString() }.value
+        let options: [String: Any] = [
+            "b64": base64, "type": input.type, "serie": input.series, "chap": input.chapter, "i": input.index, "mode": input.mode,
+            "bulles": bubbles, "textes": Dictionary(uniqueKeysWithValues: texts.map { (String($0.key), $0.value) })
+        ]
+        let result = try checked(try await call("return await window.lecteur.appliquer(o)", ["o": options]))
+        guard let image = await image(from: result), let bubbles = result["bulles"] as? String else {
+            throw TranslationError(kind: "moteur", message: "La page corrigée n'a pas pu être dessinée.")
+        }
+        return (image, bubbles)
+    }
+
+    /// Textes simples : résumé d'une série, titres de chapitres.
+    func texts(_ list: [String], series: String, model: String) async throws -> [String] {
+        let result = try checked(try await call("return await window.lecteur.textes(o)", ["o": ["l": list, "serie": series, "modele": model] as [String: Any]]))
+        return result["l"] as? [String] ?? []
     }
 
     /// Pages lues qui ne sont plus voulues.

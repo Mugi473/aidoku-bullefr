@@ -212,8 +212,7 @@ struct MangaDetailsHeaderView: View {
             }
 
             if let description = manga.description, !description.isEmpty {
-                ExpandableTextView(text: description, expanded: $descriptionExpanded)
-                    .fixedSize(horizontal: false, vertical: true)
+                SeriesDescription(text: description, isExpanded: $descriptionExpanded)
                     .padding(.bottom, 12)
                     .padding(.horizontal, 20)
                     .foregroundStyle(.secondary)

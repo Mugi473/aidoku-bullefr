@@ -667,6 +667,8 @@ enum SelfTest {
             isFromComputer = isFromComputer || center.lastTexts.contains { $0.last?.contains("Pour de vrai") == true }
             return translator.finished[id] != nil
         }
+        _ = await wait(60) { translator.item(id) == nil }
+        await quality(manga, chapter, id)
         let isLive = await wait(60) { done(0) }
         result["avance-separee"] = isReady && isFromComputer && isLive
         result["avance-separee-detail"] = [isReady, isFromComputer, isLive]
@@ -683,6 +685,83 @@ enum SelfTest {
         translator.forgetAll()
         center.settingsDidChange()
         _ = await wait(60) { done(0) }
+    }
+
+    /// Version 5 : mémoire de l'histoire, relecture, fiche en français, rappel et chapitres non lus.
+    private static func quality(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter, _ id: String) async {
+        let center = TranslationCenter.shared, engine = TranslationEngine.shared, translator = ChapterTranslator.shared
+        func bubbles() async -> String {
+            var text = ""
+            let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Traductions")
+            for name in translator.finished[id] ?? [] { text += await center.store.bubbles(beside: folder.appendingPathComponent(name)) ?? "" }
+            return text
+        }
+        result["qualite-message"] = translator.notice ?? "ok"
+        result["histoire"] = StoryMemory.shared.entry(manga, chapter)?.story.hasPrefix("HISTOIRE") == true
+        result["relecture"] = await bubbles().contains("Relu ") && QualityMode.isReviewed(id)
+        result["qualite"] = engine.durations.keys.contains { $0.hasSuffix(", mode qualité") } && engine.durations.keys.contains { $0.hasPrefix(TranslationEngine.reviewStep) }
+
+        // relecture à la main : proposée, puis posée
+        let host = UIApplication.shared.appDelegate?.topViewController
+        let review = ChapterReview(manga, chapter)
+        await review.start()
+        let after = review.fixes.first?.after ?? "?"
+        let isProposed = review.phase == .ready
+        host?.present(UIHostingController(rootView: ChapterReviewView(manga: manga, chapter: chapter)), animated: false)
+        await pause(6)
+        photo("g1-relecture")
+        host?.dismiss(animated: false)
+        await pause(1)
+        let isApplied = await review.apply()
+        let isWritten = await bubbles().contains(after.replacingOccurrences(of: " !", with: ""))
+        result["relecture-main"] = isProposed && isApplied && isWritten
+        result["relecture-detail"] = "\(after), \([isProposed, isApplied, isWritten]), \(review.phase)"
+
+        // fiche en français
+        var english = manga
+        english.description = "A young boy finds a strange sword in the forest.\n\nHe leaves his village to find his missing father."
+        var second = chapter
+        second.title = "The beginning of a long journey"
+        second.language = "en"
+        english.chapters = [second]
+        await SeriesTexts.shared.load(english)
+        let french = SeriesTexts.shared.french(english.description) ?? ""
+        result["fiche"] = !french.isEmpty && french != english.description && french.components(separatedBy: "\n").count == 3
+            && SeriesTexts.shared.translated(second).title != second.title
+        result["fiche-texte"] = [french, SeriesTexts.shared.translated(second).title ?? ""]
+        host?.present(UIHostingController(rootView: List {
+            SeriesDescription(text: english.description ?? "", isExpanded: .constant(true))
+            StoryRecapRow(manga: manga, chapters: [chapter], history: [chapter.key: (page: -1, date: Int(Date().timeIntervalSince1970) - 30 * 86400)])
+        }.environmentObject(NavigationCoordinator(rootViewController: nil))), animated: false)
+        await pause(2)
+        photo("g2-fiche")
+        host?.dismiss(animated: false)
+        await pause(1)
+
+        host?.present(UIHostingController(rootView: StoryRecapView(manga: manga, read: [chapter], days: 30)), animated: false)
+        await pause(2)
+        photo("g3-rappel")
+        host?.dismiss(animated: false)
+        await pause(1)
+        let list = (try? await engine.translators().list) ?? []
+        host?.present(form(List { QualityModeSection(translators: list); SeriesTextsSection() }), animated: false)
+        await pause(2)
+        photo("g4-qualite")
+        host?.dismiss(animated: false)
+        await pause(1)
+
+        // non lus : le chapitre fini n'est pas redemandé
+        let isDone = await UnreadTranslation.chapters(of: { var copy = manga; copy.chapters = [chapter]; return copy }()).isEmpty
+        var other = manga
+        other.chapters = (1...12).map { .init(key: "essai-\($0)", title: nil, chapterNumber: Float($0)) }.reversed()
+        let unread = await UnreadTranslation.chapters(of: other)
+        result["non-lus"] = isDone && unread.count == 12 && unread.first?.chapterNumber == 1
+        UnreadTranslation.ask([other])
+        await pause(2)
+        photo("g5-non-lus")
+        UIApplication.shared.appDelegate?.topViewController?.dismiss(animated: false)
+        await pause(1)
+        save()
     }
 
     /// Catégories, marque-pages, mises à jour, téléchargements et import de Tachimanga.

@@ -29,6 +29,8 @@ struct TranslationSettingsView: View {
             translatorSection
             DeviceTranslatorsSection { Task { await reload() } }
             TranslationRelaySection(translators: translators, selected: selected)
+            QualityModeSection(translators: translators)
+            SeriesTextsSection()
             Section {
                 Button("Scanner le code du PC", systemImage: "qrcode.viewfinder", action: scan)
                 NavigationLink { ComputerLinkView { Task { await reload() } } } label: { Label("Liaison avec le PC", systemImage: "desktopcomputer") }

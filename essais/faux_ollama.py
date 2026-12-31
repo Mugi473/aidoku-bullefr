@@ -22,7 +22,12 @@ class H(http.server.BaseHTTPRequestHandler):
         LOG.append(q); time.sleep(35 if MODE['m']=='lent' else 0)
         if MODE['m']=='oom': return s.out({'error':'model requires more system memory (21.0 GiB) than is available'},500)
         if q['model'] not in M: return s.out({'error':'model "x" not found, try pulling it first'},404)
-        p=q['format']['properties']; r={'v':['Un','Deux','Trois']} if 'v' in p else {'bulles':{k:('Pour de vrai, '+k+'* !? Hein ?') for k in p['bulles']['required']},'notes':'n','a_scene':'SCENE'}
+        p=q['format']['properties']
+        if any(k in p for k in('corrections','resume','textes')):
+            u=json.loads(q['messages'][1]['content']); l=u.get('repliques') or []
+            r={'corrections':[{'id':l[0]['id'],'fr':'Relu %d !'%len(LOG),'pourquoi':'nom'}]} if 'corrections' in p else {'chapitre':'Le chapitre raconte.','resume':'HISTOIRE '+u['chapitre']} if 'resume' in p else {'textes':['FR '+t for t in u['textes']]}
+            return s.out({'message':{'role':'assistant','content':json.dumps(r)},'done_reason':'stop'})
+        r={'v':['Un','Deux','Trois']} if 'v' in p else {'bulles':{k:('Pour de vrai, '+k+'* !? Hein ?') for k in p['bulles']['required']},'notes':'n','a_scene':'SCENE'}
         if MODE['m']=='trunc': return s.out({'message':{'content':'{"bul'},'done_reason':'length'})
         s.out({'message':{'role':'assistant','content':json.dumps(r)},'done_reason':'stop'})
 http.server.ThreadingHTTPServer(('127.0.0.1',9913),H).serve_forever()

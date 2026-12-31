@@ -32,6 +32,7 @@ struct MangaView: View {
 
     @StateObject private var refreshController = RefreshController()
     @State private var backdrop = MangaBackdropPosition()
+    @ObservedObject private var texts = SeriesTexts.shared
 
     private var path: NavigationCoordinator
 
@@ -61,6 +62,8 @@ struct MangaView: View {
         let list = ScrollViewReader { proxy in
             List(selection: $selectedChapters) {
                 headerView
+
+                StoryRecapRow(manga: viewModel.manga, chapters: viewModel.manga.chapters ?? viewModel.chapters, history: viewModel.readingHistory)
 
                 if isWaitingForSource {
                     TachimangaRelinkRow(site: String(viewModel.manga.sourceKey.dropFirst(TachimangaBackup.prefix.count))) { relink() }
@@ -214,6 +217,7 @@ struct MangaView: View {
                 self.openAction = nil
                 self.targetChapterKey = nil
 
+                Task { await SeriesTexts.shared.load(viewModel.manga) }
                 await viewModel.syncTrackerProgress()
 
                 detailsLoaded = true
@@ -382,7 +386,7 @@ extension MangaView {
             sourceKey: viewModel.manga.sourceKey,
             mangaKey: viewModel.manga.key,
             translationID: ChapterTranslator.id(viewModel.manga, chapter),
-            chapter: chapter,
+            chapter: texts.translated(chapter),
             read: viewModel.readingHistory[chapter.key]?.page == -1,
             page: viewModel.readingHistory[chapter.key]?.page,
             downloadStatus: downloadStatus,
@@ -612,6 +616,12 @@ extension MangaView {
             },
             downloadUnread: { limit in
                 downloadChapters(unread: true, limit: limit)
+            },
+            translateUnread: {
+                UnreadTranslation.ask([viewModel.manga])
+            },
+            recap: {
+                StoryRecap.present(viewModel.manga, viewModel.manga.chapters ?? viewModel.chapters, viewModel.readingHistory)
             },
             editCategories: {
                 path.present(
@@ -973,6 +983,8 @@ private struct RightNavbarButton: View, Equatable {
     let markAllUnread: () -> Void
     let downloadAll: () -> Void
     let downloadUnread: (Int?) -> Void
+    let translateUnread: () -> Void
+    let recap: () -> Void
     let editCategories: () -> Void
     let migrate: () -> Void
     let showShareSheet: (URL) -> Void
@@ -987,6 +999,8 @@ private struct RightNavbarButton: View, Equatable {
         markAllUnread: @escaping () -> Void,
         downloadAll: @escaping () -> Void,
         downloadUnread: @escaping (Int?) -> Void,
+        translateUnread: @escaping () -> Void,
+        recap: @escaping () -> Void,
         editCategories: @escaping () -> Void,
         migrate: @escaping () -> Void,
         showShareSheet: @escaping (URL) -> Void,
@@ -1006,6 +1020,8 @@ private struct RightNavbarButton: View, Equatable {
         self.markAllUnread = markAllUnread
         self.downloadAll = downloadAll
         self.downloadUnread = downloadUnread
+        self.translateUnread = translateUnread
+        self.recap = recap
         self.editCategories = editCategories
         self.migrate = migrate
         self.showShareSheet = showShareSheet
@@ -1060,6 +1076,16 @@ private struct RightNavbarButton: View, Equatable {
                         } label: {
                             Label(NSLocalizedString("DOWNLOAD"), systemImage: "arrow.down.circle")
                         }
+                    }
+                    Button {
+                        translateUnread()
+                    } label: {
+                        Label("Traduire les non lus", systemImage: "character.bubble")
+                    }
+                    Button {
+                        recap()
+                    } label: {
+                        Label("Où j'en étais ?", systemImage: "clock.arrow.circlepath")
                     }
                     Button {
                         withAnimation {

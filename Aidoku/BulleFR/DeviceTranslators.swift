@@ -212,6 +212,14 @@ enum DeviceTranslators {
         return [:]
     }
 
+    /// Textes simples, dans le même ordre. Rien si Apple ne peut pas les traduire ici.
+    static func texts(_ list: [String]) async -> [String]? {
+        guard #available(iOS 26.0, *), await appleStatus() == .installed else { return nil }
+        let bubbles = list.enumerated().map { Request.Bubble(id: $0.offset, en: $0.element) }
+        guard let result = try? await apple(bubbles), !result.isEmpty else { return nil }
+        return list.indices.map { result[$0] ?? "" }
+    }
+
     // MARK: IA d'Apple
 
     /// Personnages de la série et qui tutoie qui, en quelques lignes : la mémoire de ce modèle est courte.

@@ -32,7 +32,10 @@ enum TranslationRelay {
 
     static var aheadModels: [String] {
         let past = UserDefaults.standard.stringArray(forKey: pastAheadKey) ?? []
-        return ([ahead].compactMap { $0 } + past.filter { $0 != ahead && $0 != TranslationEngine.shared.selected })
+        let chosen = [QualityMode.translator, ahead].compactMap { $0 }
+        var seen: Set<String> = [TranslationEngine.shared.selected]
+        return (chosen + QualityMode.pastTranslators + past)
+            .filter { seen.insert($0).inserted }
             .filter { id in id.isEmpty || TranslationEngine.shared.known.contains { $0.id == id } }
     }
 

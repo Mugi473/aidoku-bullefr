@@ -7,8 +7,16 @@ const seriesReady = () => serieOK ??= api('api/series', 'GET').then(r => { if (!
 let lkVrai = null, lkGarde = false; const lkMod = o => o.modele ?? lkVrai ?? conf.model;
 const lkSign = (serie, m, mode) => { const c = { serie }, v = m && viteOn(m) ? ['v'] : []; return hash(JSON.stringify(['forme2', ...(mode === 'w' ? ['w'] : []), ...v, m, m ? conf.style ?? 'libre' : '', termsOf(c), m ? sheet(c) : 0, series[skey(serie)]?.font || ''])); };
 // Règles de style envoyées à DeepL avec le texte, si l'app le demande. Les pages déjà faites restent bonnes : les refaire coûterait du crédit
-let lkRegles = false; const lkApi = api, REGLES = ['Français parlé et naturel, comme les dialogues d\'un manga publié en France.', 'Rends les expressions et les jeux de mots par un équivalent français, jamais mot à mot.', 'Phrases courtes : la traduction doit tenir dans une bulle, sans rien ajouter.', 'Garde les cris, les hésitations et la ponctuation expressive.'];
-api = (path, method, body) => { if (lkRegles && path === 'api/translate') { const q = JSON.parse(body); if (q.model === 'deepl') body = JSON.stringify({ ...q, consignes: REGLES }); } return lkApi(path, method, body); };
+let lkRegles = false, lkPlus = null; const lkApi = api, lkIA = m => !!m && !brute(m), REGLES = ['Français parlé et naturel, comme les dialogues d\'un manga publié en France.', 'Rends les expressions et les jeux de mots par un équivalent français, jamais mot à mot.', 'Phrases courtes : la traduction doit tenir dans une bulle, sans rien ajouter.', 'Garde les cris, les hésitations et la ponctuation expressive.'];
+api = (path, method, body) => { if (lkRegles && path === 'api/translate') { const q = JSON.parse(body); if (q.model === 'deepl') body = JSON.stringify({ ...q, consignes: REGLES }); }
+  // hors lecture : résumé des chapitres d'avant et corrections faites à la main
+  if (lkPlus && path === 'api/translate') { const q = JSON.parse(body); if (lkIA(q.model)) body = JSON.stringify({ ...q, ...lkPlus }); } return lkApi(path, method, body); };
+// --- Mémoire de l'histoire, relecture et textes de la fiche
+const lkHist = (serie, chap, avec) => { const l = series[skey(serie)]?.histoire || {}, k = Object.keys(l).filter(k => { const n = coll.compare(k, chap); return n < 0 || (avec && !n); }).sort(coll.compare).at(-1); return k ? { chap: k, ...l[k] } : null; };
+const lkCorr = serie => (series[skey(serie)]?.corr || []);
+const lkNote = (serie, en, avant, fr) => { if (!serie || !fr.trim() || !avant?.trim() || norm(avant) === norm(fr)) return; const S = sget(serie), old = (S.corr || []).find(x => x.en === en); S.corr = [...(S.corr || []).filter(x => x.en !== en), { en, avant: old?.avant ?? avant, fr: fr.trim() }].slice(-40); saveSeries(); };
+const lkAide = async q => { const c = { serie: q.serie }, m = q.model; if (!lkIA(m)) throw { kind: 'autre', msg: 'Ce traducteur ne sait pas faire ce travail.' }; if (!isLocal(m)) { if (!keys[models[m]?.provider]) throw { kind: 'cle', msg: `Il manque une clé pour ${NAME[models[m]?.provider] || m}.` }; if (liveCap !== conf.cap) { liveCap = conf.cap; live0 = spent; } if (spent >= live0 + conf.cap) throw { kind: 'plafond', msg: `Plafond de ${usd(conf.cap)} atteint.` }; }
+  try { const r = await lkApi('api/aide', 'POST', JSON.stringify({ ...sheet(c), terms: termsOf(c), ...q })); spent += r.cost || 0; return r; } catch (e) { spent += e?.cost || 0; throw e; } };
 const lkClosed = () => { document.body.classList.remove('lecteur'); native({ cmd: 'ferme' }); };
 const lkWait = async () => { for (let i = 0; busy && i < 1200; i++) await new Promise(r => setTimeout(r, 100)); if (busy) throw { kind: 'occupe', msg: 'Le moteur est déjà occupé.' }; };
 $('#dlg').addEventListener('close', () => { if (document.body.classList.contains('lecteur')) lkClosed(); });
@@ -71,7 +79,7 @@ window.lecteur = {
   async agir(o) { return lkTry(async () => { const p = LP; if (!p) throw { kind: 'page', msg: 'La page n\'est plus ouverte.' }; const b = p.bubbles[o.k]; let msg = '';
     const learn = t => { if (p.engine && t.trim()) remember(memKey(p.engine, p.ch)(b.en), t.trim()); }, online = async f => { if (conf.model && !keys[prov()]) throw { kind: 'cle', msg: `Il manque une clé pour ${NAME[prov()]}.` }; await lkWait(); busy = true; claudeOff = relay = null; p.warn = ''; try { await engines(); return await f(); } finally { busy = fresh = false; } }, why = () => claudeOff ? claudeOff.msg + ' Traduit hors ligne.' : relay ? `${relay.msg} Traduit avec ${LABEL[relay.model]}.` : p.warn || '';
     switch (o.op) {
-      case 'fr': b.fr = o.v; b.ed = true; learn(o.v); break;
+      case 'fr': lkNote(p.ch.serie, b.en, b.fr, o.v); b.fr = o.v; b.ed = true; learn(o.v); break;
       case 'en': b.en = o.v; break;
       case 'moins': b.k = Math.max(.4, b.k * .9); break;
       case 'plus': b.k = Math.min(3, b.k * 1.1); break;
@@ -105,18 +113,37 @@ window.lecteur = {
     p.raw = await build(order(o.mode === 'w' ? await lkRead(p, b, o) : lkMesure(p, await vision.call({ bitmap: b, serie: o.serie || 'x' }, [b])), p, H0), []);
     const n = p.raw.length + (p.greffes?.length || 0); if (!n) return { sig, n: 0, ms: performance.now() - t0, temps: p.temps };
     const k = ++lkN; LR.set(k, { p, o, sig }); while (LR.size > 60) LR.delete(LR.keys().next().value); return { sig, n, cle: k, lot: lkLot(lkMod(o)), ms: performance.now() - t0, temps: p.temps }; }); },
-  async traduireLot(o) { return lkTry(async () => { const l = o.cles.map(k => LR.get(k)); if (l.some(x => !x)) throw { kind: 'perdu', msg: 'Pages à relire.' }; await lkWait(); busy = true; lkVrai = conf.model; window.bulleArret = new AbortController(); const t0 = performance.now(); vite = !!o.vite; lkRegles = !!o.regles;
+  async traduireLot(o) { return lkTry(async () => { const l = o.cles.map(k => LR.get(k)); if (l.some(x => !x)) throw { kind: 'perdu', msg: 'Pages à relire.' }; await lkWait(); busy = true; lkVrai = conf.model; window.bulleArret = new AbortController(); const t0 = performance.now(); vite = !!o.vite; lkRegles = !!o.regles; lkPlus = null;
     try { claudeOff = relay = null; if (liveCap !== conf.cap) { liveCap = conf.cap; live0 = spent; } budget = live0 + conf.cap; conf.model = o.modele ?? lkVrai; strict = !!conf.model; fresh = !!o.refaire; await engines();
-      l.sort((a, b) => a.o.i - b.o.i); const c = l[0].p.ch, sig = l[0].sig; if (c.sfrSig !== sig) { c.sfr = new Map(); c.sfrSig = sig; } for (const x of l) { x.p.warn = ''; lkPut(c, x.p); }
+      l.sort((a, b) => a.o.i - b.o.i); const c = l[0].p.ch, sig = l[0].sig; if (o.memoire) lkPlus = { histoire: lkHist(c.serie, c.chap)?.tout || '', exemples: lkCorr(c.serie).slice(-12) }; if (c.sfrSig !== sig) { c.sfr = new Map(); c.sfrSig = sig; } for (const x of l) { x.p.warn = ''; lkPut(c, x.p); }
       const go = async g => { const U = [], seen = new Set(); for (const [k, x] of g.entries()) for (const b of x.p.raw) { if (b.sid) { if (seen.has(b.sid) || (!fresh && c.sfr.has(b.sid))) continue; seen.add(b.sid); } U.push([b, k + 1]); }
         if (U.length) { const t = await translate(g[0].p, U.map(u => u[0].en), undefined, g.length > 1 ? U.map(u => u[1]) : undefined); U.forEach(([b], i) => { b.fr = t.fr[i]; if (b.sid) c.sfr.set(b.sid, b.fr); }); for (const x of g) x.p.warn ||= g[0].p.warn; }
         for (const x of g) { const p = x.p; for (const b of p.raw) if (b.sid) b.fr = c.sfr.get(b.sid); p.bubbles = p.raw; delete p.raw; dropUnits(p); if (p.greffes?.length) p.bubbles = order([...p.bubbles, ...p.greffes], p, p.w * 1.45); delete p.greffes; p.engine = p.warn ? '' : conf.model; if (x.o.i === x.o.total) keepStory(c); } };
       try { await go(l); } catch (e) { if (!e?.split) throw e; for (const x of l) await go([x]); }
       return { ok: true, ms: performance.now() - t0, pages: l.length };
     } catch (e) { for (const x of l) if (x.p.raw) x.p.ch.pages = x.p.ch.pages.filter(q => q !== x.p); if (window.bulleArret?.signal.aborted) throw { kind: 'interrompu', msg: 'Une page affichée passe devant.' }; if (e?.halt) throw { kind: claudeOff?.kind || 'autre', msg: claudeOff?.msg || e.message }; throw e; }
-    finally { window.bulleArret = null; busy = strict = fresh = false; budget = Infinity; conf.model = $('#eng').value = lkVrai; lkVrai = null; if (lkGarde) { lkGarde = false; await saveConf(); } } }); },
+    finally { lkPlus = null; window.bulleArret = null; busy = strict = fresh = false; budget = Infinity; conf.model = $('#eng').value = lkVrai; lkVrai = null; if (lkGarde) { lkGarde = false; await saveConf(); } } }); },
   async rendre(o) { return lkTry(async () => { const x = LR.get(o.cle); if (!x || x.p.raw) throw { kind: 'perdu', msg: 'Page à relire.' }; const { p, sig } = x, t0 = performance.now(); LR.delete(o.cle);
     const img = await lkImage(p), bulles = await lkPack(p); if (p !== LP) { p.blob = null; for (const q of p.bubbles) q.patch = null; } return { sig, n: p.bubbles.length, sure: !p.warn, fr: o.texte ? p.bubbles.map(q => [q.en, q.fr]) : undefined, ...img, bulles, ms: performance.now() - t0 }; }); },
+  // Chapitre fini : relecture (o.relire) puis résumé (o.resumer). o.pages : [{ i, bulles }], dans l'ordre.
+  async finir(o) { return lkTry(async () => { await this.pret(); await loadWords().catch(() => {}); const t0 = performance.now(), m = o.modele ?? conf.model, L = [], corrections = [], had = new Map();
+    for (const p of o.pages) JSON.parse(p.bulles).bubbles.forEach((b, k) => { if (!b.en?.trim() || !b.fr?.trim()) return; const x = { i: p.i, k, en: b.en, fr: b.fr, ed: !!b.ed }; const j = b.bord ? had.get(b.en + '\u0001' + b.fr) : null; if (j) return j.jumelles.push(x); x.jumelles = []; if (b.bord) had.set(b.en + '\u0001' + b.fr, x); L.push(x); });
+    if (!L.length) return { corrections, vide: true }; const avant = lkHist(o.serie, o.chap), q = { serie: o.serie, chapitre: o.chap, model: m, resume: avant?.tout || '' };
+    if (o.relire) for (let a = 0; a < L.length; a += 50) { const g = L.slice(a, a + 50), r = await lkAide({ ...q, kind: 'relire', exemples: lkCorr(o.serie).slice(-12), lignes: g.map((x, id) => ({ id, en: x.en, fr: x.fr })) });
+      // un relecteur qui veut tout refaire s'est trompé de travail : on garde la traduction
+      const l = (r.corrections || []).filter((c, n, all) => { const x = g[c.id], f = c.fr?.trim(); return x && !x.ed && f && norm(f) !== norm(x.fr) && all.findIndex(d => d.id === c.id) === n && f.length <= Math.max(12, x.en.length * 1.6, c.pourquoi === 'longueur' ? 0 : x.fr.length * 1.25) && (c.pourquoi !== 'longueur' || f.length < x.fr.length); });
+      if (l.length > Math.max(3, g.length * .4)) continue; for (const c of l) { const x = g[c.id], f = post(c.fr.replace(/\s+/g, ' ').trim()); for (const y of [x, ...x.jumelles]) corrections.push({ i: y.i, k: y.k, en: y.en, avant: y.fr, fr: f, pourquoi: c.pourquoi || '' }); x.fr = f; } }
+    let resume = '', chapitre = ''; if (o.resumer) { let tout = avant?.tout || ''; for (let a = 0; a < L.length; a += 160) { const r = await lkAide({ ...q, kind: 'resumer', resume: tout, exemples: [], lignes: L.slice(a, a + 160).map((x, id) => ({ id, en: '', fr: x.fr })) }); tout = r.resume.trim().slice(0, 1600); chapitre = [chapitre, (r.chapitre || '').trim()].filter(Boolean).join(' ').slice(0, 900); }
+      const S = sget(o.serie), h = S.histoire ??= {}; h[o.chap] = { tout, chapitre }; const k = Object.keys(h).sort(coll.compare); while (k.length > 60) delete h[k.shift()]; saveSeries(); resume = tout; }
+    return { corrections, resume, chapitre, ms: performance.now() - t0 }; }); },
+  // Change des répliques dans une page déjà traduite, sans rien redemander. o.textes : { numéro: français }
+  async appliquer(o) { return lkTry(async () => { await this.pret(); await fontsOK; const q = JSON.parse(o.bulles), c = lkChap(o), p = { blob: await lkBlob(o), ch: c, i: o.i, engine: q.engine, bords: q.bords }, b = await createImageBitmap(p.blob); p.w = b.width; p.h = b.height; b.close();
+    p.bubbles = await lkUnpack(q.bubbles); for (const k in o.textes) { const b = p.bubbles[k]; if (b) { b.fr = o.textes[k]; if (p.engine) remember(memKey(p.engine, c)(b.en), b.fr); } } return { ...await lkImage(p), bulles: await lkPack(p) }; }); },
+  async histoire(o) { return lkTry(async () => { await this.pret(); return lkHist(o.serie, o.chap, true) || {}; }); },
+  // Résumé de la série et titres de chapitres
+  async textes(o) { return lkTry(async () => { await this.pret(); await reModels(); const m = o.modele ?? conf.model; if (lkIA(m)) return { l: (await lkAide({ serie: o.serie || '', model: m, kind: 'textes', textes: o.l })).textes };
+    if (m) { const r = await lkApi('api/translate', 'POST', JSON.stringify({ model: m, serie: '', bubbles: o.l.map((en, id) => ({ id, en })), only: [], terms: [] })); spent += r.cost || 0; return { l: o.l.map((_, i) => r.t.find(t => t.id === i)?.fr || '') }; }
+    await engines(); await mt.ready(); const l = []; for (const t of o.l) { const s = t.split(/(?<=[.!?…])\s+/); l.push((await mt.call({ texts: s })).join(' ')); } return { l }; }); },
   // Laisse la place à une page affichée : la demande en cours est abandonnée, ses pages restent lues.
   interrompre() { window.bulleArret?.abort(); return true; },
   oublier(l) { for (const k of l) LR.delete(k); return true; },
@@ -133,7 +160,7 @@ window.lecteur = {
       case 'cle-retiree': await fetch('api/key?p=' + o.service, { method: 'DELETE', headers: H }); keys[o.service] = false; if (prov() === o.service) { conf.model = $('#eng').value = ''; await saveConf(); } return {};
       case 'quota': { const r = await api('api/deepl', 'GET'); return { utilises: r.character_count, limite: r.character_limit }; }
       case 'memoire': mem.clear(); memNew = []; await fetch('api/mem', { method: 'DELETE', headers: H }); return {};
-      case 'serie': return { termes: S.terms, persos: S.chars || [], relations: S.rel || [] };
+      case 'serie': return { termes: S.terms, persos: S.chars || [], relations: S.rel || [], corrigees: (S.corr || []).length };
       case 'termes': S.terms = o.v; saveSeries(); return {};
       case 'persos': S.chars = o.v; S.rel = o.relations; saveSeries(); return {};
       case 'noms': { const n = chapters.length; for (const x of LK.values()) if (skey(x.serie) === skey(o.serie)) chapters.push(x); try { return { noms: (await suggest({ serie: o.serie }, o.sauf.map(x => x.toLowerCase()))).map(x => x[0]) }; } finally { chapters.length = n; } }

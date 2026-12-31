@@ -104,33 +104,41 @@ struct ReleaseCalendarView: View {
     private var releases: [Date: [Release]] { model.releases }
 
     var body: some View {
-        List {
-            Section {
+        // une simple colonne : une liste avec des fiches de séries pouvait rester vide à sa première ouverture
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
                 VStack(spacing: 10) {
                     header
                     grid
                 }
-                .listRowInsets(.init(top: 10, leading: 12, bottom: 12, trailing: 12))
-                .gesture(DragGesture(minimumDistance: 40).onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                .padding(12)
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
                     move(value.translation.width < 0 ? 1 : -1)
                 })
-            } footer: {
                 HStack(spacing: 14) {
                     Label { Text("Sorti") } icon: { dot(false) }
                     Label { Text("Attendu") } icon: { dot(true) }
                 }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+
+                Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide)).capitalized)
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+                dayList
             }
-            Section(day.formatted(.dateTime.weekday(.wide).day().month(.wide)).capitalized) {
-                let list = releases[day] ?? []
-                if list.isEmpty {
-                    Text(model.isLoaded ? "Aucun chapitre ce jour-là." : "Chargement…").foregroundStyle(.secondary)
-                }
-                ForEach(list) { release in
-                    NavigationLink { AnyView(MangaView(manga: release.manga, path: path)) } label: { row(release) }
-                }
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
         }
+        .background(Color(uiColor: .systemGroupedBackground))
         .navigationTitle(Self.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -143,6 +151,35 @@ struct ReleaseCalendarView: View {
         }
         .task { await load() }
         .onReceive(NotificationCenter.default.publisher(for: .updateLibrary)) { _ in Task { await load() } }
+    }
+
+    private var dayList: some View {
+        let list = releases[day] ?? []
+        return VStack(alignment: .leading, spacing: 0) {
+            if list.isEmpty {
+                Text(model.isLoaded ? "Aucun chapitre ce jour-là." : "Chargement…").foregroundStyle(.secondary).padding(14)
+            }
+            ForEach(list) { release in
+                Button { open(release.manga) } label: {
+                    HStack {
+                        row(release)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if release.id != list.last?.id { Divider().padding(.leading, 66) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private func open(_ manga: AidokuRunner.Manga) {
+        path.push(MangaViewController(manga: manga, parent: path.rootViewController))
     }
 
     private var header: some View {

@@ -834,11 +834,12 @@ extension LocalFileManager {
         let source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd,
             eventMask: [.write, .delete, .rename],
-            queue: DispatchQueue.global(qos: .background)
+            // the scan holds this actor: in the background, a busy device could stall it, and any chapter being opened with it
+            queue: DispatchQueue.global(qos: .userInitiated)
         )
         source.setEventHandler {
             // run a scan when a file is changed
-            Task { await LocalFileManager.shared.scanLocalFiles() }
+            Task(priority: .userInitiated) { await LocalFileManager.shared.scanLocalFiles() }
         }
         source.setCancelHandler {
             Task { await LocalFileManager.shared.closeLocalFolderFileDescriptor() }

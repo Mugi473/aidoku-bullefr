@@ -1115,7 +1115,18 @@ enum SelfTest {
                 "fenetre \(window?.isUserInteractionEnabled ?? false)", "actif \(UIApplication.shared.applicationState.rawValue)"
             ]
             library.navigationController?.popToRootViewController(animated: false)
-            if !isCalendarDrawn, let navigation = library.navigationController { await tryOtherScreens(library, navigation) }
+            if let navigation = library.navigationController {
+                // l'ancienne construction, ouverte pour la première fois elle aussi
+                await pause(0.5)
+                navigation.pushViewController(
+                    UIHostingController(rootView: OldCalendar().environmentObject(NavigationCoordinator(rootViewController: library))), animated: true
+                )
+                await pause(3)
+                result["calendrier-ancien"] = isDrawn() ? "visible" : "vide"
+                navigation.popToRootViewController(animated: false)
+                await pause(0.5)
+                if !isCalendarDrawn { await tryOtherScreens(library, navigation) }
+            }
             if let info = (library.viewModel.pinnedManga + library.viewModel.manga).first(where: { $0.title == "Sans rangement" }) {
                 library.openInfoView(info: info, zoom: false)
                 await pause(2.5)
@@ -1531,6 +1542,26 @@ enum SelfTest {
             return find(controller.presentedViewController)
         }
         return find(window?.rootViewController)
+    }
+}
+
+/// Première version du calendrier, gardée pour comparer : une liste, des liens vers les fiches et un geste.
+private struct OldCalendar: View {
+    @State private var manga: [AidokuRunner.Manga] = []
+    @EnvironmentObject private var path: NavigationCoordinator
+
+    var body: some View {
+        List {
+            Section {
+                VStack { ForEach(0..<6, id: \.self) { Text("Ligne \($0)").font(.title) } }
+                    .frame(maxWidth: .infinity)
+                    .gesture(DragGesture(minimumDistance: 40).onEnded { _ in })
+            }
+            ForEach(manga, id: \.key) { item in NavigationLink { MangaView(manga: item, path: path) } label: { Text(item.title) } }
+        }
+        .navigationTitle("Ancien")
+        .toolbar { Button("Test") {} }
+        .task { manga = await ReleaseCalendarView.releases().values.joined().map(\.manga) }
     }
 }
 #endif

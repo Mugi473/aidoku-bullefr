@@ -36,6 +36,7 @@ struct BulkTrackingView: View {
     @State private var tracker: Tracker?
     @State private var work: Task<Void, Never>?
     @State private var isAdding = false
+    @State private var connected = Self.trackers
     @Environment(\.dismiss) private var dismiss
 
     init(manga: [AidokuRunner.Manga]) {
@@ -78,16 +79,30 @@ struct BulkTrackingView: View {
 
     private var choice: some View {
         List {
-            Section("Sur quel service ?") {
-                ForEach(Self.trackers, id: \.id) { tracker in
-                    Button { search(on: tracker) } label: {
-                        HStack(spacing: 12) {
-                            if let icon = tracker.icon {
-                                Image(uiImage: icon).resizable().frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: 7))
-                            }
-                            Text(tracker.name).foregroundStyle(.primary)
-                        }
+            if connected.isEmpty {
+                Section {
+                    Text("Aucun service n'est connecté. Connecte par exemple AniList ou MyAnimeList, puis reviens ici.")
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section("Sur quel service ?") { services }
+            }
+            Section {
+                NavigationLink(connected.isEmpty ? "Connecter un service" : "Connecter un autre service") { SettingsTrackingView() }
+            }
+        }
+        // au retour des réglages, un service vient peut-être d'être connecté
+        .onAppear { connected = Self.trackers }
+    }
+
+    private var services: some View {
+        ForEach(connected, id: \.id) { tracker in
+            Button { search(on: tracker) } label: {
+                HStack(spacing: 12) {
+                    if let icon = tracker.icon {
+                        Image(uiImage: icon).resizable().frame(width: 32, height: 32).clipShape(RoundedRectangle(cornerRadius: 7))
                     }
+                    Text(tracker.name).foregroundStyle(.primary)
                 }
             }
         }

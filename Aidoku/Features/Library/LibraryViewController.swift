@@ -767,7 +767,7 @@ extension LibraryViewController {
     }
 
     /// Le reste du menu d'une série, pour toute la sélection.
-    private func selectionMenu() -> [UIMenuElement] {
+    func selectionMenu() -> [UIMenuElement] {
         let paths = collectionView.indexPathsForSelectedItems ?? []
         guard !paths.isEmpty else { return [] }
         let ids = selectedInfo.map(\.id)
@@ -1549,12 +1549,10 @@ extension LibraryViewController {
                 self.present(viewController, animated: true)
             })
 
-            if !BulkTrackingView.trackers.isEmpty {
-                actions.append(UIAction(title: "Suivre sur un service", image: UIImage(systemName: "clock.arrow.2.circlepath")) { _ in
-                    let view = BulkTrackingView(manga: mangaInfo.map { $0.toManga().toNew() })
-                    self.present(UIHostingController(rootView: view), animated: true)
-                })
-            }
+            actions.append(UIAction(title: "Suivre sur un service", image: UIImage(systemName: "clock.arrow.2.circlepath")) { _ in
+                let view = BulkTrackingView(manga: mangaInfo.map { $0.toManga().toNew() })
+                self.present(UIHostingController(rootView: view), animated: true)
+            })
 
             var bottomMenuChildren: [UIMenuElement] = []
 

@@ -1216,8 +1216,10 @@ enum SelfTest {
                 library.navigationController?.popToRootViewController(animated: false)
             }
             await pause(1)
-            library.present(UIHostingController(rootView: BulkTrackingView(manga: [])), animated: false)
-            await pause(1)
+            let some = (library.viewModel.pinnedManga + library.viewModel.manga).map { $0.toManga().toNew() }
+            library.present(UIHostingController(rootView: BulkTrackingView(manga: some)), animated: false)
+            await pause(1.5)
+            photo("f2b-suivi-groupe")
             library.dismiss(animated: false)
         }
 
@@ -1431,6 +1433,8 @@ enum SelfTest {
         library.selectAllItems()
         await pause(1.5)
         photo("e3-selection")
+        func titles(_ menu: [UIMenuElement]) -> [String] { menu.flatMap { [$0.title] + titles(($0 as? UIMenu)?.children ?? []) } }
+        result["suivi-groupe"] = titles(library.selectionMenu()).contains("Suivre sur un service")
         library.stopEditing()
         await pause(1.5)
 

@@ -47,6 +47,8 @@ enum SelfTest {
             _ = try? await TachimangaImport.run(backup) { _ in }
         }
         await pause(2)
+        isQuick = true
+        await versionThree()
         await versionFour()
         guard let host = window?.rootViewController, let (manga, _) = await find("Confort"),
               let source = await SourceManager.shared.source(for: manga.sourceKey),
@@ -71,6 +73,45 @@ enum SelfTest {
         }
         result["bande-ouvertures"] = times
         result["bande-ouvre"] = times.allSatisfy { $0 < 12 }
+    }
+
+    private static var isQuick = false
+
+    /// L'écran montre-t-il quelque chose en son milieu ? Une page restée vide est toute noire.
+    private static func isDrawn() -> Bool {
+        guard let window else { return false }
+        let size = CGSize(width: 40, height: 40)
+        var pixels = [UInt8](repeating: 0, count: 1600)
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+        guard
+            let whole = image.cgImage,
+            let part = whole.cropping(to: CGRect(
+                x: Double(whole.width) * 0.1, y: Double(whole.height) * 0.16, width: Double(whole.width) * 0.8, height: Double(whole.height) * 0.3
+            )),
+            let context = CGContext(data: &pixels, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 40, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
+        else { return false }
+        context.draw(part, in: CGRect(origin: .zero, size: size))
+        return pixels.filter { $0 > 14 }.count > 200
+    }
+
+    /// Ouvre le calendrier, regarde s'il s'affiche, et revient.
+    private static func checkCalendar(_ step: String) async {
+        guard isQuick, let host = window?.rootViewController as? TabBarController else { return }
+        let index = host.selectedIndex
+        host.selectedIndex = 0
+        await pause(0.7)
+        guard let navigation = host.selectedViewController as? UINavigationController, let library = navigation.viewControllers.first as? LibraryViewController else {
+            result["cal-\(step)"] = "pas de bibliothèque"
+            return
+        }
+        library.openCalendar()
+        await pause(2.5)
+        result["cal-\(step)"] = isDrawn()
+        navigation.popToRootViewController(animated: false)
+        await pause(0.5)
+        host.selectedIndex = index
+        await pause(0.7)
+        save()
     }
 
     /// Demande au script de noter ce que fait l'app en ce moment.
@@ -1029,6 +1070,7 @@ enum SelfTest {
             photo("f1-calendrier")
             await pause(5)
             photo("f1b-calendrier")
+            result["calendrier-visible"] = isDrawn()
             let top = library.navigationController?.topViewController
             result["calendrier-etat"] = [
                 "\(type(of: top))", "\(top?.view.frame ?? .zero)", "transition \(library.navigationController?.transitionCoordinator != nil)",
@@ -1182,6 +1224,7 @@ enum SelfTest {
         library.navigationController?.popToRootViewController(animated: false)
         await pause(1)
 
+        await checkCalendar("0-depart")
         // vraie mise à jour : la source locale répond, les titres de Tachimanga n'ont pas de source
         await MangaManager.shared.refreshLibrary(forceAll: true)
         let items = LibraryRefresh.shared.items
@@ -1203,6 +1246,7 @@ enum SelfTest {
         result["maj-arret"] = !LibraryRefresh.shared.isRunning
         await pause(1)
 
+        await checkCalendar("1-recap")
         // sélection
         library.setEditing(true, animated: false)
         await pause(1)
@@ -1212,6 +1256,7 @@ enum SelfTest {
         library.stopEditing()
         await pause(1.5)
 
+        await checkCalendar("2-selection")
         // recherche dans la bibliothèque, avec le lien vers les sources
         if let search = library.navigationItem.searchController {
             search.isActive = true
@@ -1225,6 +1270,7 @@ enum SelfTest {
             await pause(1)
         }
 
+        await checkCalendar("3-recherche")
         // fiche d'une série
         if let info = (library.viewModel.pinnedManga + library.viewModel.manga).first {
             library.openInfoView(info: info, zoom: false)
@@ -1239,16 +1285,19 @@ enum SelfTest {
             library.navigationController?.popViewController(animated: false)
         }
 
+        await checkCalendar("4-fiche")
         // paramètres rangés
         host.selectedIndex = MainTab.shown.firstIndex(of: .settings) ?? 3
         await pause(1.5)
         photo("e7-parametres")
+        await checkCalendar("5-parametres")
         host.search(for: "")
         await pause(2)
         photo("e8-recherche-globale")
         result["recherche"] = host.selectedViewController != nil
         host.selectedIndex = 0
         await pause(1)
+        await checkCalendar("6-recherche-globale")
         save()
     }
 

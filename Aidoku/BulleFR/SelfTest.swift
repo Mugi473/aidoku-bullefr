@@ -1057,6 +1057,26 @@ enum SelfTest {
         host.dismiss(animated: false)
         await pause(1)
         save()
+        // « Tout mettre à jour » dans Parcourir, avec deux fausses sources sans fichier : le bouton va au bout et le dit
+        host.selectedIndex = MainTab.shown.firstIndex(of: .browse) ?? 1
+        await pause(1.5)
+        if let browse = find(BrowseViewController.self, in: host) {
+            browse.viewModel.updatesSources = ["Source A", "Source B"].map {
+                .init(sourceId: $0, name: $0, languages: ["en"], version: 2, contentRating: .safe)
+            }
+            browse.updateDataSource()
+            await pause(1)
+            photo("f9-sources")
+            await browse.updateAllSources()
+            await pause(1)
+            photo("f9b-sources")
+            let alert = browse.presentedViewController as? UIAlertController
+            result["sources-toutes"] = browse.updateProgress == nil && alert?.message?.contains("Source A, Source B") == true
+            browse.dismiss(animated: false)
+            await pause(1)
+        }
+        host.selectedIndex = 0
+
         // vraie recherche chez MangaUpdates : dépend du site, donc notée sans être exigée
         do {
             result["mangaupdates"] = try await TrackerManager.mangaupdates.search(title: "Berserk", includeNsfw: false).prefix(3).map { $0.title ?? "" }

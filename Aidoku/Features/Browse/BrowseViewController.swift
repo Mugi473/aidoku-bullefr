@@ -116,6 +116,9 @@ class BrowseViewController: BaseTableViewController {
         ])
     }
 
+    /// Avancement de « Tout mettre à jour ».
+    private(set) var updateProgress: (done: Int, total: Int)?
+
     override func observe() {
         addObserver(forName: MainTab.didChange) { [weak self] _ in self?.updateNavbar() }
         // source installed/imported/pinned
@@ -365,6 +368,9 @@ extension BrowseViewController {
         switch currentSection {
             case .updates:
                 config.title = NSLocalizedString("UPDATES")
+                config.isBusy = updateProgress != nil
+                config.buttonTitle = updateProgress.map { "\($0.done)/\($0.total)" } ?? "Tout mettre à jour"
+                config.onButton = { [weak self] in Task { await self?.updateAllSources() } }
             case .pinned:
                 config.title = NSLocalizedString("PINNED")
             case .installed:
@@ -736,6 +742,48 @@ extension BrowseViewController: @MainActor SourceCellDelegate {
             let installedSource = await SourceManager.shared.importSource(from: url)
             cell.getButton.buttonState = installedSource == nil ? .fail : .get
         }
+    }
+
+    /// Met à jour toutes les sources qui ont une nouvelle version, l'une après l'autre.
+    func updateAllSources() async {
+        guard updateProgress == nil else { return }
+        // la liste change à chaque source installée : on garde celle du départ
+        let sources = viewModel.updatesSources
+        guard !sources.isEmpty else { return }
+        var failed: [String] = []
+        updateProgress = (0, sources.count)
+        refreshUpdateHeader()
+        for (index, source) in sources.enumerated() {
+            let isUpdated = if let url = source.externalInfo?.fileURL {
+                await SourceManager.shared.importSource(from: url) != nil
+            } else {
+                false
+            }
+            if !isUpdated { failed.append(source.name) }
+            updateProgress = (index + 1, sources.count)
+            refreshUpdateHeader()
+        }
+        updateProgress = nil
+        refreshUpdateHeader()
+        guard !failed.isEmpty, view.window != nil, presentedViewController == nil else { return }
+        let alert = UIAlertController(
+            title: failed.count == 1 ? "Une source n'a pas pu être mise à jour" : "\(failed.count) sources n'ont pas pu être mises à jour",
+            message: failed.joined(separator: ", ") + ".\nVérifie la connexion et réessaie.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: NSLocalizedString("OK"), style: .cancel))
+        present(alert, animated: true)
+    }
+
+    private func refreshUpdateHeader() {
+        guard
+            let section = dataSource.snapshot().indexOfSection(.updates),
+            let header = tableView.headerView(forSection: section),
+            var config = header.contentConfiguration as? SmallSectionHeaderConfiguration
+        else { return }
+        config.isBusy = updateProgress != nil
+        config.buttonTitle = updateProgress.map { "\($0.done)/\($0.total)" } ?? "Tout mettre à jour"
+        header.contentConfiguration = config
     }
 
     func warningButtonPressed(cell: SourceTableViewCell) {

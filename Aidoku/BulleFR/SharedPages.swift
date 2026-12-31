@@ -88,7 +88,7 @@ extension CloudFolder {
         let candidates = sharedNames(series).filter { $0.hash == hash }
         let accepted = signatures.map(SharedName.clean)
         let found = candidates.first { $0.isCorrection && $0.device != CloudSync.device }
-            ?? (onlyCorrection ? nil : candidates.first { accepted.contains($0.signature) }
+            ?? (onlyCorrection ? nil : accepted.lazy.compactMap { signature in candidates.first { $0.signature == signature } }.first
                 ?? candidates.filter { $0.device != CloudSync.device && $0.rank >= rank && !$0.isCorrection }.max { $0.rank < $1.rank })
         guard let found, let folder = try? sharedFolder(series) else { return nil }
         let base = folder.appendingPathComponent(found.text)

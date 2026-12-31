@@ -31,6 +31,8 @@ final class ReaderTranslationController: NSObject {
     private(set) lazy var againButton = makeButton("arrow.clockwise", "Refaire cette page") { $0.translateAgain() }
     private(set) lazy var settingsButton = makeButton("globe", "Réglages de traduction") { $0.openSettings() }
 
+    /// Chapitre ouvert, depuis quand, et s'il est encore temps de proposer une version.
+    private var opened: (chapter: String, date: Date, isFirst: Bool)?
     private var progressObserver: AnyCancellable?
     private var panel: UIHostingController<PageDialoguesView>?
     private weak var sheet: UIViewController?
@@ -141,6 +143,7 @@ extension ReaderTranslationController {
                     job(in: pages, at: position, priority: priority(position) ?? 5)
                 })
             }
+            offerVersions()
         }
         updateStatus()
     }
@@ -221,12 +224,63 @@ extension ReaderTranslationController {
 // MARK: - Commandes
 extension ReaderTranslationController {
     /// Appui long sur le bouton Traduire.
-    var menu: [UIMenuElement] {
-        [
-            UIAction(title: "Dialogues de la page", image: UIImage(systemName: "text.bubble")) { [weak self] _ in self?.toggleDialogues() },
-            UIAction(title: "Refaire cette page", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in self?.translateAgain() },
-            UIAction(title: "Réglages de traduction", image: UIImage(systemName: "gearshape")) { [weak self] _ in self?.openSettings() }
-        ]
+    func openMenu(from view: UIView) {
+        guard let presenter, presenter.presentedViewController == nil else { return }
+        let menu = UIHostingController(rootView: QuickTranslationMenu(
+            series: reader?.manga.title ?? "",
+            chapter: reader?.chapter.translationName ?? "",
+            shownModel: shownModel
+        ) { [weak self, weak presenter] action in
+            presenter?.dismiss(animated: true) {
+                switch action {
+                    case .dialogues: self?.toggleDialogues()
+                    case .again: self?.translateAgain()
+                    case .settings: self?.openSettings()
+                }
+            }
+        })
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            menu.modalPresentationStyle = .popover
+            menu.preferredContentSize = CGSize(width: 340, height: 480)
+            menu.popoverPresentationController?.sourceView = view
+            menu.popoverPresentationController?.sourceRect = view.bounds
+        } else {
+            menu.sheetPresentationController?.detents = [.medium(), .large()]
+            menu.sheetPresentationController?.prefersGrabberVisible = true
+        }
+        presenter.present(menu, animated: true)
+    }
+
+    /// Traducteur de la page affichée.
+    var shownModel: String? {
+        guard let page = reader?.pages[safe: currentPages.lowerBound - 1] else { return nil }
+        return TranslationCenter.shared.served[page.translationID]
+    }
+
+    /// Chapitre fait par plusieurs traducteurs, à l'ouverture : lequel lire ? Demandé une seule fois par chapitre.
+    private func offerVersions() {
+        guard let reader, isTranslating, !ChapterTranslator.isTesting, reader.viewIfLoaded?.window != nil, presenter?.presentedViewController == nil else { return }
+        let series = reader.manga.title, chapter = reader.chapter.translationName
+        if opened?.chapter != chapter { opened = (chapter, Date(), opened == nil) }
+        guard let opened, opened.isFirst, opened.date.timeIntervalSinceNow > -20 else { return }
+        let versions = ChapterVersions.shared
+        let least = max(2, versions.total(series, chapter) / 3)
+        let list = versions.list(series, chapter).filter { $0.count >= least }
+        guard list.count > 1, versions.choice(series, chapter) == nil else { return }
+        self.opened?.isFirst = false
+        let alert = UIAlertController(
+            title: "Chapitre déjà traduit",
+            message: "Quelle traduction veux-tu lire ? Un appui long sur Traduire permet d'en changer.",
+            preferredStyle: .alert
+        )
+        for version in list {
+            alert.addAction(UIAlertAction(title: "\(TranslationRelay.name(version.id)) (\(version.count) pages)", style: .default) { _ in
+                versions.choose(version.id, series, chapter)
+                TranslationCenter.shared.settingsDidChange()
+            })
+        }
+        alert.addAction(UIAlertAction(title: "La meilleure", style: .cancel))
+        reader.present(alert, animated: true)
     }
 
     func toggle() {

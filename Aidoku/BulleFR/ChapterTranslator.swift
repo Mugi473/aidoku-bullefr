@@ -31,6 +31,8 @@ final class ChapterTranslator: ObservableObject {
         var step: String?
         /// Fabrique un CBZ français quand tout est traduit.
         var exports = false
+        /// Traducteur choisi pour ce chapitre. Rien : celui des réglages.
+        var model: String?
 
         var id: String { ChapterTranslator.id(manga, chapter) }
         var progress: Double { total == 0 ? 0 : Double(done) / Double(total) }
@@ -74,9 +76,19 @@ final class ChapterTranslator: ObservableObject {
 
     var isRunning: Bool { worker != nil }
 
+    /// Travail demandé par toi et pas encore fini, pour la tâche d'iOS.
+    var requestedTitle: String? {
+        let list = items.filter { item in
+            if case .failed = item.phase { return false }
+            return !item.isAutomatic
+        }
+        guard isRunning, let first = list.first else { return nil }
+        return list.count == 1 ? first.manga.title : "\(list.count) chapitres"
+    }
+
     func item(_ id: String) -> Item? { items.first { $0.id == id } }
 
-    func add(_ manga: AidokuRunner.Manga, _ chapters: [AidokuRunner.Chapter], exports: Bool = false) {
+    func add(_ manga: AidokuRunner.Manga, _ chapters: [AidokuRunner.Chapter], exports: Bool = false, model: String? = nil) {
         let center = TranslationCenter.shared
         if center.blockingError != nil { center.retry(offline: center.isOffline) }
         for chapter in chapters {
@@ -85,8 +97,9 @@ final class ChapterTranslator: ObservableObject {
                 if case .failed = items[index].phase { items[index].phase = .waiting }
                 items[index].exports = items[index].exports || exports
                 items[index].isAutomatic = false
+                if items[index].phase == .waiting { items[index].model = model }
             } else {
-                items.append(Item(manga: manga, chapter: chapter, exports: exports))
+                items.append(Item(manga: manga, chapter: chapter, exports: exports, model: model))
             }
         }
         start()
@@ -144,6 +157,7 @@ final class ChapterTranslator: ObservableObject {
     /// Des pages ont été effacées pour faire de la place : leurs chapitres ne sont plus prêts.
     func forget(_ files: Set<String>) {
         guard !files.isEmpty else { return }
+        ChapterVersions.shared.forget(files)
         let kept = finished.filter { $0.value.isDisjoint(with: files) }
         guard kept.count != finished.count else { return }
         checked = checked.filter { kept[$0] != nil }
@@ -155,6 +169,7 @@ final class ChapterTranslator: ObservableObject {
         checked = []
         finished = [:]
         QualityMode.forgetReviews()
+        ChapterVersions.shared.forgetAll()
         save()
     }
 
@@ -205,6 +220,7 @@ final class ChapterTranslator: ObservableObject {
         let jobs = await Self.jobs(item.manga, item.chapter, store: store).map { job in
             var job = job
             job.isQuality = !item.isAutomatic
+            job.model = item.model
             return job
         }
         guard !jobs.isEmpty else {
@@ -327,14 +343,16 @@ extension ChapterTranslator {
         let all = Double(delivered.count + 1 + left)
         BackgroundTranslation.update(
             done: (Double(delivered.count) + current.progress) / all,
+            step: 1 / Double(current.total) / all,
             title: "\(item.manga.title), \(current.done)/\(current.total)" + (left > 0 ? " · encore \(left) après" : "")
         )
     }
 
     /// Relecture et résumé. Un échec ici ne retire rien : le chapitre est déjà traduit.
     private func polish(_ item: Item, _ jobs: [TranslationCenter.Job], _ results: [Int: TranslationCenter.State]) async {
-        let model = QualityMode.model, id = item.id
-        let reviews = QualityMode.reviews && !QualityMode.isReviewed(id)
+        let model = item.model.flatMap { QualityMode.canThink($0) ? $0 : nil } ?? QualityMode.model, id = item.id
+        // un traducteur choisi exprès vient de refaire le chapitre : l'ancienne relecture ne compte plus
+        let reviews = QualityMode.reviews && (item.model != nil || !QualityMode.isReviewed(id))
         let summarizes = QualityMode.remembersAway && StoryMemory.shared.entry(item.manga, item.chapter) == nil
         guard reviews || summarizes, QualityMode.allows(model) else { return }
         update(id) { $0.step = reviews ? "Relecture…" : "Résumé…" }
@@ -351,6 +369,26 @@ extension ChapterTranslator {
             LogManager.logger.error("Relecture de \(id) : \(error)")
             notice = (error as? TranslationError)?.message ?? "La relecture n'a pas pu se faire."
         }
+    }
+
+    /// Pages d'un chapitre, reprises ou traduites, plusieurs à la fois.
+    static func states(_ jobs: [TranslationCenter.Job], progress: @MainActor @escaping (Int) -> Void) async -> [Int: TranslationCenter.State] {
+        var results: [Int: TranslationCenter.State] = [:]
+        await withTaskGroup(of: (Int, TranslationCenter.State?).self) { group in
+            var waiting = jobs.indices[...]
+            func ask() {
+                guard let index = waiting.popFirst() else { return }
+                let job = jobs[index]
+                group.addTask { @MainActor in (index, await TranslationCenter.shared.prepare(job)) }
+            }
+            for _ in 0..<8 { ask() }
+            for await (index, state) in group {
+                results[index] = state
+                progress(results.count)
+                ask()
+            }
+        }
+        return results
     }
 
     func finish(
@@ -430,10 +468,10 @@ struct ChapterTranslationButton: View {
                 Label("Arrêter la traduction", systemImage: "stop.circle")
             }
         } else {
-            Button { translator.add(manga, [chapter]) } label: {
+            Button { LaunchTranslationView.present([(manga, [chapter])]) } label: {
                 Label(item == nil ? "Traduire à l'avance" : "Reprendre la traduction", systemImage: "character.bubble")
             }
-            Button { translator.add(manga, [chapter], exports: true) } label: {
+            Button { LaunchTranslationView.present([(manga, [chapter])], exports: true) } label: {
                 Label("Exporter en français (CBZ)", systemImage: "square.and.arrow.up")
             }
             if translator.finished[id] != nil {
@@ -470,7 +508,7 @@ struct ChapterTranslationSection: View {
                                 Text(item.step ?? "\(item.done) sur \(item.total)").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                             case .failed(let message):
                                 Text(message).font(.footnote).foregroundStyle(.orange)
-                                Button("Reprendre") { translator.add(item.manga, [item.chapter]) }.buttonStyle(.borderless)
+                                Button("Reprendre") { translator.add(item.manga, [item.chapter], model: item.model) }.buttonStyle(.borderless)
                         }
                     }
                     .swipeActions {

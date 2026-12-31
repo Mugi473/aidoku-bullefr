@@ -464,6 +464,8 @@ enum SelfTest {
         await pause(1.5)
         photo("5-gemma")
         save()
+        await versions(reader, controller, done)
+        save()
         await separateTranslator(done)
         save()
 
@@ -527,6 +529,9 @@ enum SelfTest {
             result["apple-ia-erreur"] = DeviceTranslators.intelligenceError
         }
         if (try? await engine.select(DeviceTranslators.appleID)) == true {
+            // sinon la page déjà faite par le PC serait reprise
+            await center.store.removeAll()
+            ChapterVersions.shared.forgetAll()
             center.settingsDidChange()
             result["apple-page"] = await wait(90) { done(0) || center.blockingError != nil }
             result["apple-message"] = center.blockingError?.message ?? "traduit"
@@ -544,6 +549,8 @@ enum SelfTest {
         result["modele-message"] = store.problems[model] ?? ""
         await dismiss()
         result["modele-choisi"] = (try? await engine.select(model.rawValue)) == true
+        await center.store.removeAll()
+        ChapterVersions.shared.forgetAll()
         center.settingsDidChange()
         result["modele-page"] = await wait(120) { done(0) || center.blockingError != nil } && center.blockingError == nil
         result["modele-erreur"] = center.blockingError?.message ?? ""
@@ -650,6 +657,49 @@ enum SelfTest {
         host?.dismiss(animated: false)
     }
 
+    /// Appui long, version déjà faite relue sans la refaire, puis changement de version.
+    private static func versions(_ reader: ReaderViewController, _ controller: ReaderTranslationController, _ done: (Int) -> Bool) async {
+        let center = TranslationCenter.shared, engine = TranslationEngine.shared, versions = ChapterVersions.shared
+        let series = reader.manga.title, chapter = reader.chapter.translationName, computer = engine.selected
+        guard let page = reader.pages.first?.translationID, computer.hasPrefix("pc:") else { return }
+        func shown() -> String { center.served[page] ?? "?" }
+        let isMade = shown() == computer
+        // le geste est bien posé sur le bouton
+        func button(_ view: UIView) -> UIView? {
+            if view.gestureRecognizers?.contains(where: { $0 is UILongPressGestureRecognizer && $0.name == "traducteurs" }) == true { return view }
+            return view.subviews.lazy.compactMap(button).first
+        }
+        let hold = button(reader.bottomBar)
+        reader.bottomBar.openTranslationMenu?(hold ?? reader.view)
+        await pause(3)
+        let isOpen = reader.presentedViewController != nil
+        photo("5a-appui-long")
+        await dismiss()
+        // lecture hors ligne : la page du PC reste
+        _ = try? await engine.select("")
+        center.settingsDidChange()
+        _ = await wait(40) { done(0) }
+        let isKept = shown() == computer
+        // l'autre version, si elle existe, vient sans traduire
+        controller.translateAgain()
+        _ = await wait(40) { done(0) && shown().isEmpty }
+        let isAgain = shown().isEmpty
+        versions.choose(computer, series, chapter)
+        center.settingsDidChange()
+        _ = await wait(40) { done(0) }
+        let isBack = shown() == computer
+        versions.choose("", series, chapter)
+        center.settingsDidChange()
+        _ = await wait(40) { done(0) }
+        let isOther = shown().isEmpty
+        result["versions"] = isMade && hold != nil && isOpen && isKept && isAgain && isBack && isOther
+        result["versions-detail"] = [isMade, hold != nil, isOpen, isKept, isAgain, isBack, isOther]
+        versions.choose(nil, series, chapter)
+        _ = try? await engine.select(computer)
+        center.settingsDidChange()
+        _ = await wait(60) { done(0) }
+    }
+
     /// Lecture hors ligne pendant que le PC prépare un autre chapitre, puis pages gardées après un changement de réglage.
     private static func separateTranslator(_ done: (Int) -> Bool) async {
         guard let (manga, chapter) = await find("Webtoon") else { return }
@@ -674,7 +724,10 @@ enum SelfTest {
         result["avance-separee-detail"] = [isReady, isFromComputer, isLive]
         // retour au même traducteur : les pages faites par le PC ne sont pas refaites
         let files = translator.finished[id]
+        result["versions-chapitre"] = ChapterVersions.shared.list(manga.title, chapter.translationName).contains { $0.id == computer }
+            && ChapterVersions.shared.files(manga.title, chapter.translationName, best: [computer]) != nil
         translator.forgetAll()
+        for key in ["Yomibulle.traducteursAvancePasses", "Yomibulle.traducteursQualitePasses"] { UserDefaults.standard.removeObject(forKey: key) }
         UserDefaults.standard.set(TranslationRelay.sameAsReading, forKey: TranslationRelay.aheadKey)
         center.settingsDidChange()
         translator.add(manga, [chapter])
@@ -710,6 +763,11 @@ enum SelfTest {
         host?.present(UIHostingController(rootView: ChapterReviewView(manga: manga, chapter: chapter)), animated: false)
         await pause(6)
         photo("g1-relecture")
+        host?.dismiss(animated: false)
+        await pause(1)
+        LaunchTranslationView.present([(manga, Array(repeating: chapter, count: 12))])
+        await pause(2)
+        photo("g1b-lancer")
         host?.dismiss(animated: false)
         await pause(1)
         let isApplied = await review.apply()

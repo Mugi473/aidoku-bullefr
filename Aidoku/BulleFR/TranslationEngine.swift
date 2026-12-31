@@ -559,10 +559,9 @@ extension TranslationEngine {
 
     /// Change dès que le traducteur, le style, le lexique ou les personnages changent.
     /// La première est celle des nouvelles pages, les autres restent acceptées.
-    func signatures(series: String, mode: String, relay: String?) async throws -> [String] {
-        var options: [String: Any] = ["serie": series, "mode": mode, "vite": Self.isFast]
-        if let relay { options["modele"] = relay }
-        return try await call("return await window.lecteur.signature(o)", ["o": options]) as? [String] ?? []
+    func signatures(series: String, mode: String, models: [String]) async throws -> [[String]] {
+        let options: [String: Any] = ["serie": series, "mode": mode, "vite": Self.isFast, "modeles": models]
+        return try await call("return await window.lecteur.signatures(o)", ["o": options]) as? [[String]] ?? []
     }
 
     struct Translator: Identifiable, Hashable {

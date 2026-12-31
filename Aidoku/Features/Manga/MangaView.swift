@@ -754,7 +754,7 @@ extension MangaView {
             let chapters = (viewModel.manga.chapters ?? viewModel.chapters)
                 .filter { selectedChapters.contains($0.key) }
                 .reversed()
-            ChapterTranslator.shared.add(viewModel.manga, Array(chapters))
+            LaunchTranslationView.present([(viewModel.manga, Array(chapters))])
             withAnimation {
                 editMode = .inactive
             }

@@ -236,7 +236,7 @@ class ReaderViewController: BaseObservingViewController {
         more.accessibilityLabel = "Autres actions"
         navigationItem.rightBarButtonItems = [more]
         bottomBar.source = { [weak self] in self?.item(for: $0) ?? UIBarButtonItem() }
-        bottomBar.translationMenu = { [weak self] in self?.translationController.menu ?? [] }
+        bottomBar.openTranslationMenu = { [weak self] in self?.translationController.openMenu(from: $0) }
 
         // fix navbar being clear
         let navigationBarAppearance = UINavigationBarAppearance()

@@ -45,25 +45,6 @@ enum UnreadTranslation {
             alert.addAction(UIAlertAction(title: "OK", style: .default))
             return host.present(alert, animated: true)
         }
-        let isSingle = work.count == 1
-        var message = isSingle ? work[0].manga.title : "Dans \(work.count) séries."
-        if let model = TranslationEngine.shared.known.isEmpty ? nil : QualityMode.model {
-            message += "\nTraducteur : \(TranslationRelay.name(model))."
-            if QualityMode.isPaid(model) { message += " Ce service est payant : ton plafond de dépense s'applique." }
-        }
-        let alert = UIAlertController(title: "\(count) chapitre\(count > 1 ? "s" : "") à traduire", message: message, preferredStyle: .alert)
-        for limit in [5, 10] where work.contains(where: { $0.chapters.count > limit }) {
-            alert.addAction(UIAlertAction(title: isSingle ? "Les \(limit) prochains" : "Les \(limit) prochains de chaque série", style: .default) { _ in
-                start(work, limit: limit)
-            })
-        }
-        alert.addAction(UIAlertAction(title: count > 1 ? "Tout traduire" : "Traduire", style: .default) { _ in start(work, limit: .max) })
-        alert.addAction(UIAlertAction(title: "Annuler", style: .cancel))
-        host.present(alert, animated: true)
-    }
-
-    static func start(_ work: [(manga: AidokuRunner.Manga, chapters: [AidokuRunner.Chapter])], limit: Int) {
-        BackgroundTranslation.askForNotifications()
-        for item in work { ChapterTranslator.shared.add(item.manga, Array(item.chapters.prefix(limit))) }
+        LaunchTranslationView.present(work)
     }
 }

@@ -154,8 +154,10 @@ struct QualityModeSection: View {
         if BackgroundTranslation.isSupported {
             Section {
                 Toggle("Continuer app fermée", isOn: $continuesInBackground)
-                if let report = BackgroundTranslation.lastReport {
-                    LabeledContent("Dernière fois") { Text(report).multilineTextAlignment(.trailing) }
+                if !BackgroundTranslation.reports.isEmpty {
+                    DisclosureGroup("Dernières fois") {
+                        ForEach(Array(BackgroundTranslation.reports.enumerated()), id: \.offset) { Text($0.element).font(.footnote) }
+                    }
                 }
             } footer: {
                 Text("iOS affiche l'avancement et peut ralentir ou arrêter la tâche : la suite reprend alors à ton retour. Fermer l'app depuis le multitâche l'arrête aussi. Fonctionne le mieux avec ton PC ou un service en ligne.")

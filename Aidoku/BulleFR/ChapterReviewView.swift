@@ -11,12 +11,15 @@ import SwiftUI
 @MainActor
 final class ChapterReview: ObservableObject {
     enum Phase: Equatable {
+        case choosing
         case working(String)
         case ready
         case message(String)
     }
 
-    @Published var phase = Phase.working("Ouverture du chapitre…")
+    @Published var phase = Phase.choosing
+    /// Rien : le traducteur des réglages.
+    @Published var model: String?
     @Published var fixes: [TranslationEngine.Fix] = []
     @Published var refused: Set<String> = []
 
@@ -34,12 +37,14 @@ final class ChapterReview: ObservableObject {
     var accepted: [TranslationEngine.Fix] { fixes.filter { !refused.contains($0.id) } }
 
     func start() async {
+        phase = .working("Ouverture du chapitre…")
         do {
             if TranslationEngine.shared.known.isEmpty { _ = try await TranslationEngine.shared.translators() }
-            let model = QualityMode.model
-            guard QualityMode.canThink(model) else { return phase = .message("\(QualityMode.need)\n\nChoisis-en une dans Réglages de traduction, « Quand tu ne lis pas ».") }
+            let model = model ?? QualityMode.model
+            guard QualityMode.canThink(model) else { return phase = .message("\(QualityMode.need)") }
             jobs = await ChapterTranslator.jobs(manga, chapter, store: store)
-            for (index, job) in jobs.enumerated() { results[index] = await TranslationCenter.shared.prepare(job) }
+            let count = jobs.count
+            results = await ChapterTranslator.states(jobs) { [weak self] in self?.phase = .working("Ouverture du chapitre, \($0) sur \(count)…") }
             phase = .working("Relecture par \(TranslationRelay.name(model))…")
             fixes = try await ChapterTranslator.shared.finish(manga, chapter, jobs, results, model: model, reviews: true, summarizes: false)
             guard !Task.isCancelled else { return }
@@ -89,6 +94,7 @@ struct ChapterReviewView: View {
         NavigationStack {
             Group {
                 switch review.phase {
+                    case .choosing: chooser
                     case .working(let text):
                         VStack(spacing: 14) {
                             ProgressView()
@@ -114,8 +120,24 @@ struct ChapterReviewView: View {
                 }
             }
         }
-        .task { await review.start() }
         .onDisappear { review.close() }
+    }
+
+    private var chooser: some View {
+        Form {
+            Section {
+                LaunchModelPicker(model: $review.model, needsThinking: true)
+            } header: {
+                Text(review.chapter.formattedTitle())
+            } footer: {
+                Text("L'IA relit tout le chapitre et propose ses corrections. Rien ne change sans ton accord.")
+            }
+            Section {
+                Button { Task { await review.start() } } label: {
+                    Text("Lancer la relecture").fontWeight(.semibold).frame(maxWidth: .infinity)
+                }
+            }
+        }
     }
 
     private var list: some View {

@@ -141,7 +141,8 @@ final class ReaderBottomBar: UIView {
 
     /// État et action de chaque bouton, tenus par le lecteur.
     var source: ((ReaderTool) -> UIBarButtonItem)?
-    var translationMenu: (() -> [UIMenuElement])?
+    /// Appui long sur « Traduire ».
+    var openTranslationMenu: ((UIView) -> Void)?
 
     private let slider: UIView
     private let sliderBox = UIVisualEffectView()
@@ -219,10 +220,17 @@ final class ReaderBottomBar: UIView {
         for (tool, button) in buttons {
             guard let item = source?(tool) else { continue }
             if button.configuration?.image != item.image { button.configuration?.image = item.image }
-            button.isHidden = item.isHidden
-            button.isEnabled = item.isEnabled
+            // rien n'est réécrit sans raison : la barre se rafraîchit à chaque page traduite, même sous le doigt
+            if button.isHidden != item.isHidden { button.isHidden = item.isHidden }
+            if button.isEnabled != item.isEnabled { button.isEnabled = item.isEnabled }
             button.accessibilityLabel = item.accessibilityLabel ?? tool.title
         }
+    }
+
+    @objc private func holdTranslate(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let view = gesture.view else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        openTranslationMenu?(view)
     }
 
     private func row() -> UIStackView {
@@ -254,11 +262,19 @@ final class ReaderBottomBar: UIView {
                 UIApplication.shared.sendAction(action, to: item.target, from: item, for: nil)
             }
         }, for: .touchUpInside)
-        if tool == .translate, !ReaderBar.isSeparate {
-            // appui long : le reste de la traduction
-            button.menu = UIMenu(children: [
-                UIDeferredMenuElement.uncached { [weak self] completion in completion(self?.translationMenu?() ?? []) }
-            ])
+        if tool == .translate {
+            let press = UILongPressGestureRecognizer(target: self, action: #selector(holdTranslate))
+            press.name = "traducteurs"
+            press.minimumPressDuration = 0.4
+            press.allowableMovement = 30
+            button.addGestureRecognizer(press)
+            button.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: "Choisir le traducteur") { [weak self, weak button] _ in
+                    guard let button else { return false }
+                    self?.openTranslationMenu?(button)
+                    return true
+                }
+            ]
         }
         button.widthAnchor.constraint(equalToConstant: Self.size).isActive = true
         buttons.append((tool, button))
@@ -347,7 +363,7 @@ struct ReaderBarSettingsView: View {
                         Text("Boutons séparés").tag(true)
                     }
                 } footer: {
-                    Text("Un seul bouton : un appui traduit, un appui long ouvre les dialogues, « Refaire cette page » et les réglages de traduction.")
+                    Text("Un seul bouton : un appui traduit, un appui long propose les versions déjà traduites, les traducteurs, les dialogues, « Refaire cette page » et les réglages de traduction.")
                 }
             }
         }

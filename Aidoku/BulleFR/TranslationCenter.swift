@@ -41,6 +41,8 @@ final class TranslationCenter {
         var isAhead = false
         /// Demandée par le lecteur pour plus tard : la qualité passe avant la vitesse, tant qu'il ne l'attend pas.
         var isQuality = false
+        /// Traducteur choisi pour cette demande. Rien : celui des réglages.
+        var model: String?
         /// Webtoon : images voisines dans le chapitre.
         var before: Neighbour?
         var after: Neighbour?
@@ -56,7 +58,11 @@ final class TranslationCenter {
     private struct Signatures {
         /// Celle des nouvelles pages.
         let own: String
-        let accepted: [String]
+        let models: [String]
+        /// Par traducteur, avec les réglages actuels.
+        let lists: [String: [String]]
+
+        func model(of signature: String) -> String? { models.first { lists[$0]?.contains(signature) == true } }
     }
 
     private struct ReadPage {
@@ -79,6 +85,8 @@ final class TranslationCenter {
     /// Augmente à chaque correction : l'image change alors que le fichier garde son nom.
     private(set) var revisions: [String: Int] = [:]
     private var hashes: [String: String] = [:]
+    /// Traducteur de la version montrée, par page.
+    private(set) var served: [String: String] = [:]
     /// Le travail se fait à la chaîne : une page est lue pendant que d'autres se traduisent.
     /// `queue` attend la lecture, `pages` attend le texte.
     private var queue: [Job] = []
@@ -152,15 +160,17 @@ final class TranslationCenter {
 
     /// Traduit une page demandée à l'avance et attend le résultat. Rien si les réglages ont changé entre-temps.
     func prepare(_ job: Job) async -> State? {
+        var job = job
+        job.isAhead = true
+        job.priority = Self.aheadPriority
+        // déjà faite, mais par un autre traducteur que celui demandé
+        if let model = required(for: job), served[job.id] != model, wanted[job.id] == nil, !isWaiting(job.id) { states[job.id] = nil }
         switch states[job.id] {
             case .translated(let url) where FileManager.default.fileExists(atPath: url.path): return .translated(url)
             case .empty: return .empty
             default: break
         }
         if let blockingError { return .failed(blockingError) }
-        var job = job
-        job.isAhead = true
-        job.priority = Self.aheadPriority
         return await withCheckedContinuation { continuation in
             waiters[job.id, default: []].append(continuation)
             enqueue([job])
@@ -170,12 +180,33 @@ final class TranslationCenter {
     /// Rien : le traducteur des réglages.
     private func model(for job: Job) -> String? {
         guard job.isAhead, job.priority >= Self.aheadPriority else { return relay }
-        return [isQuality(job) ? QualityMode.translator : nil, TranslationRelay.ahead].compactMap { $0 }
+        return [job.model, isQuality(job) ? QualityMode.translator : nil, TranslationRelay.ahead].compactMap { $0 }
             .first { (aheadPauses[$0] ?? .distantPast) < Date() } ?? relay
     }
 
     /// Une page que l'on attend maintenant repasse en mode rapide.
     private func isQuality(_ job: Job) -> Bool { job.isQuality && job.isAhead && job.priority >= Self.aheadPriority }
+
+    /// Un chapitre demandé avec une IA précise n'est pas « déjà fait » parce qu'une autre est passée avant. Rien : toute version convient.
+    private func required(for job: Job) -> String? {
+        guard isQuality(job) else { return nil }
+        let model = model(for: job) ?? relay ?? TranslationEngine.shared.selected
+        return job.model == model || (!model.isEmpty && QualityMode.canThink(model)) ? model : nil
+    }
+
+    /// Versions qui conviennent, la meilleure d'abord : la tienne, celle de l'avance, celle de la lecture, puis les autres.
+    private func accepted(_ job: Job, _ known: Signatures) -> [String] {
+        if let model = required(for: job) { return [model] }
+        let selected = TranslationEngine.shared.selected
+        let live = relay ?? selected
+        // une page faite hors ligne pendant une panne est refaite dès que le bon traducteur revient
+        let others = known.models.filter { TranslationRelay.rank($0) >= TranslationRelay.rank(live) }
+            .sorted { TranslationRelay.rank($0) > TranslationRelay.rank($1) }
+        var seen: Set<String> = []
+        return (ChapterVersions.shared.picked(job.series, job.chapter, page: job.index)
+            + [QualityMode.translator, TranslationRelay.ahead].compactMap { $0 } + [selected, live] + others)
+            .filter { known.lists[$0] != nil && seen.insert($0).inserted }
+    }
 
     /// Une page préparée à l'avance et maintenant affichée change de traducteur : elle n'attend pas le plus lent.
     private func reroute() {
@@ -285,6 +316,7 @@ final class TranslationCenter {
     func endSession() {
         stop()
         states = [:]
+        served = [:]
         webtoonJobs = [:]
         blockingError = nil
         guard !ChapterTranslator.shared.isRunning else { return }
@@ -479,14 +511,14 @@ final class TranslationCenter {
         let generation = generation
         let engine = TranslationEngine.shared
         if engine.known.isEmpty { _ = try await engine.translators() }
-        let usual = try await engine.signatures(series: series, mode: mode, relay: nil)
-        // pendant un relais, les pages déjà faites par le traducteur habituel restent les meilleures
-        let relayed = relay == nil ? [] : try await engine.signatures(series: series, mode: mode, relay: relay)
-        // une page préparée à l'avance est servie telle quelle à la lecture
-        var ahead: [String] = []
-        for model in TranslationRelay.aheadModels { ahead += try await engine.signatures(series: series, mode: mode, relay: model) }
-        guard let own = (relayed + usual).first else { throw TranslationError(kind: "moteur", message: "Réponse illisible du moteur.") }
-        let value = Signatures(own: own, accepted: ahead + usual + relayed)
+        var seen: Set<String> = []
+        let models = ([relay, engine.selected].compactMap { $0 } + TranslationRelay.aheadModels + ChapterVersions.shared.used + engine.known.filter(\.hasKey).map(\.id))
+            .filter { seen.insert($0).inserted }
+        let lists = try await engine.signatures(series: series, mode: mode, models: models)
+        guard lists.count == models.count, let own = lists.first?.first else {
+            throw TranslationError(kind: "moteur", message: "Réponse illisible du moteur.")
+        }
+        let value = Signatures(own: own, models: models, lists: Dictionary(uniqueKeysWithValues: zip(models, lists)))
         if generation == self.generation { signatures[key] = value }
         return value
     }
@@ -521,9 +553,17 @@ final class TranslationCenter {
             } else {
                 let known = try await signatures(for: job.series, mode: job.mode)
                 var saved: (url: URL, isEmpty: Bool)?
-                for signature in known.accepted where saved == nil { saved = await store.find(hash, signature: signature) }
+                let made = await store.made(hash, known.lists)
+                ChapterVersions.shared.note(made, series: job.series, chapter: job.chapter, page: job.index, total: job.total)
+                let accepted = self.accepted(job, known)
+                for model in accepted {
+                    for signature in known.lists[model] ?? [] where saved == nil {
+                        saved = await store.find(hash, signature: signature)
+                        if saved != nil { served[job.id] = model }
+                    }
+                }
                 let isCorrected = saved?.url.lastPathComponent.contains("-\(TranslationStore.correction).") == true
-                if !isCorrected, let shared = await sharedPage(hash, job, known, onlyCorrection: saved != nil) { saved = shared }
+                if !isCorrected, let shared = await sharedPage(hash, job, known, accepted, onlyCorrection: saved != nil) { saved = shared }
                 if let saved {
                     if generation == self.generation { set(saved.isEmpty ? .empty : .translated(saved.url), for: job.id) }
                     return
@@ -548,7 +588,8 @@ final class TranslationCenter {
                 after: after
             ))
             guard let key = result.key else {
-                _ = try await store.save(nil, bubbles: nil, hash, signature: isWhole ? result.signature : "partiel")
+                let url = try await store.save(nil, bubbles: nil, hash, signature: isWhole ? result.signature : "partiel")
+                if isWhole { remember(url, job, model) }
                 if isWhole { share(nil, nil, hash, series: job.series, signature: result.signature, model: model) }
                 if generation == self.generation { set(.empty, for: job.id) }
                 return
@@ -566,6 +607,14 @@ final class TranslationCenter {
             if skipsAhead([job], from: model(for: job), after: error) { return }
             fail([job], error)
         }
+    }
+
+    private func remember(_ url: URL, _ job: Job, _ model: String?) {
+        let model = model ?? TranslationEngine.shared.selected
+        served[job.id] = model
+        ChapterVersions.shared.add(
+            url.lastPathComponent, by: model, series: job.series, chapter: job.chapter, page: job.index, total: job.total, isAgain: job.again
+        )
     }
 
     /// Le lecteur a pu vouloir cette page pendant qu'elle était lue ou traduite.
@@ -595,16 +644,23 @@ final class TranslationCenter {
 
     /// Page déjà traduite ou corrigée sur un autre appareil. Elle est copiée ici, puis servie comme une page d'ici.
     private func sharedPage(
-        _ hash: String, _ job: Job, _ signatures: Signatures, onlyCorrection: Bool
+        _ hash: String, _ job: Job, _ known: Signatures, _ models: [String], onlyCorrection: Bool
     ) async -> (url: URL, isEmpty: Bool)? {
         guard CloudOptions.sharesPages else { return nil }
-        let rank = TranslationRelay.rank(relay ?? TranslationEngine.shared.selected)
+        // une IA demandée exprès : seule sa version compte
+        let rank = required(for: job) == nil ? TranslationRelay.rank(relay ?? TranslationEngine.shared.selected) : .max
         guard let page = await CloudFolder.pages.sharedPage(
-            hash, series: job.series, signatures: signatures.accepted, rank: rank, onlyCorrection: onlyCorrection
+            hash, series: job.series, signatures: models.flatMap { known.lists[$0] ?? [] }, rank: rank, onlyCorrection: onlyCorrection
         ) else { return nil }
-        let signature = page.isCorrection ? TranslationStore.correction : page.signature ?? signatures.own
+        let signature = page.isCorrection ? TranslationStore.correction : page.signature ?? known.own
         guard let url = try? await store.save(page.image, bubbles: page.bubbles, hash, signature: signature) else { return nil }
         revisions[job.id, default: 0] += 1
+        if let model = page.signature.flatMap({ known.model(of: $0) }) {
+            served[job.id] = model
+            ChapterVersions.shared.add(
+                url.lastPathComponent, by: model, series: job.series, chapter: job.chapter, page: job.index, total: job.total, isAgain: false
+            )
+        }
         return (url, page.image == nil)
     }
 
@@ -689,6 +745,7 @@ final class TranslationCenter {
                 // un résultat partiel est montré, mais sera redemandé la prochaine fois
                 let isSafe = output.isReliable && page.isWhole
                 let url = try await store.save(output.image, bubbles: output.bubbles, page.hash, signature: isSafe ? output.signature : "partiel")
+                if isSafe { remember(url, job, page.model) }
                 if isSafe { share(output.image, output.bubbles, page.hash, series: job.series, signature: output.signature, model: page.model) }
                 guard generation == self.generation else { return }
                 revisions[job.id, default: 0] += 1
@@ -741,6 +798,20 @@ actor TranslationStore {
         // la date sert à savoir ce qui a été lu récemment
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
         return (url, size == 0)
+    }
+
+    /// Fichier gardé pour chaque traducteur qui a déjà fait cette page.
+    func made(_ hash: String, _ lists: [String: [String]]) -> [String: String] {
+        lists.compactMapValues { signatures in
+            signatures.lazy.map { self.file(hash, $0) }.first { FileManager.default.fileExists(atPath: $0.path) }?.lastPathComponent
+        }
+    }
+
+    func bubbles(named name: String) -> String? { bubbles(beside: folder.appendingPathComponent(name)) }
+
+    /// Page sans dialogue : le fichier existe, mais il est vide.
+    func isEmpty(named name: String) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)[.size] as? Int) == 0
     }
 
     func bubbles(beside url: URL) -> String? {

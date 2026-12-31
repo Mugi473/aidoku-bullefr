@@ -12,7 +12,7 @@ import UserNotifications
 @MainActor
 enum BackgroundTranslation {
     static let onKey = "Yomibulle.appFermee"
-    private static let reportKey = "Yomibulle.appFermeeRapport"
+    private static let reportKey = "Yomibulle.appFermeePassages"
     private nonisolated static let identifier = (Bundle.main.bundleIdentifier ?? "") + ".translation"
 
     static var isSupported: Bool {
@@ -28,8 +28,17 @@ enum BackgroundTranslation {
     /// Pages finies pendant que l'app était en arrière-plan.
     private static var pages = 0
     private static var leftAt: Date?
+    private static var last: (done: Double, step: Double, title: String, date: Date) = (0, 0, "", Date())
+    private static var ticker: Task<Void, Never>?
+    private static var isWatching = false
 
-    static var lastReport: String? { UserDefaults.standard.string(forKey: reportKey) }
+    /// Les dix derniers passages en arrière-plan, le plus récent d'abord.
+    static var reports: [String] { UserDefaults.standard.stringArray(forKey: reportKey) ?? [] }
+
+    private static func note(_ text: String) {
+        let date = Date().formatted(.dateTime.day().month(.abbreviated).hour().minute())
+        UserDefaults.standard.set(Array((["\(date) : \(text)"] + reports).prefix(10)), forKey: reportKey)
+    }
 
     /// L'app est à l'écran, ou iOS la laisse travailler.
     static var canWork: Bool { UIApplication.shared.applicationState == .active || task != nil }
@@ -43,7 +52,8 @@ enum BackgroundTranslation {
     }
 
     /// Le lancement doit suivre une demande faite dans l'app : iOS refuse sinon.
-    static func begin(_ subtitle: String) {
+    static func begin(_ subtitle: String, isAgain: Bool = false) {
+        watch()
         #if !targetEnvironment(simulator)
         guard #available(iOS 26.0, *), isOn, task == nil, !ProcessInfo.processInfo.isMacCatalystApp else { return }
         register()
@@ -53,7 +63,7 @@ enum BackgroundTranslation {
                 try await BGTaskScheduler.shared.submit(request: request)
             } catch {
                 LogManager.logger.error("Traduction en arrière-plan refusée : \(error)")
-                UserDefaults.standard.set("Refusé par iOS", forKey: reportKey)
+                if !isAgain { note("refusé par iOS") }
             }
         }
         #endif
@@ -76,30 +86,66 @@ enum BackgroundTranslation {
             }
             Task { @MainActor in
                 guard ChapterTranslator.shared.isRunning else { return task.setTaskCompleted(success: true) }
-                pages = 0
                 self.task = task
+                keepMoving()
             }
         }
     }
     #endif
 
-    static func update(done: Double, title: String) {
-        if UIApplication.shared.applicationState == .background, leftAt == nil { leftAt = Date() }
+    /// `step` : part du travail que représente une page.
+    static func update(done: Double, step: Double, title: String) {
+        guard done != last.done || title != last.title else { return }
+        last = (done, step, title, Date())
+        showProgress(withTitle: true)
+    }
+
+    /// Un groupe de pages peut demander une minute à une IA lourde. iOS arrête une tâche qui a l'air bloquée :
+    /// entre deux pages, l'avancement monte doucement vers la suivante, sans jamais l'atteindre.
+    private static func showProgress(withTitle: Bool = false) {
         #if !targetEnvironment(simulator)
         guard #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask else { return }
-        task.progress.totalUnitCount = 1000
-        task.progress.completedUnitCount = Int64(min(max(done, 0), 1) * 1000)
-        task.updateTitle("Traduction en cours", subtitle: title)
+        let part = 0.9 * (1 - exp(last.date.timeIntervalSinceNow / 45))
+        task.progress.totalUnitCount = 100_000
+        task.progress.completedUnitCount = Int64(min(max(last.done + last.step * part, 0), 1) * 100_000)
+        if withTitle { task.updateTitle("Traduction en cours", subtitle: last.title) }
         #endif
     }
 
+    private static func keepMoving() {
+        ticker?.cancel()
+        ticker = Task {
+            while !Task.isCancelled, task != nil {
+                showProgress()
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+
+    /// Prévenu des allers et retours de l'app, une fois pour toutes.
+    private static func watch() {
+        guard !isWatching else { return }
+        isWatching = true
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if ChapterTranslator.shared.isRunning { leftAt = Date(); pages = 0 } }
+        }
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                if leftAt != nil { report("retour dans l'app") }
+                // iOS avait arrêté la tâche : sans nouvelle demande, quitter l'app une deuxième fois mettrait tout en pause
+                if task == nil, let work = ChapterTranslator.shared.requestedTitle { begin(work, isAgain: true) }
+            }
+        }
+    }
+
     static func pageDone() {
-        if UIApplication.shared.applicationState == .background { pages += 1 }
+        if leftAt != nil { pages += 1 }
     }
 
     static func end() {
         guard let task else { return }
-        if UIApplication.shared.applicationState != .active || pages > 0 { report("terminé") }
+        if leftAt != nil { report("terminé") }
         self.task = nil
         task.setTaskCompleted(success: true)
     }
@@ -107,8 +153,13 @@ enum BackgroundTranslation {
     private static func report(_ end: String) {
         let seconds = leftAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
         let time = seconds < 60 ? "\(seconds) s" : "\(seconds / 60) min \(seconds % 60) s"
-        UserDefaults.standard.set("\(pages) page\(pages > 1 ? "s" : "") en \(time), \(end)", forKey: reportKey)
+        // jamais mis en arrière-plan : rien à raconter
+        if leftAt != nil {
+            let model = ChapterTranslator.shared.items.first { $0.phase == .running }?.model ?? QualityMode.translator ?? TranslationRelay.ahead ?? TranslationCenter.shared.relay ?? TranslationEngine.shared.selected
+            note("\(pages) page\(pages > 1 ? "s" : "") en \(time), \(TranslationRelay.name(model)), \(end)")
+        }
         leftAt = nil
+        pages = 0
     }
 
     // MARK: Notification

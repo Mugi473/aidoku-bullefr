@@ -1115,7 +1115,7 @@ enum SelfTest {
                 )
                 await pause(3)
                 let isWitnessDrawn = isDrawn()
-                result["calendrier-temoin"] = isWitnessDrawn ? "visible" : "vide"
+                result["temoin-visible"] = isWitnessDrawn
                 photo("f0-temoin")
                 if !isWitnessDrawn { dump("temoin") }
                 navigation.popToRootViewController(animated: false)
@@ -1203,6 +1203,55 @@ enum SelfTest {
             await pause(1)
         }
         host.selectedIndex = 0
+        await pause(1)
+
+        // recherche globale relancée depuis un autre onglet, alors qu'un écran y était resté ouvert
+        func page() -> UIViewController { UIHostingController(rootView: List { ForEach(0..<20, id: \.self) { Text("Ligne \($0)") } }) }
+        host.search(for: "a")
+        await pause(2)
+        (host.selectedViewController as? UINavigationController)?.pushViewController(page(), animated: true)
+        await pause(1.5)
+        host.selectedIndex = 0
+        await pause(1)
+        host.search(for: "b")
+        await pause(2)
+        if let navigation = host.selectedViewController as? UINavigationController {
+            let isBack = navigation.viewControllers.count == 1
+            navigation.pushViewController(page(), animated: true)
+            await pause(2.5)
+            result["recherche-relancee"] = isBack && isDrawn()
+            navigation.popToRootViewController(animated: false)
+            await pause(1)
+        }
+        // la même chose quand l'onglet Recherche est masqué
+        MainTab.shown = MainTab.start.filter { $0 != .search }
+        NotificationCenter.default.post(name: MainTab.didChange, object: nil)
+        await pause(1)
+        host.selectedIndex = MainTab.shown.firstIndex(of: .browse) ?? 1
+        await pause(1)
+        (host.selectedViewController as? UINavigationController)?.pushViewController(page(), animated: true)
+        await pause(1.5)
+        host.selectedIndex = 0
+        await pause(1)
+        host.search(for: "a")
+        await pause(2.5)
+        photo("fa-recherche-masquee")
+        if let navigation = host.selectedViewController as? UINavigationController {
+            let isShown = navigation.viewControllers.count == 2 && navigation.topViewController is SearchViewController
+                && navigation.topViewController?.viewIfLoaded?.window != nil
+            navigation.popToRootViewController(animated: false)
+            await pause(1)
+            navigation.pushViewController(page(), animated: true)
+            await pause(2.5)
+            result["recherche-masquee"] = isShown && isDrawn()
+            navigation.popToRootViewController(animated: false)
+            await pause(1)
+        }
+        MainTab.shown = MainTab.start
+        NotificationCenter.default.post(name: MainTab.didChange, object: nil)
+        await pause(1)
+        host.selectedIndex = 0
+        save()
 
         // vraie recherche chez MangaUpdates : dépend du site, donc notée sans être exigée
         do {
@@ -1359,6 +1408,8 @@ enum SelfTest {
             await pause(4)
             photo("e6-fiche-locale")
             library.navigationController?.popViewController(animated: false)
+            // changer d'onglet dans le même instant laisserait la navigation à moitié finie : l'écran suivant s'ouvrirait vide
+            await pause(1)
         }
 
         await checkCalendar("4-fiche")

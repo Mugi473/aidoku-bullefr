@@ -176,8 +176,8 @@ extension TabBarController {
             let host = MainTab.shown.contains(.browse) ? browseNavigationController : selectedViewController as? UINavigationController
             guard let host = host ?? controllers[.library] as? UINavigationController else { return }
             selectedViewController = host
-            host.popToRootViewController(animated: false)
-            host.pushViewController(controller, animated: true)
+            // en une fois : un retour puis une ouverture dans le même instant que le changement d'onglet laissent parfois l'écran vide
+            host.setViewControllers(Array(host.viewControllers.prefix(1)) + [controller], animated: false)
             controller.search(for: query)
             return
         }

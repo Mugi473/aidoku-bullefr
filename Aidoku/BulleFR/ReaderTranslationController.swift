@@ -77,7 +77,7 @@ final class ReaderTranslationController: NSObject {
         set { UserDefaults.standard.set(newValue, forKey: key) }
     }
 
-    private var isSupported: Bool { reader?.reader is ReaderPagedViewController || isWebtoon }
+    private var isSupported: Bool { reader?.reader is ReaderPagedViewController || reader?.reader is ReaderStripViewController || isWebtoon }
 
     var isTranslating: Bool { isOn && isSupported }
 }

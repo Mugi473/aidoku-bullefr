@@ -55,9 +55,9 @@ extension ReadingMode {
     /// Sens de lecture pour le moteur : manga, comics ou webtoon.
     var translationMode: String {
         switch self {
-            case .ltr: "c"
+            case .ltr, .horizontalLtr: "c"
             case .webtoon: "w"
-            case .rtl, .vertical, .continuous: "m"
+            case .rtl, .vertical, .continuous, .horizontalRtl: "m"
         }
     }
 

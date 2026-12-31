@@ -160,7 +160,7 @@ struct StorageView: View {
 
     static func text(_ size: Int64) -> String { ByteCountFormatter.string(fromByteCount: size, countStyle: .file) }
 
-    static func size(_ url: URL) -> Int64 {
+    nonisolated static func size(_ url: URL) -> Int64 {
         let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey, .isRegularFileKey]
         func one(_ url: URL) -> Int64 {
             guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { return 0 }

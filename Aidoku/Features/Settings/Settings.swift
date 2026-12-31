@@ -407,7 +407,9 @@ extension Settings {
                         "ltr",
                         "vertical",
                         "webtoon",
-                        "continuous"
+                        "continuous",
+                        "horizontal-ltr",
+                        "horizontal-rtl"
                     ],
                     titles: [
                         NSLocalizedString("AUTOMATIC"),
@@ -415,7 +417,9 @@ extension Settings {
                         NSLocalizedString("LTR"),
                         NSLocalizedString("VERTICAL"),
                         NSLocalizedString("WEBTOON"),
-                        NSLocalizedString("CONTINUOUS_WITH_GAPS")
+                        NSLocalizedString("CONTINUOUS_WITH_GAPS"),
+                        "Horizontal en continu (gauche à droite)",
+                        "Horizontal en continu (droite à gauche)"
                     ]
                 ))
             ),

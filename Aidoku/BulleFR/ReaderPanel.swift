@@ -143,6 +143,8 @@ enum ReaderChoices {
             case .vertical: "Pagination (verticale)"
             case .webtoon: "Webtoon"
             case .continuous: "Vertical en continu"
+            case .horizontalLtr: "Horizontal en continu (de gauche à droite)"
+            case .horizontalRtl: "Horizontal en continu (de droite à gauche)"
         }
     }
 
@@ -153,11 +155,14 @@ enum ReaderChoices {
             case .vertical: "arrow.down"
             case .webtoon: "arrow.down.to.line"
             case .continuous: "arrow.down.square"
+            case .horizontalLtr: "arrow.right.to.line"
+            case .horizontalRtl: "arrow.left.to.line"
         }
     }
 
     private static let modes: [(name: String, mode: ReadingMode)] = [
-        ("ltr", .ltr), ("rtl", .rtl), ("vertical", .vertical), ("continuous", .continuous), ("webtoon", .webtoon)
+        ("ltr", .ltr), ("rtl", .rtl), ("vertical", .vertical), ("continuous", .continuous), ("webtoon", .webtoon),
+        ("horizontal-ltr", .horizontalLtr), ("horizontal-rtl", .horizontalRtl)
     ]
 
     private static func modeKey(_ manga: AidokuRunner.Manga) -> String { "Reader.readingMode.\(manga.identifier)" }
@@ -266,6 +271,7 @@ enum ReaderChoices {
 struct ReaderPanelView: View {
     let manga: AidokuRunner.Manga
     let isWebtoon: Bool
+    var isStrip = false
     let openAll: () -> Void
 
     @AppStorage("Reader.backgroundColor") private var background = "black"
@@ -289,7 +295,7 @@ struct ReaderPanelView: View {
             List {
                 Group {
                     row("Mode de lecture", ReaderChoices.modeTitle(manga), "book.pages") { ReaderChoices.mode(manga) }
-                    if !isWebtoon {
+                    if !isWebtoon, !isStrip {
                         row("Disposition de la page", name(layout, ReaderChoices.layouts), "book") { ReaderChoices.layout(manga) }
                         row("Double page en grand", ReaderComfort.wide.title, "rectangle.portrait.rotate") { ReaderChoices.wide() }
                         row("Animation des pages", name(ReaderChoices.animation, ReaderChoices.animations), "book.closed") {
@@ -355,7 +361,7 @@ struct ReaderPanelView: View {
 
     @ViewBuilder private var autoScrollRows: some View {
         Toggle(isOn: $scrolls) {
-            label("Défilement automatique", isWebtoon ? "Un bouton lecture en bas de l'écran" : "Tourne les pages tout seul", "play.circle")
+            label("Défilement automatique", isWebtoon ? "Un bouton lecture en bas de l'écran" : isStrip ? "Avance tout seul, un écran à la fois" : "Tourne les pages tout seul", "play.circle")
         }
         .onChange(of: scrolls) { post("Reader.autoScroll") }
         if scrolls {
@@ -363,7 +369,7 @@ struct ReaderPanelView: View {
                 if isWebtoon {
                     Stepper("Vitesse : \(speed)", value: $speed, in: 1...10)
                 } else {
-                    Stepper("Une page toutes les \(seconds) s", value: $seconds, in: 3...60)
+                    Stepper(isStrip ? "Un écran toutes les \(seconds) s" : "Une page toutes les \(seconds) s", value: $seconds, in: 3...60)
                 }
                 Picker("S'arrêter après", selection: $stopAfter) {
                     Text("Jamais").tag(0)

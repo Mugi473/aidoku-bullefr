@@ -375,6 +375,7 @@ enum SelfTest {
         await library()
         await comfort()
         await versionThree()
+        await versionFour()
     }
 
     /// Modèle téléchargé, choisi, utilisé puis désinstallé ; et état des outils d'Apple.
@@ -914,6 +915,149 @@ enum SelfTest {
         photo("d15-confort")
         host?.dismiss(animated: false)
         await pause(1)
+        save()
+    }
+
+    /// Version 4 : livres, bande horizontale, calendrier, stockage, suivis.
+    private static func versionFour() async {
+        guard let host = window?.rootViewController as? TabBarController else { return }
+        host.dismiss(animated: false)
+        await pause(1)
+
+        // CBR et EPUB d'images rangés en CBZ, roman refusé
+        let documents = FileManager.default.documentDirectory
+        let folder = documents.appendingPathComponent("Local/Livres", isDirectory: true)
+        try? FileManager.default.copyItem(at: documents.appendingPathComponent("Livres"), to: folder)
+        await LocalFileManager.shared.scanLocalFiles()
+        let names = Set(folder.contents.map(\.lastPathComponent))
+        result["livres-fichiers"] = names.sorted()
+        let comic = LocalFileManager.shared.readPages(from: folder.appendingPathComponent("Comics 001.cbz"))
+        let book = LocalFileManager.shared.readPages(from: folder.appendingPathComponent("Tome 01.cbz"))
+        result["cbr"] = comic.count == 4 && !names.contains("Comics 001.cbr")
+        result["epub"] = book.count == 3 && !names.contains("Tome 01.epub")
+        result["roman"] = names.contains("Roman.epub") && !names.contains("Roman.cbz") && ComicConverter.lastProblem != nil
+        let chapters = await LocalFileDataManager.shared.fetchChapters(mangaId: "Livres")
+        result["livres-chapitres"] = chapters.count == 2
+
+        // rythme d'une série
+        let calendar = Calendar.current, today = calendar.startOfDay(for: Date())
+        func days(_ list: [Int]) -> [Date] { list.compactMap { calendar.date(byAdding: .day, value: -$0, to: today) } }
+        let weekly = ReleaseRhythm(dates: days([2, 9, 16, 30, 37]), status: .ongoing)
+        result["rythme"] = weekly?.interval == 7 && weekly?.next == calendar.date(byAdding: .day, value: 5, to: today)
+            && ReleaseRhythm(dates: days([2, 9, 16]), status: .completed) == nil
+            && ReleaseRhythm(dates: days([200, 207, 214]), status: .ongoing) == nil
+            && ReleaseRhythm(dates: days([3]), status: .ongoing) == nil
+        result["meme-titre"] = BulkTrackingView.isSame("Pokémon: Adventures", "pokemon adventures") && !BulkTrackingView.isSame("One Piece", "One Punch")
+
+        // calendrier, avec des dates données à une série de la bibliothèque
+        await CoreDataManager.shared.container.performBackgroundTask { context in
+            guard let item = CoreDataManager.shared.getLibraryManga(context: context).first(where: { $0.manga?.title == "Sans rangement" }),
+                  let manga = item.manga?.toNewManga() else { return }
+            item.manga?.status = 1
+            for (index, chapter) in CoreDataManager.shared.getChapters(mangaId: manga.identifier, context: context).enumerated() {
+                chapter.dateUploaded = calendar.date(byAdding: .day, value: -7 * index - 2, to: today)
+            }
+            try? context.save()
+        }
+        let releases = await ReleaseCalendarView.releases()
+        result["calendrier"] = releases.values.joined().contains { $0.rhythm == nil } && releases.values.joined().contains { $0.rhythm != nil }
+        host.selectedIndex = 0
+        await pause(1)
+        func find<T: UIViewController>(_ type: T.Type, in controller: UIViewController?) -> T? {
+            guard let controller else { return nil }
+            return controller as? T ?? controller.children.lazy.compactMap { find(type, in: $0) }.first
+        }
+        if let library = find(LibraryViewController.self, in: host) {
+            library.openCalendar()
+            await pause(2.5)
+            photo("f1-calendrier")
+            library.navigationController?.popToRootViewController(animated: false)
+            if let info = (library.viewModel.pinnedManga + library.viewModel.manga).first(where: { $0.title == "Sans rangement" }) {
+                library.openInfoView(info: info, zoom: false)
+                await pause(2.5)
+                photo("f2-prochain")
+                library.navigationController?.popToRootViewController(animated: false)
+            }
+            await pause(1)
+            library.present(UIHostingController(rootView: BulkTrackingView(manga: [])), animated: false)
+            await pause(1)
+            library.dismiss(animated: false)
+        }
+
+        // stockage
+        let sizes = await StorageView.measure()
+        result["stockage"] = (sizes[.local] ?? 0) > 100_000 && (sizes[.other] ?? 0) > 0
+        let path = NavigationCoordinator(rootViewController: host)
+        host.present(form(StorageView().environmentObject(path)), animated: false)
+        await pause(3)
+        photo("f3-stockage")
+        host.dismiss(animated: false)
+        await pause(1)
+        host.present(form(SettingsTrackingView()), animated: false)
+        await pause(2)
+        photo("f4-suivi")
+        host.dismiss(animated: false)
+        await pause(1)
+        save()
+        // vraie recherche chez MangaUpdates : dépend du site, donc notée sans être exigée
+        do {
+            result["mangaupdates"] = try await TrackerManager.mangaupdates.search(title: "Berserk", includeNsfw: false).prefix(3).map { $0.title ?? "" }
+        } catch { result["mangaupdates"] = "\(error)" }
+
+        // bande horizontale, dans les deux sens
+        guard let (manga, _) = await Self.find("Confort"), let source = await SourceManager.shared.source(for: manga.sourceKey) else { return }
+        let all = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key)
+        guard let first = all.first(where: { $0.chapterNumber == 1 }), let second = all.first(where: { $0.chapterNumber == 2 }) else { return }
+        for (mode, name) in [("horizontal-rtl", "droite"), ("horizontal-ltr", "gauche")] {
+            UserDefaults.standard.set(mode, forKey: "Reader.readingMode.\(manga.identifier)")
+            let reader = ReaderViewController(source: source, manga: manga, chapter: first, startPage: 1)
+            let navigation = ReaderNavigationController(readerViewController: reader)
+            navigation.modalPresentationStyle = .fullScreen
+            host.present(navigation, animated: false)
+            _ = await wait(15) { !reader.pages.isEmpty }
+            await pause(2.5)
+            guard let strip = reader.reader as? ReaderStripViewController else { return result["bande-\(name)"] = false }
+            let start = reader.currentPage
+            photo("f5-bande-\(name)")
+            func turn() { mode == "horizontal-rtl" ? strip.moveLeft() : strip.moveRight() }
+            turn()
+            await pause(1.5)
+            photo("f6-bande-\(name)-suite")
+            // jusqu'au chapitre suivant, sans coupure
+            var count = 0
+            while reader.chapter != second, count < 25 {
+                turn()
+                await pause(0.7)
+                count += 1
+            }
+            await pause(1.5)
+            photo("f7-bande-\(name)-chapitre")
+            result["bande-\(name)"] = start == 1 && reader.chapter == second && count > 1
+            strip.sliderStopped(value: 1)
+            await pause(1)
+            result["bande-\(name)-barre"] = reader.currentPage == reader.pages.count
+            if mode == "horizontal-rtl" {
+                if let controller = ReaderTranslationController.active {
+                    if !controller.isTranslating { controller.toggle() }
+                    result["bande-traduite"] = await wait(90) {
+                        guard let page = reader.pages.last else { return false }
+                        switch TranslationCenter.shared.state(of: page.translationID) {
+                            case .translated, .empty: return true
+                            default: return false
+                        }
+                    }
+                    controller.toggle()
+                }
+                reader.openReaderPanel()
+                await pause(1.5)
+                photo("f8-bande-panneau")
+                reader.dismiss(animated: false)
+                await pause(1)
+            }
+            host.dismiss(animated: false)
+            await pause(1.5)
+        }
+        UserDefaults.standard.removeObject(forKey: "Reader.readingMode.\(manga.identifier)")
         save()
     }
 

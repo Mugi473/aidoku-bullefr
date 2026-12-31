@@ -43,6 +43,8 @@ class ReaderPageView: UIView {
         imageView.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor)
     ]
     private(set) var isRotated = false
+    /// Faux dans une bande continue, où chaque page a déjà la bonne largeur.
+    var allowsRotation = true
     private var imageTask: ImageTask?
     private var sourceId: String?
     private var shouldShowLiveTextButton = false
@@ -417,7 +419,7 @@ extension ReaderPageView {
 
         // Yomibulle : une double page se couche pour remplir un écran debout
         let imageSize = imageView.image?.size ?? .zero
-        isRotated = ReaderComfort.rotates(imageSize, in: bounds.size)
+        isRotated = allowsRotation && ReaderComfort.rotates(imageSize, in: bounds.size)
             && (parent as? ReaderPageViewController)?.isInDoublePageController != true
             && !UserDefaults.standard.bool(forKey: "Reader.splitWideImages")
         imageView.transform = isRotated ? CGAffineTransform(rotationAngle: ReaderComfort.wide.angle) : .identity

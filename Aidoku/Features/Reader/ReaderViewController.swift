@@ -14,6 +14,7 @@ class ReaderViewController: BaseObservingViewController {
     enum Reader {
         case paged
         case scroll
+        case strip
         case text
     }
 
@@ -181,7 +182,7 @@ class ReaderViewController: BaseObservingViewController {
     }
     override var preferredStatusBarStyle: UIStatusBarStyle {
         // l'heure reste lisible sur un fond noir, même avec l'app en clair
-        guard reader is ReaderPagedViewController || reader is ReaderWebtoonViewController else { return .default }
+        guard reader is ReaderPagedViewController || reader is ReaderWebtoonViewController || reader is ReaderStripViewController else { return .default }
         var white: CGFloat = 0
         ReaderComfort.pageColor.resolvedColor(with: traitCollection).getWhite(&white, alpha: nil)
         return white < 0.5 ? .lightContent : .darkContent
@@ -677,7 +678,8 @@ extension ReaderViewController {
         (reader as? ReaderWebtoonViewController)?.stopAutoScroll()
         let panel = UIHostingController(rootView: ReaderPanelView(
             manga: manga,
-            isWebtoon: reader is ReaderWebtoonViewController
+            isWebtoon: reader is ReaderWebtoonViewController,
+            isStrip: reader is ReaderStripViewController
         ) { [weak self] in
             self?.dismiss(animated: true) { self?.openReaderSettings() }
         })
@@ -774,6 +776,8 @@ extension ReaderViewController {
     }
 
     private var isPagedReader: Bool { reader is ReaderPagedViewController }
+    /// La flèche de gauche avance.
+    private var turnsLeft: Bool { readingMode.isLeftward && (isPagedReader || reader is ReaderStripViewController) }
 
     private func run(_ tool: ReaderTool) {
         let isWebtoon = reader is ReaderWebtoonViewController
@@ -781,8 +785,8 @@ extension ReaderViewController {
             case .bookmark: toggleBookmark()
             case .chapters: openChapterList()
             // la flèche de gauche avance dans un manga
-            case .previous: readingMode == .rtl && isPagedReader ? nextChapter() : previousChapter()
-            case .next: readingMode == .rtl && isPagedReader ? previousChapter() : nextChapter()
+            case .previous: turnsLeft ? nextChapter() : previousChapter()
+            case .next: turnsLeft ? previousChapter() : nextChapter()
             case .settings: openReaderPanel()
             case .mode: ReaderChoices.mode(manga)
             case .layout: ReaderChoices.layout(manga)
@@ -847,7 +851,6 @@ extension ReaderViewController {
         let isMarked = ChapterBookmarks.shared.contains(chapterIdentifier)
         item(for: .bookmark).image = UIImage(systemName: isMarked ? "bookmark.fill" : "bookmark")
         item(for: .bookmark).accessibilityLabel = isMarked ? "Retirer le marque-page" : "Marque-page"
-        let turnsLeft = readingMode == .rtl && isPagedReader
         item(for: .previous).accessibilityLabel = turnsLeft ? "Chapitre suivant" : "Chapitre précédent"
         item(for: .next).accessibilityLabel = turnsLeft ? "Chapitre précédent" : "Chapitre suivant"
         item(for: .layout).isHidden = !isPagedReader
@@ -919,6 +922,8 @@ extension ReaderViewController {
             case "vertical": readingMode = .vertical
             case "scroll", "webtoon": readingMode = .webtoon
             case "continuous": readingMode = .continuous
+            case "horizontal-rtl": readingMode = .horizontalRtl
+            case "horizontal-ltr": readingMode = .horizontalLtr
             case "default":
                 let defaultMode = UserDefaults.standard.string(forKey: "Reader.readingMode")
                 if defaultMode == "default" {
@@ -951,6 +956,8 @@ extension ReaderViewController {
                     setReader(.paged)
                 case .webtoon, .continuous:
                     setReader(.scroll)
+                case .horizontalRtl, .horizontalLtr:
+                    setReader(.strip)
             }
         }
     }
@@ -973,6 +980,13 @@ extension ReaderViewController {
                 toolbarView.sliderView.direction = .forward
                 if !(reader is ReaderWebtoonViewController) {
                     pageController = ReaderWebtoonViewController(source: source, manga: manga, temporaryPageStore: temporaryPageStore)
+                } else {
+                    pageController = nil
+                }
+            case .strip:
+                toolbarView.sliderView.direction = readingMode == .horizontalRtl ? .backward : .forward
+                if !(reader is ReaderStripViewController) {
+                    pageController = ReaderStripViewController(source: source, manga: manga, temporaryPageStore: temporaryPageStore)
                 } else {
                     pageController = nil
                 }
@@ -1004,6 +1018,8 @@ extension ReaderViewController {
             }
             reader?.remove()
             pageController.delegate = self
+            // la bande a besoin de son sens avant de se mettre en page
+            if let strip = pageController as? ReaderStripViewController { strip.readingMode = readingMode }
             reader = pageController
             // the reader's view isn't guaranteed to start at this view's size (e.g. on iPhone Duo, or when
             // switching reading modes in split view), and autoresizing would keep any difference
@@ -1021,7 +1037,7 @@ extension ReaderViewController {
         updateVerticalSlider()
         toolbarView.updatePageLabels()
         updateChapterButtons()
-        if !isPagedReader { stopPageTimer() }
+        if !isPagedReader, !(reader is ReaderStripViewController) { stopPageTimer() }
     }
 
     func updateTextThemeOverride() {
@@ -1075,7 +1091,7 @@ extension ReaderViewController {
 // MARK: - Auto Scroll
 extension ReaderViewController {
     private var showsAutoScroll: Bool {
-        (reader is ReaderWebtoonViewController || reader is ReaderPagedViewController) && UserDefaults.standard.bool(forKey: "Reader.autoScroll")
+        (reader is ReaderWebtoonViewController || reader is ReaderPagedViewController || reader is ReaderStripViewController) && UserDefaults.standard.bool(forKey: "Reader.autoScroll")
     }
 
     var isScrollingAlone: Bool { pageTimer != nil || (reader as? ReaderWebtoonViewController)?.isAutoScrolling == true }
@@ -1085,7 +1101,7 @@ extension ReaderViewController {
             webtoonReader.toggleAutoScroll()
         } else if pageTimer != nil {
             stopPageTimer()
-        } else if reader is ReaderPagedViewController {
+        } else if reader is ReaderPagedViewController || reader is ReaderStripViewController {
             let seconds = max(UserDefaults.standard.integer(forKey: ReaderComfort.pageSecondsKey), 3)
             pageTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(seconds), repeats: true) { [weak self] _ in
                 Task { @MainActor in
@@ -1466,6 +1482,8 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
                         setReader(.paged)
                     case .webtoon, .continuous:
                         setReader(.scroll)
+                    case .horizontalRtl, .horizontalLtr:
+                        setReader(.strip)
                 }
                 setChapter(chapter)
                 loadCurrentChapter()
@@ -1825,14 +1843,14 @@ extension ReaderViewController: UIPencilInteractionDelegate {
 
     private func nextPage() {
         switch readingMode {
-            case .rtl: reader?.moveLeft()
+            case .rtl, .horizontalRtl: reader?.moveLeft()
             default: reader?.moveRight()
         }
     }
 
     private func previousPage() {
         switch readingMode {
-            case .rtl: reader?.moveRight()
+            case .rtl, .horizontalRtl: reader?.moveRight()
             default: reader?.moveLeft()
         }
     }

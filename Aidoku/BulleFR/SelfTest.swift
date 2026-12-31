@@ -96,7 +96,7 @@ enum SelfTest {
 
     /// Ouvre le calendrier, regarde s'il s'affiche, et revient.
     private static func checkCalendar(_ step: String) async {
-        guard isQuick, let host = window?.rootViewController as? TabBarController else { return }
+        guard let host = window?.rootViewController as? TabBarController, host.presentedViewController == nil else { return }
         let index = host.selectedIndex
         host.selectedIndex = 0
         await pause(0.7)
@@ -106,8 +106,32 @@ enum SelfTest {
         }
         library.openCalendar()
         await pause(2.5)
-        result["cal-\(step)"] = isDrawn()
+        let isVisible = isDrawn()
+        result["cal-\(step)"] = isVisible
         navigation.popToRootViewController(animated: false)
+        if !isVisible, result["cal-variantes"] == nil {
+            // le même écran d'autres façons, pour savoir ce qui casse
+            var found: [String: Bool] = [:]
+            func test(_ name: String, animated: Bool = true, _ make: () -> UIViewController) async {
+                await pause(0.5)
+                navigation.pushViewController(make(), animated: animated)
+                await pause(2.5)
+                found[name] = isDrawn()
+                navigation.popToRootViewController(animated: false)
+            }
+            let path = NavigationCoordinator(rootViewController: library)
+            await test("sans animation", animated: false) { UIHostingController(rootView: ReleaseCalendarView().environmentObject(path)) }
+            await test("liste simple") { UIHostingController(rootView: List { ForEach(0..<20, id: \.self) { Text("Ligne \($0)") } }) }
+            await test("texte") { UIHostingController(rootView: VStack { ForEach(0..<20, id: \.self) { Text("Ligne \($0)").font(.largeTitle) } }) }
+            await test("stockage") { UIHostingController(rootView: StorageView().environmentObject(path)) }
+            await test("mises a jour") { UIHostingController(rootView: MangaUpdatesView().environmentObject(path)) }
+            await test("uikit") {
+                let controller = UIViewController()
+                controller.view.backgroundColor = .systemTeal
+                return controller
+            }
+            result["cal-variantes"] = found
+        }
         await pause(0.5)
         host.selectedIndex = index
         await pause(0.7)
@@ -455,12 +479,17 @@ enum SelfTest {
         await icons()
         await dismiss()
         await cover()
+        await checkCalendar("cover")
         save()
         await cloud()
+        await checkCalendar("cloud")
         save()
         await library()
+        await checkCalendar("library")
         await comfort()
+        await checkCalendar("comfort")
         await versionThree()
+        await checkCalendar("versionThree")
         await versionFour()
     }
 

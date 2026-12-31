@@ -127,7 +127,7 @@ struct QualityModeSection: View {
     var body: some View {
         Section {
             Picker("Traducteur", selection: $translator) {
-                Text("Comme l'avance").tag(TranslationRelay.sameAsReading)
+                Text("Comme pour l'avance").tag(TranslationRelay.sameAsReading)
                 Text("Hors ligne").tag("")
                 ForEach(translators.filter { !$0.id.isEmpty && $0.hasKey }) { Text($0.name).tag($0.id) }
                 if !translator.isEmpty, translator != TranslationRelay.sameAsReading, !translators.contains(where: { $0.id == translator && $0.hasKey }) {

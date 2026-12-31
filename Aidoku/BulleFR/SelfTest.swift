@@ -1029,6 +1029,14 @@ enum SelfTest {
             photo("f1-calendrier")
             await pause(5)
             photo("f1b-calendrier")
+            let top = library.navigationController?.topViewController
+            result["calendrier-etat"] = [
+                "\(type(of: top))", "\(top?.view.frame ?? .zero)", "transition \(library.navigationController?.transitionCoordinator != nil)",
+                "animations \(UIView.areAnimationsEnabled)", "vitesse \(window?.layer.speed ?? 0)",
+                "fenetre \(window?.isUserInteractionEnabled ?? false)", "actif \(UIApplication.shared.applicationState.rawValue)"
+            ]
+            await pause(10)
+            photo("f1c-calendrier")
             library.navigationController?.popToRootViewController(animated: false)
             if let info = (library.viewModel.pinnedManga + library.viewModel.manga).first(where: { $0.title == "Sans rangement" }) {
                 library.openInfoView(info: info, zoom: false)
@@ -1059,7 +1067,8 @@ enum SelfTest {
         save()
         // « Tout mettre à jour » dans Parcourir, avec deux fausses sources sans fichier : le bouton va au bout et le dit
         host.selectedIndex = MainTab.shown.firstIndex(of: .browse) ?? 1
-        await pause(1.5)
+        // la page relit ses listes en arrivant : les fausses sources viennent après
+        await pause(6)
         if let browse = find(BrowseViewController.self, in: host) {
             browse.viewModel.updatesSources = ["Source A", "Source B"].map {
                 .init(sourceId: $0, name: $0, languages: ["en"], version: 2, contentRating: .safe)

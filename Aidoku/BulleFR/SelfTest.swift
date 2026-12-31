@@ -935,7 +935,12 @@ enum SelfTest {
         let book = LocalFileManager.shared.readPages(from: folder.appendingPathComponent("Tome 01.cbz"))
         result["cbr"] = comic.count == 4 && !names.contains("Comics 001.cbr")
         result["epub"] = book.count == 3 && !names.contains("Tome 01.epub")
-        result["roman"] = names.contains("Roman.epub") && !names.contains("Roman.cbz") && ComicConverter.lastProblem != nil
+        result["roman"] = names.contains("Roman.epub") && !names.contains("Roman.cbz") && {
+            do {
+                _ = try ComicConverter.convert(folder.appendingPathComponent("Roman.epub"), to: FileManager.default.temporaryDirectory)
+                return false
+            } catch ComicConverter.Problem.textBook { return true } catch { return false }
+        }()
         let chapters = await LocalFileDataManager.shared.fetchChapters(mangaId: "Livres")
         result["livres-chapitres"] = chapters.count == 2
 
@@ -968,8 +973,11 @@ enum SelfTest {
             return controller as? T ?? controller.children.lazy.compactMap { find(type, in: $0) }.first
         }
         if let library = find(LibraryViewController.self, in: host) {
+            let start = Date()
             library.openCalendar()
             await pause(2.5)
+            // au-delà de 2,5 s : l'écran a été bloqué
+            result["calendrier-secondes"] = Date().timeIntervalSince(start)
             photo("f1-calendrier")
             library.navigationController?.popToRootViewController(animated: false)
             if let info = (library.viewModel.pinnedManga + library.viewModel.manga).first(where: { $0.title == "Sans rangement" }) {
@@ -1014,7 +1022,27 @@ enum SelfTest {
             let navigation = ReaderNavigationController(readerViewController: reader)
             navigation.modalPresentationStyle = .fullScreen
             host.present(navigation, animated: false)
-            _ = await wait(15) { !reader.pages.isEmpty }
+            let isOpen = await wait(15) { !reader.pages.isEmpty }
+            if !isOpen {
+                // où l'attente se fait : la base, l'archive ou la source
+                var steps: [String] = []
+                let work = Task {
+                    let start = Date()
+                    func note(_ name: String) { steps.append("\(name) \((Date().timeIntervalSince(start) * 100).rounded() / 100)") }
+                    _ = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key)
+                    note("base")
+                    _ = await LocalFileManager.shared.setCover(for: "rien", image: UIImage())
+                    note("fichiers")
+                    _ = try? await source.getPageList(manga: manga, chapter: first)
+                    note("source")
+                }
+                _ = await wait(20) { steps.count == 3 }
+                work.cancel()
+                result["bande-attente"] = steps
+                result["bande-lecteur"] = "\(type(of: reader.reader)) \(reader.chapterList.count) \(reader.currentPage)"
+                save()
+                _ = await wait(20) { !reader.pages.isEmpty }
+            }
             await pause(2.5)
             guard let strip = reader.reader as? ReaderStripViewController else { return result["bande-\(name)"] = false }
             let start = reader.currentPage

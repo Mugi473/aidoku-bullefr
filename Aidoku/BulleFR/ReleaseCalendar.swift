@@ -140,15 +140,27 @@ struct ReleaseCalendarView: View {
         .buttonStyle(.borderless)
     }
 
+    /// Des rangées toutes simples : une grille paresseuse dans une liste se remesure sans fin.
     private var grid: some View {
         let symbols = calendar.veryShortStandaloneWeekdaySymbols
         let first = calendar.firstWeekday - 1
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 4) {
-            ForEach(0..<7, id: \.self) { index in
-                Text(symbols[(index + first) % 7]).font(.caption).foregroundStyle(.secondary)
+        let days = days
+        return VStack(spacing: 4) {
+            HStack(spacing: 2) {
+                ForEach(0..<7, id: \.self) { index in
+                    Text(symbols[(index + first) % 7]).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                }
             }
-            ForEach(Array(days.enumerated()), id: \.offset) { _, date in
-                if let date { cell(date) } else { Color.clear.frame(height: 46) }
+            ForEach(Array(stride(from: 0, to: days.count, by: 7)), id: \.self) { start in
+                HStack(spacing: 2) {
+                    ForEach(start..<start + 7, id: \.self) { index in
+                        if let date = days[safe: index] ?? nil {
+                            cell(date)
+                        } else {
+                            Color.clear.frame(maxWidth: .infinity).frame(height: 46)
+                        }
+                    }
+                }
             }
         }
     }
@@ -184,7 +196,7 @@ struct ReleaseCalendarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(date.formatted(.dateTime.day().month(.wide))), \(list.count) série\(list.count > 1 ? "s" : "")")
+        .accessibilityLabel("\(calendar.component(.day, from: date)), \(list.count) série\(list.count > 1 ? "s" : "")")
     }
 
     @ViewBuilder private func dot(_ isExpected: Bool) -> some View {

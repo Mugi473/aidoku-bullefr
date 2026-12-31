@@ -133,9 +133,9 @@ struct StorageView: View {
     private func label(_ kind: Kind) -> some View {
         HStack(spacing: 12) {
             Image(systemName: kind.symbol).foregroundStyle(kind.color).frame(width: 26)
-            Text(kind.title).foregroundStyle(.primary)
+            Text(kind.title).foregroundStyle(Color.primary)
             Spacer()
-            Text(sizes[kind].map(Self.text) ?? "…").foregroundStyle(.secondary).monospacedDigit()
+            Text(sizes[kind].map(Self.text) ?? "…").foregroundStyle(Color.secondary).monospacedDigit()
         }
     }
 

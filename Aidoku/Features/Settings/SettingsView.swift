@@ -37,7 +37,6 @@ extension SettingsView {
                         yearInReviewButton
                     }
                 }
-                translationButton
                 ForEach(Self.settings.indices, id: \.self) { offset in
                     let setting = Self.settings[offset]
                     SettingView(setting: setting, onChange: onSettingChange)
@@ -196,6 +195,9 @@ extension SettingsView {
 
     func onSettingChange(_ key: String) {
         switch key {
+            case "Yomibulle.convertir":
+                ConverterViewController.present(from: UIApplication.shared.appDelegate?.topViewController)
+
             case AppSettings.appearance.appearance.key, AppSettings.appearance.useSystemAppearance.key:
                 if !AppSettings.appearance.useSystemAppearance.get() {
                     if AppSettings.appearance.appearance.get() == 0 {
@@ -341,7 +343,9 @@ extension SettingsView {
 
     @ContentBuilder
     func pageContentHandler(_ key: String) -> (some View)? {
-        if key == "Library.categories" {
+        if key.hasPrefix("Yomibulle.") {
+            YomibullePage(key: key)
+        } else if key == "Library.categories" {
             CategoriesView(categories: $categoriesOnly)
         } else if key == "Library.filterGroups" {
             FilterGroupsView()
@@ -425,64 +429,6 @@ extension SettingsView {
     func resetSettings() {
         if let bundleID = Bundle.main.bundleIdentifier {
             UserDefaults.standard.removePersistentDomain(forName: bundleID)
-        }
-    }
-}
-
-extension SettingsView {
-    private var translationButton: some View {
-        Section {
-            Button {
-                path.push(TranslationSettingsView(isComplete: true), title: "Traduction")
-            } label: {
-                NavigationLink(destination: EmptyView()) {
-                    Label("Traduction en français", systemImage: "character.bubble")
-                }
-            }
-            .foregroundStyle(.primary)
-
-            Button {
-                path.push(ReaderComfortView(), title: "Confort de lecture")
-            } label: {
-                NavigationLink(destination: EmptyView()) {
-                    Label("Confort de lecture", systemImage: "book.pages")
-                }
-            }
-            .foregroundStyle(.primary)
-
-            Button {
-                path.push(TabsSettingsView(), title: "Onglets et noir pur")
-            } label: {
-                NavigationLink(destination: EmptyView()) {
-                    Label("Onglets et noir pur", systemImage: "square.grid.2x2")
-                }
-            }
-            .foregroundStyle(.primary)
-
-            Button {
-                path.push(CloudSettingsView(), title: "Synchronisation iCloud")
-            } label: {
-                NavigationLink(destination: EmptyView()) {
-                    Label("Synchronisation iCloud", systemImage: "icloud")
-                }
-            }
-            .foregroundStyle(.primary)
-
-            Button {
-                ConverterViewController.present(from: UIApplication.shared.appDelegate?.topViewController)
-            } label: {
-                Label("Convertir en CBZ", systemImage: "arrow.triangle.2.circlepath.doc.on.clipboard")
-            }
-            .foregroundStyle(.primary)
-
-            Button {
-                path.push(AppIconSettingsView(), title: "Icône de l'application")
-            } label: {
-                NavigationLink(destination: EmptyView()) {
-                    Label("Icône de l'application", systemImage: "app.badge.checkmark")
-                }
-            }
-            .foregroundStyle(.primary)
         }
     }
 }

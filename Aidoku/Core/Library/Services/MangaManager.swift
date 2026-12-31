@@ -21,6 +21,8 @@ actor MangaManager {
     private var onLibraryRefreshProgress: (@MainActor (Progress) -> Void)?
 
     private var targetCategory: String?
+    /// Yomibulle : seulement ces séries.
+    private var targetOnly: [MangaIdentifier]?
     private var skipReachabilityCheck: Bool = false
 
     private static let maxConcurrentLibraryUpdateTasks = 10
@@ -339,7 +341,7 @@ extension MangaManager {
             }
 
             Task { @Sendable in
-                await self.refreshLibrary(category: self.targetCategory, task: task as? ProgressReporting)
+                await self.refreshLibrary(category: self.targetCategory, only: self.targetOnly, task: task as? ProgressReporting)
 
                 task.setTaskCompleted(success: true)
             }
@@ -389,8 +391,10 @@ extension MangaManager {
         }
     }
 
-    func backgroundRefreshLibrary(category: String? = nil, skipReachabilityCheck: Bool = false) async {
+    /// `category` vide : les séries sans catégorie. `only` : seulement ces séries.
+    func backgroundRefreshLibrary(category: String? = nil, only: [MangaIdentifier]? = nil, skipReachabilityCheck: Bool = false) async {
         targetCategory = category
+        targetOnly = only
         self.skipReachabilityCheck = skipReachabilityCheck
 
 #if !targetEnvironment(simulator)
@@ -409,17 +413,20 @@ extension MangaManager {
         }
 #endif
 
-        await refreshLibrary(category: category)
+        await refreshLibrary(category: category, only: only)
+    }
+
+    func cancelLibraryRefresh() async {
+        libraryRefreshTask?.cancel()
     }
 
     /// Refresh manga objects in library.
     func refreshLibrary(
         category: String? = nil,
+        only: [MangaIdentifier]? = nil,
         forceAll: Bool = false,
         task: (ProgressReporting & Sendable)? = nil
     ) async {
-        let tabController = await UIApplication.shared.firstKeyWindow?.rootViewController as? TabBarController
-
         if libraryRefreshTask != nil {
             // wait for already running library refresh
             await libraryRefreshTask?.value
@@ -429,14 +436,12 @@ extension MangaManager {
             libraryRefreshTask = Task {
                 await doLibraryRefresh(
                     category: category,
+                    only: only,
                     skipReachabilityCheck: skipReachabilityCheck,
                     forceAll: forceAll,
                     task: task,
                     refreshStarted: {
-                        await tabController?.showLibraryRefreshView()
-
                         self.onLibraryRefreshProgress = { progress in
-                            tabController?.setLibraryRefreshProgress(Float(progress.fractionCompleted))
                             task?.progress.totalUnitCount = progress.totalUnitCount
                             task?.progress.completedUnitCount = progress.completedUnitCount
                             if #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask {
@@ -455,11 +460,12 @@ extension MangaManager {
         }
 
         self.targetCategory = nil
+        self.targetOnly = nil
         self.skipReachabilityCheck = false
 
         // wait 0.5s for final progress animation to complete
         try? await Task.sleep(nanoseconds: 500_000_000)
-        await tabController?.hideAccessoryView()
+        await LibraryRefresh.shared.stop()
 
         NotificationCenter.default.post(name: .updateLibrary, object: nil)
 
@@ -530,6 +536,7 @@ extension MangaManager {
 
     private func doLibraryRefresh(
         category: String?,
+        only: [MangaIdentifier]?,
         skipReachabilityCheck: Bool,
         forceAll: Bool,
         task: ProgressReporting? = nil,
@@ -544,7 +551,10 @@ extension MangaManager {
 
         // fetch all library items from db
         let allManga = await CoreDataManager.shared.container.performBackgroundTask { context in
-            CoreDataManager.shared.getLibraryManga(category: category, context: context).compactMap { $0.manga?.toManga() }
+            CoreDataManager.shared.getLibraryManga(category: category == "" ? nil : category, context: context)
+                .filter { category != "" || ($0.categories?.count ?? 0) == 0 }
+                .compactMap { $0.manga?.toManga() }
+                .filter { only?.contains($0.identifier) ?? true }
         }
 
         // ensure there are manga to update
@@ -585,6 +595,25 @@ extension MangaManager {
         let total = filteredManga.count
         var completed = 0
 
+        let items = await CoreDataManager.shared.container.performBackgroundTask { context in
+            let wanted = Set(filteredManga.map(\.identifier))
+            return allManga.compactMap { manga -> LibraryRefresh.Item? in
+                let hasSource = allLoadedSourceKeys.contains(manga.sourceId)
+                guard wanted.contains(manga.identifier) || !hasSource else { return nil }
+                return LibraryRefresh.Item(
+                    info: manga.toInfo(),
+                    state: hasSource ? .waiting : .noSource,
+                    unread: CoreDataManager.shared.unreadCount(
+                        mangaId: manga.identifier,
+                        lang: manga.langFilter,
+                        scanlators: manga.scanlatorFilter,
+                        context: context
+                    )
+                )
+            }
+        }
+        await LibraryRefresh.shared.start(items)
+
         let isBackground = await UIApplication.shared.applicationState != .active
         let notificationsEnabled = isBackground && NotificationManager.shared.isEnabled()
         var pendingNotifications: [NotificationManager.NewChaptersSummary] = []
@@ -596,10 +625,18 @@ extension MangaManager {
             for manga in filteredManga {
                 guard !Task.isCancelled else { return results }
 
-                guard
-                    let newManga = try? await SourceManager.shared.source(for: manga.sourceId)?
+                await LibraryRefresh.shared.set(.running, for: manga.identifier)
+                var fetched: AidokuRunner.Manga?
+                var failure = "Aucune réponse de la source"
+                do {
+                    fetched = try await SourceManager.shared.source(for: manga.sourceId)?
                         .getMangaUpdate(manga: manga.toNew(), needsDetails: updateMetadata, needsChapters: true)
-                else {
+                } catch {
+                    failure = Self.describe(error)
+                }
+                guard let newManga = fetched else {
+                    guard !Task.isCancelled else { return results }
+                    await LibraryRefresh.shared.set(.failed(failure), for: manga.identifier)
                     completed += 1
                     progress.completedUnitCount = Int64(completed)
                     updateLibraryRefreshProgress(progress)
@@ -689,6 +726,7 @@ extension MangaManager {
                 if notificationsEnabled, let summary {
                     pendingNotifications.append(summary)
                 }
+                await LibraryRefresh.shared.set(.done(new: summary?.chapterCount ?? 0), for: mangaId)
 
                 completed += 1
                 progress.completedUnitCount = Int64(completed)
@@ -710,6 +748,28 @@ extension MangaManager {
         }
 
         AppSettings.library.lastUpdated.set(Date.now)
+    }
+
+    /// Raison d'un échec, en français quand on la connaît.
+    private static func describe(_ error: Error) -> String {
+        if let error = error as? URLError {
+            return switch error.code {
+                case .notConnectedToInternet, .networkConnectionLost: "Pas de connexion Internet"
+                case .timedOut: "Le site met trop de temps à répondre"
+                case .cannotFindHost, .cannotConnectToHost: "Site introuvable"
+                default: error.localizedDescription
+            }
+        }
+        if let error = error as? SourceError {
+            return switch error {
+                case .message(let message): NSLocalizedString(message)
+                case .networkError: "Le site n'a pas répondu"
+                case .unimplemented: "La source ne gère pas les mises à jour"
+                case .missingResult: "Réponse vide de la source"
+                default: "La source n'a pas pu lire la page du site"
+            }
+        }
+        return error.localizedDescription
     }
 
     private func updateLibraryRefreshProgress(_ progress: Progress) {

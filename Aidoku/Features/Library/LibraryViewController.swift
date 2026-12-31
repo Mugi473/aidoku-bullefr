@@ -5,6 +5,7 @@
 //  Created by Skitty on 7/23/22.
 //
 
+import Combine
 import UIKit
 import LocalAuthentication
 import SwiftUI
@@ -39,6 +40,22 @@ class LibraryViewController: OldMangaCollectionViewController {
         sharesBackground: false
     )
 
+    private lazy var selectionMoreButton: UIBarButtonItem = {
+        let item = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                completion(self?.selectionMenu() ?? [])
+            }
+        ]))
+        item.accessibilityLabel = "Autres actions"
+        return item
+    }()
+
+    private func makeSelectionButton(_ symbol: String, _ label: String, _ action: Selector) -> UIBarButtonItem {
+        let item = UIBarButtonItem(image: UIImage(systemName: symbol), style: .plain, target: self, action: action)
+        item.accessibilityLabel = label
+        return item
+    }
+
     private func makeBarButton(systemName: String? = nil, action: Selector?, titleKey: String, sharesBackground: Bool = true) -> UIBarButtonItem {
         let item = UIBarButtonItem(
             image: systemName.flatMap { UIImage(systemName: $0) },
@@ -59,6 +76,7 @@ class LibraryViewController: OldMangaCollectionViewController {
 
     private lazy var locked = viewModel.isCategoryLocked()
     private var lastSearch: String?
+    private var refreshObservers: Set<AnyCancellable> = []
 
     private let libraryUndoManager = UndoManager()
     override var undoManager: UndoManager { libraryUndoManager }
@@ -130,30 +148,15 @@ class LibraryViewController: OldMangaCollectionViewController {
         // navbar buttons
         updateMoreMenu()
 
-        // toolbar buttons (editing)
-        let deleteButton = UIBarButtonItem(
-            title: nil,
-            style: .plain,
-            target: self,
-            action: #selector(removeSelectedFromLibrary)
-        )
-        deleteButton.image = UIImage(systemName: "trash")
-        if #unavailable(iOS 26.0) {
-            deleteButton.tintColor = .systemRed
-        }
-
-        let addButton = UIBarButtonItem(
-            title: nil,
-            style: .plain,
-            target: self,
-            action: #selector(addSelectedToCategories)
-        )
-        addButton.image = UIImage(systemName: "folder.badge.plus")
-
+        // barre du bas, en sélection
         toolbarItems = [
-            deleteButton,
+            makeSelectionButton("folder", "Catégories", #selector(addSelectedToCategories)),
             UIBarButtonItem(systemItem: .flexibleSpace),
-            addButton
+            makeSelectionButton("checkmark.circle", "Marquer comme lu", #selector(markSelectedRead)),
+            UIBarButtonItem(systemItem: .flexibleSpace),
+            makeSelectionButton("minus.circle", "Marquer comme non lu", #selector(markSelectedUnread)),
+            UIBarButtonItem(systemItem: .flexibleSpace),
+            selectionMoreButton
         ]
 
         // pull to refresh
@@ -187,6 +190,16 @@ class LibraryViewController: OldMangaCollectionViewController {
             swipe.direction = direction
             collectionView.addGestureRecognizer(swipe)
         }
+        LibraryRefresh.shared.$isRunning
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.collectionView.setCollectionViewLayout(self.makeCollectionViewLayout(), animated: true)
+                self.updateHeaderCategories()
+            }
+            .store(in: &refreshObservers)
         viewModel.onCounts = { [weak self] in self?.updateHeaderCategories() }
 
         // empty text view
@@ -441,6 +454,9 @@ class LibraryViewController: OldMangaCollectionViewController {
         }
     }
 
+    private var isSearching: Bool { lastSearch?.isEmpty == false }
+    private var showsTabs: Bool { !viewModel.categories.isEmpty || !viewModel.filterGroups.isEmpty }
+
     // collection view layout with header
     override func makeCollectionViewLayout() -> UICollectionViewLayout {
         let layout = super.makeCollectionViewLayout()
@@ -448,11 +464,12 @@ class LibraryViewController: OldMangaCollectionViewController {
 
         let config = UICollectionViewCompositionalLayoutConfiguration()
         config.interSectionSpacing = layout.configuration.interSectionSpacing
-        if !viewModel.categories.isEmpty || !viewModel.filterGroups.isEmpty {
+        let showsBanner = LibraryRefresh.shared.isRunning
+        if showsTabs || showsBanner || isSearching {
             let globalHeader = NSCollectionLayoutBoundarySupplementaryItem(
                 layoutSize: NSCollectionLayoutSize(
                     widthDimension: .fractionalWidth(1),
-                    heightDimension: .absolute(LibraryCategorySelectionHeader.height)
+                    heightDimension: .absolute(LibraryCategorySelectionHeader.height(showsTabs: showsTabs, showsBanner: showsBanner, showsSearch: isSearching))
                 ),
                 elementKind: UICollectionView.elementKindSectionHeader,
                 alignment: .top
@@ -508,24 +525,22 @@ class LibraryViewController: OldMangaCollectionViewController {
 extension LibraryViewController {
     func updateNavbarItems() {
         if isEditing {
-            let allItemsSelected = collectionView.indexPathsForSelectedItems?.count ?? 0 == dataSource.snapshot().itemIdentifiers.count
-            navigationItem.leftBarButtonItem = if allItemsSelected {
+            let count = collectionView.indexPathsForSelectedItems?.count ?? 0
+            let allItemsSelected = count > 0 && count == dataSource.snapshot().itemIdentifiers.count
+            let close = makeBarButton(systemName: "xmark", action: #selector(stopEditing), titleKey: "DONE")
+            navigationItem.leftBarButtonItems = [close]
+            navigationItem.rightBarButtonItems = [
                 makeBarButton(
-                    action: #selector(deselectAllItems),
-                    titleKey: "DESELECT_ALL"
+                    systemName: allItemsSelected ? "checklist.unchecked" : "checklist.checked",
+                    action: allItemsSelected ? #selector(deselectAllItems) : #selector(selectAllItems),
+                    titleKey: allItemsSelected ? "DESELECT_ALL" : "SELECT_ALL"
                 )
-            } else {
-                makeBarButton(
-                    action: #selector(selectAllItems),
-                    titleKey: "SELECT_ALL"
-                )
-            }
-            navigationItem.rightBarButtonItems = [UIBarButtonItem(
-                barButtonSystemItem: .done,
-                target: self,
-                action: #selector(stopEditing)
-            )]
+            ]
+            navigationItem.title = count > 1 ? "\(count) sélectionnés" : "\(count) sélectionné"
+            navigationItem.largeTitleDisplayMode = .never
         } else {
+            navigationItem.title = NSLocalizedString("LIBRARY")
+            if UIDevice.current.userInterfaceIdiom != .pad { navigationItem.largeTitleDisplayMode = .automatic }
             var items: [UIBarButtonItem] = [moreBarButton]
             if viewModel.isCategoryLocked() {
                 items.append(lockBarButton)
@@ -561,8 +576,7 @@ extension LibraryViewController {
             }
             // enable items
             let hasSelectedItems = !(collectionView.indexPathsForSelectedItems?.isEmpty ?? true)
-            toolbarItems?.first?.isEnabled = hasSelectedItems
-            toolbarItems?.last?.isEnabled = hasSelectedItems
+            for item in toolbarItems ?? [] { item.isEnabled = hasSelectedItems }
         } else if !(self.navigationController?.isToolbarHidden ?? true) {
             // fade out toolbar
             UIView.animate(withDuration: CATransaction.animationDuration()) {
@@ -621,39 +635,52 @@ extension LibraryViewController {
     }
 
     @objc func updateLibraryRefresh(refreshControl: UIRefreshControl? = nil) {
-        let isBlockedByNoWifi = AppSettings.library.updateOnlyOnWifi.get() && Reachability.getConnectionType() != .wifi
-
         Task {
             // delay hiding refresh control to avoid buggy animation
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             refreshControl?.endRefreshing()
+        }
+        refreshLibrary(everything: false)
+    }
 
-            if isBlockedByNoWifi {
-                self.presentAlert(
-                    title: NSLocalizedString("REFRESH_NO_WIFI"),
-                    message: NSLocalizedString("REFRESH_NO_WIFI_TEXT"),
-                    actions: [
-                        UIAlertAction(title: NSLocalizedString("OK"), style: .cancel),
-                        UIAlertAction(title: NSLocalizedString("REFRESH_ANYWAYS"), style: .default) { _ in
-                            Task {
-                                await MangaManager.shared.backgroundRefreshLibrary(
-                                    category: self.viewModel.isInRealCategory ? self.viewModel.currentCategory : nil,
-                                    skipReachabilityCheck: true
-                                )
-                            }
-                        }
-                    ]
-                )
+    /// La catégorie ouverte, ou toute la bibliothèque.
+    func refreshLibrary(everything: Bool, only: [MangaIdentifier]? = nil) {
+        var category: String?
+        var only = only
+        if !everything, only == nil {
+            if viewModel.isInRealCategory || viewModel.currentCategory == "" {
+                category = viewModel.currentCategory
+            } else if viewModel.currentCategory != nil {
+                // groupe de filtres : les séries affichées
+                only = (viewModel.pinnedManga + viewModel.manga).map(\.id)
             }
         }
-
-        // trigger library refresh
-        guard !isBlockedByNoWifi else { return }
-        Task {
-            await MangaManager.shared.backgroundRefreshLibrary(
-                category: viewModel.isInRealCategory ? viewModel.currentCategory : nil
-            )
+        func start(anyway: Bool) {
+            Task { [category, only] in
+                await MangaManager.shared.backgroundRefreshLibrary(category: category, only: only, skipReachabilityCheck: anyway)
+            }
         }
+        guard AppSettings.library.updateOnlyOnWifi.get(), Reachability.getConnectionType() != .wifi else { return start(anyway: false) }
+        presentAlert(
+            title: NSLocalizedString("REFRESH_NO_WIFI"),
+            message: NSLocalizedString("REFRESH_NO_WIFI_TEXT"),
+            actions: [
+                UIAlertAction(title: NSLocalizedString("OK"), style: .cancel),
+                UIAlertAction(title: NSLocalizedString("REFRESH_ANYWAYS"), style: .default) { _ in start(anyway: true) }
+            ]
+        )
+    }
+
+    @objc func openRefreshSummary() {
+        let path = NavigationCoordinator(rootViewController: self)
+        let viewController = UIHostingController(rootView: LibraryRefreshView().environmentObject(path))
+        viewController.navigationItem.largeTitleDisplayMode = .never
+        navigationController?.pushViewController(viewController, animated: true)
+    }
+
+    private func openRandomEntry() {
+        guard !locked, let info = (viewModel.pinnedManga + viewModel.manga).randomElement() else { return }
+        openInfoView(info: info, zoom: false)
     }
 
     @objc func openDownloadQueue() {
@@ -695,7 +722,7 @@ extension LibraryViewController {
                 }
             ] : [],
             continueActionName: NSLocalizedString("REMOVE_FROM_LIBRARY"),
-            sourceItem: toolbarItems?.first
+            sourceItem: selectionMoreButton
         ) {
             Task {
                 let identifiers = selectedItems.compactMap { self.dataSource.itemIdentifier(for: $0) }
@@ -704,6 +731,41 @@ extension LibraryViewController {
                 self.updateToolbar()
             }
         }
+    }
+
+    private var selectedInfo: [MangaInfo] {
+        (collectionView.indexPathsForSelectedItems ?? []).compactMap { dataSource.itemIdentifier(for: $0) }
+    }
+
+    @objc func markSelectedRead() { mark(selectedInfo, read: true) }
+    @objc func markSelectedUnread() { mark(selectedInfo, read: false) }
+
+    /// Tous les chapitres de ces séries.
+    func mark(_ mangaInfo: [MangaInfo], read: Bool) {
+        guard !mangaInfo.isEmpty else { return }
+        UIApplication.shared.appDelegate?.showLoadingIndicator()
+        Task {
+            for info in mangaInfo {
+                let chapters = await CoreDataManager.shared.getChapters(mangaId: info.id)
+                if read {
+                    await HistoryManager.shared.addHistory(mangaId: info.id, chapters: chapters.map { $0.toNew() })
+                } else {
+                    await HistoryManager.shared.removeHistory(chapterIds: chapters.map { $0.identifier })
+                }
+            }
+            await UIApplication.shared.appDelegate?.hideLoadingIndicator()
+        }
+    }
+
+    /// Le reste du menu d'une série, pour toute la sélection.
+    private func selectionMenu() -> [UIMenuElement] {
+        let paths = collectionView.indexPathsForSelectedItems ?? []
+        guard !paths.isEmpty else { return [] }
+        let ids = selectedInfo.map(\.id)
+        let refresh = UIAction(title: "Mettre à jour la sélection", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+            self?.refreshLibrary(everything: false, only: ids)
+        }
+        return [refresh] + actions(for: paths)
     }
 
     @objc func addSelectedToCategories() {
@@ -897,6 +959,14 @@ extension LibraryViewController {
         }
         header.setSelectedOption(selected)
         header.delegate = delegate
+        header.showsTabs = showsTabs
+        header.showsBanner = LibraryRefresh.shared.isRunning
+        header.searchText = lastSearch ?? ""
+        header.onSearch = { [weak self] query in
+            self?.navigationItem.searchController?.searchBar.resignFirstResponder()
+            (self?.tabBarController as? TabBarController)?.search(for: query)
+        }
+        header.banner.onOpen = { [weak self] in self?.openRefreshSummary() }
     }
 
     @objc func moveToNeighbourCategory(_ gesture: UISwipeGestureRecognizer) {
@@ -1195,7 +1265,21 @@ extension LibraryViewController {
 
         moreBarButton.menu = UIMenu(
             children: [
-                UIMenu(options: .displayInline, children: [selectAction]),
+                UIMenu(options: .displayInline, children: [
+                    selectAction,
+                    UIAction(title: "Mise à jour de la catégorie", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+                        self?.refreshLibrary(everything: false)
+                    },
+                    UIAction(title: "Mise à jour globale", image: UIImage(systemName: "arrow.triangle.2.circlepath")) { [weak self] _ in
+                        self?.refreshLibrary(everything: true)
+                    },
+                    UIAction(title: "Récapitulatif des mises à jour", image: UIImage(systemName: "info.circle")) { [weak self] _ in
+                        self?.openRefreshSummary()
+                    },
+                    UIAction(title: "Ouvrir une entrée aléatoire", image: UIImage(systemName: "shuffle")) { [weak self] _ in
+                        self?.openRandomEntry()
+                    }
+                ]),
                 UIMenu(options: .displayInline, children: layoutActions),
                 UIMenu(options: .displayInline, children: [sortMenu, filterMenu])
             ]
@@ -1373,12 +1457,19 @@ extension LibraryViewController {
         contextMenuConfigurationForItemsAt indexPaths: [IndexPath],
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        guard let indexPath = indexPaths.first else { return nil }
+        guard !indexPaths.isEmpty else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ -> UIMenu? in
+            self.map { UIMenu(title: "", children: $0.actions(for: indexPaths)) }
+        }
+    }
+
+    func actions(for indexPaths: [IndexPath]) -> [UIMenuElement] {
+        guard let indexPath = indexPaths.first else { return [] }
 
         let manga = mangaInfo(at: indexPath)
         let mangaInfo = indexPaths.map(mangaInfo(at:))
 
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ -> UIMenu? in
+        do {
             var actions: [UIMenuElement] = []
             let singleAttributes = mangaInfo.count > 1
                 ? .disabled
@@ -1451,36 +1542,11 @@ extension LibraryViewController {
             bottomMenuChildren.append(UIMenu(title: NSLocalizedString("MARK_ALL"), image: nil, children: [
                 // read chapters
                 UIAction(title: NSLocalizedString("READ"), image: UIImage(systemName: "checkmark.circle")) { _ in
-                    UIApplication.shared.appDelegate?.showLoadingIndicator()
-
-                    Task {
-                        for manga in mangaInfo {
-                            let manga = manga.toManga()
-                            let chapters = await CoreDataManager.shared.getChapters(mangaId: manga.identifier)
-
-                            await HistoryManager.shared.addHistory(
-                                mangaId: manga.identifier,
-                                chapters: chapters.map { $0.toNew() }
-                            )
-                        }
-
-                        await UIApplication.shared.appDelegate?.hideLoadingIndicator()
-                    }
+                    self.mark(mangaInfo, read: true)
                 },
                 // unread chapters
                 UIAction(title: NSLocalizedString("UNREAD"), image: UIImage(systemName: "minus.circle")) { _ in
-                    UIApplication.shared.appDelegate?.showLoadingIndicator()
-
-                    Task {
-                        for manga in mangaInfo {
-                            let chapters = await CoreDataManager.shared.getChapters(mangaId: manga.id)
-                            await HistoryManager.shared.removeHistory(
-                                chapterIds: chapters.map { $0.identifier }
-                            )
-                        }
-
-                        await UIApplication.shared.appDelegate?.hideLoadingIndicator()
-                    }
+                    self.mark(mangaInfo, read: false)
                 }
             ]))
 
@@ -1563,7 +1629,7 @@ extension LibraryViewController {
 
             actions.append(UIMenu(options: .displayInline, children: bottomMenuChildren))
 
-            return UIMenu(title: "", children: actions)
+            return actions
         }
     }
 
@@ -1580,7 +1646,10 @@ extension LibraryViewController {
 extension LibraryViewController: UISearchResultsUpdating {
     func updateSearchResults(for searchController: UISearchController) {
         guard searchController.searchBar.text != lastSearch else { return }
+        let wasSearching = isSearching
         lastSearch = searchController.searchBar.text
+        if wasSearching != isSearching { collectionView.setCollectionViewLayout(makeCollectionViewLayout(), animated: false) }
+        updateHeaderCategories()
         Task {
             await viewModel.search(query: searchController.searchBar.text ?? "")
             updateDataSource()

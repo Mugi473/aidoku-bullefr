@@ -31,6 +31,7 @@ struct MangaView: View {
     @State private var openChapter: AidokuRunner.Chapter?
 
     @StateObject private var refreshController = RefreshController()
+    @State private var backdrop = MangaBackdropPosition()
 
     private var path: NavigationCoordinator
 
@@ -172,6 +173,9 @@ struct MangaView: View {
                 }
             )
             .scrollBackgroundHiddenPlease()
+            .background(alignment: .top) {
+                MangaBackdrop(source: viewModel.source, cover: viewModel.manga.cover ?? "", position: backdrop)
+            }
             .navigationBarBackButtonHidden(editMode == .active)
             .fullScreenCover(isPresented: $showingCoverView) {
                 MangaCoverPageView(
@@ -292,50 +296,56 @@ extension MangaView {
 
     var headerView: some View {
         ZStack {
-            MangaDetailsHeaderView(
-                source: $viewModel.source,
-                manga: $viewModel.manga,
-                chapters: $viewModel.chapters,
-                nextChapter: $viewModel.nextChapter,
-                readingInProgress: $viewModel.readingInProgress,
-                allChaptersLocked: $viewModel.allChaptersLocked,
-                allChaptersRead: $viewModel.allChaptersRead,
-                initialDataLoaded: $viewModel.initialDataLoaded,
-                bookmarked: $viewModel.bookmarked,
-                hasCategories: $viewModel.hasCategories,
-                coverPressed: $showingCoverView,
-                chapterSortOption: $viewModel.chapterSortOption,
-                chapterSortAscending: $viewModel.chapterSortAscending,
-                filters: $viewModel.chapterFilters,
-                langFilter: $viewModel.chapterLangFilter,
-                scanlatorFilter: $viewModel.chapterScanlatorFilter,
-                descriptionExpanded: $descriptionExpanded,
-                chapterTitleDisplayMode: $viewModel.chapterTitleDisplayMode,
-                hasOtherDownloads: !viewModel.otherDownloadedChapters.isEmpty,
-                transitionNamespace: transitionNamespace,
-                onTitlePressed: {
-                    guard let tabBarController = path.rootViewController?.tabBarController as? TabBarController else {
-                        return
-                    }
-                    tabBarController.search(for: viewModel.manga.title)
-                },
-                onTrackerButtonPressed: {
-                    let vc = TrackerModalViewController(manga: viewModel.manga)
-                    vc.modalPresentationStyle = .overFullScreen
-                    path.present(vc, animated: false)
-                },
-                onReadButtonPressed: {
-                    if let nextChapter = viewModel.nextChapter {
-                        openChapter = nextChapter
-                    }
-                }
-            )
+            details
             .environmentObject(path)
             .frame(minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         }
         .listRowInsets(.zero)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
+    }
+
+    private var details: MangaDetailsHeaderView {
+        var view = MangaDetailsHeaderView(
+            source: $viewModel.source,
+            manga: $viewModel.manga,
+            chapters: $viewModel.chapters,
+            nextChapter: $viewModel.nextChapter,
+            readingInProgress: $viewModel.readingInProgress,
+            allChaptersLocked: $viewModel.allChaptersLocked,
+            allChaptersRead: $viewModel.allChaptersRead,
+            initialDataLoaded: $viewModel.initialDataLoaded,
+            bookmarked: $viewModel.bookmarked,
+            hasCategories: $viewModel.hasCategories,
+            coverPressed: $showingCoverView,
+            chapterSortOption: $viewModel.chapterSortOption,
+            chapterSortAscending: $viewModel.chapterSortAscending,
+            filters: $viewModel.chapterFilters,
+            langFilter: $viewModel.chapterLangFilter,
+            scanlatorFilter: $viewModel.chapterScanlatorFilter,
+            descriptionExpanded: $descriptionExpanded,
+            chapterTitleDisplayMode: $viewModel.chapterTitleDisplayMode,
+            hasOtherDownloads: !viewModel.otherDownloadedChapters.isEmpty,
+            transitionNamespace: transitionNamespace,
+            onTitlePressed: {
+                guard let tabBarController = path.rootViewController?.tabBarController as? TabBarController else {
+                    return
+                }
+                tabBarController.search(for: viewModel.manga.title)
+            },
+            onTrackerButtonPressed: {
+                let vc = TrackerModalViewController(manga: viewModel.manga)
+                vc.modalPresentationStyle = .overFullScreen
+                path.present(vc, animated: false)
+            },
+            onReadButtonPressed: {
+                if let nextChapter = viewModel.nextChapter {
+                    openChapter = nextChapter
+                }
+            }
+        )
+        view.backdrop = backdrop
+        return view
     }
 
     var bottomSeparator: some View {

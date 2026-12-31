@@ -14,6 +14,16 @@ extension CoreDataManager {
         clear(request: ReadingSessionObject.fetchRequest(), context: context)
     }
 
+    /// Temps passé à lire une série dans l'app.
+    func getReadingTime(mangaId: MangaIdentifier, context: NSManagedObjectContext) -> TimeInterval {
+        let request = ReadingSessionObject.fetchRequest()
+        request.predicate = NSPredicate(format: "history.sourceId == %@ AND history.mangaId == %@", mangaId.sourceKey, mangaId.mangaKey)
+        return ((try? context.fetch(request)) ?? []).reduce(0) { total, session in
+            guard let start = session.startDate, let end = session.endDate else { return total }
+            return total + max(0, end.timeIntervalSince(start))
+        }
+    }
+
     /// Gets all reading session objects.
     func getSessions(context: NSManagedObjectContext) -> [ReadingSessionObject] {
         (try? context.fetch(ReadingSessionObject.fetchRequest())) ?? []

@@ -53,6 +53,13 @@ struct SearchContentView: View {
                     ProgressView()
                         .progressViewStyle(.circular)
                         .ignoresSafeArea()
+                } else if viewModel.needsPins {
+                    UnavailableView(
+                        "Aucune source épinglée",
+                        systemImage: "pin",
+                        description: Text("Dans Parcourir, garde le doigt sur une source puis touche « Épingler ». Ou coupe le filtre « Épinglées ».")
+                    )
+                    .ignoresSafeArea()
                 } else {
                     UnavailableView.search(text: searchText)
                         .ignoresSafeArea()

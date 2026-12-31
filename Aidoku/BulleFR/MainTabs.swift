@@ -14,6 +14,7 @@ enum MainTab: String, CaseIterable, Identifiable {
     case browse = "parcourir"
     case history = "historique"
     case settings = "reglages"
+    case search = "recherche"
 
     var id: String { rawValue }
 
@@ -24,6 +25,7 @@ enum MainTab: String, CaseIterable, Identifiable {
             case .browse: NSLocalizedString("BROWSE")
             case .history: NSLocalizedString("HISTORY")
             case .settings: NSLocalizedString("SETTINGS")
+            case .search: NSLocalizedString("SEARCH")
         }
     }
 
@@ -34,25 +36,33 @@ enum MainTab: String, CaseIterable, Identifiable {
             case .browse: "globe"
             case .history: "clock.fill"
             case .settings: "gear"
+            case .search: "magnifyingglass"
         }
     }
 
     /// La bibliothèque et les réglages restent toujours là.
     var isRequired: Bool { self == .library || self == .settings }
 
-    static let key = "Yomibulle.onglets"
+    static let key = "Yomibulle.onglets.v3"
+    /// Liste d'avant, où la recherche était toujours là.
+    private static let oldKey = "Yomibulle.onglets"
     static let didChange = Notification.Name("Yomibulle.ongletsDidChange")
-    static let start: [MainTab] = [.library, .browse, .history, .settings]
+    static let start: [MainTab] = [.library, .browse, .history, .settings, .search]
 
-    /// Un iPhone montre cinq onglets, recherche comprise.
-    @MainActor static var limit: Int { UIDevice.current.userInterfaceIdiom == .phone ? 4 : allCases.count }
+    /// Un iPhone montre cinq onglets.
+    @MainActor static var limit: Int { UIDevice.current.userInterfaceIdiom == .phone ? 5 : allCases.count }
 
     @MainActor static var shown: [MainTab] {
         get {
-            guard let names = UserDefaults.standard.stringArray(forKey: key) else { return start }
+            let defaults = UserDefaults.standard
+            guard let names = defaults.stringArray(forKey: key) ?? defaults.stringArray(forKey: oldKey).map({ $0 + [MainTab.search.rawValue] }) else {
+                return start
+            }
             var list: [MainTab] = []
             for tab in names.compactMap(MainTab.init) where !list.contains(tab) { list.append(tab) }
             for tab in allCases where tab.isRequired && !list.contains(tab) { list.append(tab) }
+            // la loupe est toujours au bout
+            if let index = list.firstIndex(of: .search) { list.append(list.remove(at: index)) }
             return list.count > limit ? start : list
         }
         set { UserDefaults.standard.set(newValue.map(\.rawValue), forKey: key) }
@@ -61,13 +71,14 @@ enum MainTab: String, CaseIterable, Identifiable {
 
 struct TabsSettingsView: View {
     @State private var shown = MainTab.shown
+    @State private var added: MainTab?
     @AppStorage(ReaderComfort.blackKey) private var isBlack = true
 
     var body: some View {
         List {
             Section {
                 ForEach(shown) { tab in
-                    Label(tab.title, systemImage: tab.symbol).deleteDisabled(tab.isRequired)
+                    Label(tab.title, systemImage: tab.symbol).deleteDisabled(tab.isRequired).moveDisabled(tab == .search)
                 }
                 .onMove { shown.move(fromOffsets: $0, toOffset: $1) }
                 .onDelete { shown.remove(atOffsets: $0) }
@@ -75,22 +86,22 @@ struct TabsSettingsView: View {
                 Text("Onglets affichés")
             } footer: {
                 Text(
-                    "Fais glisser pour changer l'ordre. La bibliothèque, les réglages et la recherche restent toujours là."
-                        + (MainTab.limit < MainTab.allCases.count ? " Sur iPhone, retire un onglet pour en ajouter un autre." : "")
+                    "Fais glisser pour changer l'ordre. La bibliothèque et les réglages restent toujours là. Sans l'onglet Recherche, la loupe passe en haut de Parcourir."
+                        + (MainTab.limit < MainTab.allCases.count ? " Cinq onglets au plus sur iPhone." : "")
                 )
             }
             let others = MainTab.allCases.filter { !shown.contains($0) }
             if !others.isEmpty {
                 Section("Masqués") {
                     ForEach(others) { tab in
-                        Button { shown.append(tab) } label: {
+                        Button { if shown.count < MainTab.limit { shown.append(tab) } else { added = tab } } label: {
                             HStack {
                                 Label(tab.title, systemImage: tab.symbol).foregroundStyle(.primary)
                                 Spacer()
                                 Image(systemName: "plus.circle.fill").foregroundStyle(.green)
                             }
                         }
-                        .disabled(shown.count >= MainTab.limit)
+                        .buttonStyle(.borderless)
                     }
                 }
             }
@@ -105,6 +116,22 @@ struct TabsSettingsView: View {
         }
         .environment(\.editMode, .constant(.active))
         .animation(.default, value: shown)
+        .confirmationDialog(
+            "Remplacer quel onglet ?",
+            isPresented: Binding { added != nil } set: { if !$0 { added = nil } },
+            titleVisibility: .visible,
+            presenting: added
+        ) { new in
+            ForEach(shown.filter { !$0.isRequired }) { old in
+                Button(old.title) {
+                    guard let index = shown.firstIndex(of: old) else { return }
+                    shown[index] = new
+                    shown = shown.filter { $0 != .search } + shown.filter { $0 == .search }
+                }
+            }
+        } message: { new in
+            Text("« \(new.title) » prendra sa place.")
+        }
         .navigationTitle("Onglets et noir pur")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: shown) {
@@ -149,5 +176,22 @@ struct UpdatesTab: View {
                     }
                 }
             }
+    }
+}
+
+/// Pages de Yomibulle rangées dans les paramètres d'Aidoku.
+struct YomibullePage: View {
+    let key: String
+
+    var body: some View {
+        switch key {
+            case "Yomibulle.traduction": TranslationSettingsView(isComplete: true)
+            case "Yomibulle.onglets.page": TabsSettingsView()
+            case "Yomibulle.icone.page": AppIconSettingsView()
+            case "Yomibulle.confort.page": ReaderComfortView()
+            case "Yomibulle.barre.page": ReaderBarSettingsView()
+            case "Yomibulle.icloud": CloudSettingsView(showsOriginal: true)
+            default: EmptyView()
+        }
     }
 }

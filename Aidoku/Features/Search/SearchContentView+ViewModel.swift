@@ -131,10 +131,24 @@ extension SearchContentView.ViewModel {
         }
     }
 
+    /// Recherche limitée aux sources épinglées, alors qu'il n'y en a aucune.
+    var needsPins: Bool {
+        filters.contains(.check(id: "pinned", value: 1)) && !sources.contains { AppSettings.browse.pinnedList.get().contains($0.key) }
+    }
+
+    /// Même ordre que le menu des sources, quel que soit l'ordre d'arrivée des réponses.
+    func sortResults() {
+        let order = Dictionary(sources.enumerated().map { ($1.key, $0) }) { first, _ in first }
+        results.sort { order[$0.source.key] ?? .max < order[$1.source.key] ?? .max }
+    }
+
     private func filteredSources() -> [AidokuRunner.Source] {
-        sources.filter { source in
+        let pinned = Set(AppSettings.browse.pinnedList.get())
+        return sources.filter { source in
             for filter in filters {
                 switch filter {
+                    case .check("pinned", let value):
+                        if value == 1 && !pinned.contains(source.key) { return false }
                     case .multiselect(let id, let included, let excluded):
                         switch id {
                             case "contentRating":
@@ -206,6 +220,7 @@ extension SearchContentView.ViewModel {
                 if let result {
                     guard !Task.isCancelled else { return }
                     results.append(.init(source: source, result: result))
+                    sortResults()
                 }
             }
         }

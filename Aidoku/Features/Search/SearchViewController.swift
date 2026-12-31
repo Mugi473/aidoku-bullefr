@@ -83,6 +83,7 @@ class SearchViewController: UIViewController {
     }
     private var headerView: FilterHeaderView {
         var filters: [AidokuRunner.Filter] = [
+            .init(id: "pinned", title: "Épinglées", value: .check(name: "Épinglées", canExclude: false, defaultValue: nil)),
             .init(
                 id: "contentRating",
                 title: NSLocalizedString("CONTENT_RATING"),
@@ -230,6 +231,7 @@ class SearchViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if hasLoadedSources { Task { await loadSources() } }
         // fixes scope bar being hidden when dismissing and re-presenting the view
         if let containerView = searchController.searchBar.value(forKey: "_scopeBarContainerView") as? UIView {
             containerView.alpha = 1
@@ -258,7 +260,13 @@ class SearchViewController: UIViewController {
     }
 
     private func loadSources() async {
-        sources = await SourceManager.shared.getLoadedSources(sorted: true)
+        // même ordre que le menu des sources : épinglées d'abord, puis les autres
+        let loaded = await SourceManager.shared.getLoadedSources(sorted: true)
+        let pinned = AppSettings.browse.pinnedList.get()
+        let ordered = pinned.compactMap { key in loaded.first { $0.key == key } } + loaded.filter { !pinned.contains($0.key) }
+        guard !hasLoadedSources || ordered.map(\.key) != sources.map(\.key) else { return }
+        sources = ordered
+        viewModel.sortResults()
         hasLoadedSources = true
 
         // ensure filters don't reference removed sources

@@ -117,6 +117,7 @@ class BrowseViewController: BaseTableViewController {
     }
 
     override func observe() {
+        addObserver(forName: MainTab.didChange) { [weak self] _ in self?.updateNavbar() }
         // source installed/imported/pinned
         addObserver(forName: .updateSourceList) { [weak self] _ in
             guard let self = self else { return }
@@ -675,6 +676,17 @@ extension BrowseViewController {
                 addSourceBarButton,
                 migrateSourcesBarButton
             ]
+            if !MainTab.shown.contains(.search) {
+                let search = UIBarButtonItem(
+                    image: UIImage(systemName: "magnifyingglass"),
+                    primaryAction: UIAction { [weak self] _ in
+                        self?.navigationController?.pushViewController(SearchViewController(), animated: true)
+                    }
+                )
+                search.image = UIImage(systemName: "magnifyingglass")
+                search.accessibilityLabel = NSLocalizedString("SEARCH")
+                navigationItem.rightBarButtonItems?.append(search)
+            }
         }
     }
 

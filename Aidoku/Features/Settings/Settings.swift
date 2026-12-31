@@ -77,6 +77,15 @@ enum Settings {
                     inlineTitle: true,
                     icon: .system(name: "book.fill", color: "green")
                 ))
+            ),
+            .init(
+                key: "Yomibulle.traduction",
+                title: "Traduction en français",
+                value: .page(.init(
+                    items: [],
+                    inlineTitle: true,
+                    icon: .system(name: "character.bubble.fill", color: "purple")
+                ))
             )
         ] + {
             if #available(iOS 18.0, *) {
@@ -104,25 +113,9 @@ enum Settings {
                 ))
             ),
             .init(
+                key: "Yomibulle.icloud",
                 title: NSLocalizedString("ICLOUD_SYNC"),
-                value: .page(.init(
-                    items: [
-                        .init(value: .group(.init(items: [
-                            .init(
-                                key: AppSettings.general.icloudSync.key,
-                                title: String(format: NSLocalizedString("%@_EXPERIMENTAL"), NSLocalizedString("ICLOUD_SYNC")),
-                                requires: AppSettings.flags.isiCloudAvailable.key,
-                                value: .toggle(.init())
-                            )
-                        ])))
-                    ],
-                    icon: .system(name: "icloud.fill", color: "blue"),
-                    info: NSLocalizedString(
-                        AppSettings.flags.isSideloaded.get()
-                            ? "ICLOUD_SYNC_TEXT_SIDELOADED"
-                            : "ICLOUD_SYNC_TEXT_EXPERIMENTAL"
-                    )
-                ))
+                value: .page(.init(items: [], inlineTitle: true, icon: .system(name: "icloud.fill", color: "blue")))
             ),
             .init(
                 title: NSLocalizedString("ADVANCED"),
@@ -210,7 +203,11 @@ extension Settings {
                     value: .custom
                 )
             ]))
-        )
+        ),
+        .init(value: .group(.init(items: [
+            .init(key: "Yomibulle.onglets.page", title: "Onglets et noir pur", value: .page(.init(items: [], inlineTitle: true))),
+            .init(key: "Yomibulle.icone.page", title: "Icône de l'application", value: .page(.init(items: [], inlineTitle: true)))
+        ])))
     ]
 
     private static let librarySettings: [Setting] = [
@@ -261,6 +258,9 @@ extension Settings {
                 title: NSLocalizedString("LOCK_HISTORY_TAB"),
                 value: .toggle(.init(authToDisable: true))
             )
+        ]))),
+        .init(value: .group(.init(footer: "PDF, CBR, ZIP et EPUB deviennent des CBZ, rangés dans la bibliothèque.", items: [
+            .init(key: "Yomibulle.convertir", title: "Convertir en CBZ", value: .button(.init()))
         ]))),
         .init(
             title: NSLocalizedString("CATEGORIES"),
@@ -387,6 +387,10 @@ extension Settings {
     }()
 
     private static let readerSettings: [Setting] = [
+        .init(value: .group(.init(items: [
+            .init(key: "Yomibulle.confort.page", title: "Confort de lecture", value: .page(.init(items: [], inlineTitle: true))),
+            .init(key: "Yomibulle.barre.page", title: "Barre d'outils du lecteur", value: .page(.init(items: [], inlineTitle: true)))
+        ]))),
         .init(value: .group(.init(items: [
             .init(
                 key: "Reader.readingMode",

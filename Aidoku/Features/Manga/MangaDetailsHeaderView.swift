@@ -36,6 +36,8 @@ struct MangaDetailsHeaderView: View {
 
     @Binding var chapterTitleDisplayMode: ChapterTitleDisplayMode
 
+    /// Fond de la fiche, qui suit la position de la couverture.
+    var backdrop: MangaBackdropPosition?
     var hasOtherDownloads: Bool
     var transitionNamespace: Namespace.ID
     var onTitlePressed: (() -> Void)?
@@ -52,6 +54,7 @@ struct MangaDetailsHeaderView: View {
     @State private var isTracking = false
     @State private var hasAvailableTrackers = false
     @State private var showLibraryRemoveConfirm = false
+    @State private var readingTime: TimeInterval = 0
 
     static let coverWidth: CGFloat = 114
 
@@ -189,6 +192,15 @@ struct MangaDetailsHeaderView: View {
             .frame(height: 174)
             .padding(.bottom, 14)
             .padding(.horizontal, 20)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { backdrop?.bottom = $0 }
+
+            if readingTime >= 60 {
+                Label("Lecture : \(Self.duration(readingTime))", systemImage: "book")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 12)
+                    .padding(.horizontal, 20)
+            }
 
             if let description = manga.description, !description.isEmpty {
                 ExpandableTextView(text: description, expanded: $descriptionExpanded)
@@ -209,11 +221,11 @@ struct MangaDetailsHeaderView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .font(.system(size: 14, weight: .medium))
-            .padding(11)
+            .font(.system(size: 16, weight: .medium))
+            .padding(14)
             .foregroundStyle(.white)
             .background(Color.accentColor)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .clipShape(Capsule())
             .padding(.bottom, 20)
             .padding(.horizontal, 20)
             .allowsHitTesting(!readButtonDisabled)
@@ -268,16 +280,29 @@ struct MangaDetailsHeaderView: View {
         }
         .task {
             updateReadButtonText()
+            await loadReadingTime()
             hasAvailableTrackers = await TrackerManager.shared.hasAvailableTrackers(mangaId: manga.identifier)
         }
     }
 
+    private func loadReadingTime() async {
+        let id = manga.identifier
+        readingTime = await CoreDataManager.shared.container.performBackgroundTask { @Sendable context in
+            CoreDataManager.shared.getReadingTime(mangaId: id, context: context)
+        }
+    }
+
+    static func duration(_ seconds: TimeInterval) -> String {
+        let minutes = Int(seconds / 60)
+        return minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+    }
+
     @ContentBuilder
     var labelsView: some View {
-        if manga.status != .unknown || (manga.contentRating != .unknown && manga.contentRating != .safe) || (bookmarked && source != nil) {
+        if manga.status != .unknown || (manga.contentRating != .unknown && manga.contentRating != .safe) || source != nil {
             HStack(spacing: 6) {
                 if manga.status != .unknown {
-                    LabelView(text: manga.status.title)
+                    LabelView(text: manga.status.title, symbol: manga.status == .completed ? "checkmark.circle" : "clock")
                 }
                 if manga.contentRating != .unknown && manga.contentRating != .safe {
                     LabelView(
@@ -287,7 +312,7 @@ struct MangaDetailsHeaderView: View {
                             : .red.opacity(0.3)
                     )
                 }
-                if let source, bookmarked {
+                if let source {
                     LabelView(
                         text: source.name,
                         background: Color(red: 0.25, green: 0.55, blue: 1).opacity(0.3)
@@ -496,9 +521,13 @@ struct MangaDetailsHeaderView: View {
 struct LabelView: View {
     let text: String
     var background = Color(UIColor.tertiarySystemFill)
+    var symbol: String?
 
     var body: some View {
-        Text(text)
+        HStack(spacing: 4) {
+            if let symbol { Image(systemName: symbol) }
+            Text(text)
+        }
             .lineLimit(1)
             .foregroundStyle(.secondary)
             .font(.caption2)

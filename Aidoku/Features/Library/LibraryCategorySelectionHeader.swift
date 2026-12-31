@@ -15,7 +15,11 @@ protocol LibraryCategorySelectionHeaderDelegate: AnyObject {
 class LibraryCategorySelectionHeader: UICollectionReusableView {
     private static let barHeight: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 38 : 44
     private static let top: CGFloat = 4
-    static let height: CGFloat = top + barHeight + 12
+    /// Le bandeau de mise à jour s'ajoute sous les catégories.
+    static func height(showsTabs: Bool, showsBanner: Bool, showsSearch: Bool) -> CGFloat {
+        let rows = (showsTabs ? [barHeight] : []) + (showsBanner ? [LibraryRefreshBanner.height] : []) + (showsSearch ? [searchHeight] : [])
+        return top + rows.reduce(0, +) + CGFloat(max(0, rows.count - 1)) * 8 + 12
+    }
 
     weak var delegate: LibraryCategorySelectionHeaderDelegate?
 
@@ -35,6 +39,32 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
     var hiddenOptions: [IndexPath] = [] {
         didSet { if hiddenOptions != oldValue { updateTabs() } }
     }
+
+    let banner = LibraryRefreshBanner()
+    var showsBanner = false { didSet { placeRows() } }
+
+    private static let searchHeight: CGFloat = 32
+    /// Titre cherché dans la bibliothèque, à chercher aussi dans les sources.
+    var searchText = "" { didSet { placeRows() } }
+    var onSearch: ((String) -> Void)?
+    private let searchButton = UIButton(type: .system)
+    private var searchTop: NSLayoutConstraint?
+    var showsTabs = true {
+        didSet { placeRows() }
+    }
+
+    private func placeRows() {
+        bar.isHidden = !showsTabs
+        banner.isHidden = !showsBanner
+        searchButton.isHidden = searchText.isEmpty
+        searchButton.setTitle("Rechercher « \(searchText) » dans les sources", for: .normal)
+        var y = Self.top + (showsTabs ? Self.barHeight + 8 : 0)
+        bannerTop?.constant = y
+        if showsBanner { y += LibraryRefreshBanner.height + 8 }
+        searchTop?.constant = y
+    }
+
+    private var bannerTop: NSLayoutConstraint?
 
     private let bar = UIVisualEffectView()
     private let scrollView = UIScrollView()
@@ -75,13 +105,23 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
         highlight.backgroundColor = .tertiarySystemFill
         highlight.isUserInteractionEnabled = false
         addSubview(bar)
+        banner.isHidden = true
+        addSubview(banner)
+        searchButton.isHidden = true
+        searchButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        searchButton.titleLabel?.lineBreakMode = .byTruncatingMiddle
+        searchButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.onSearch?(self.searchText)
+        }, for: .touchUpInside)
+        addSubview(searchButton)
         bar.contentView.addSubview(scrollView)
         scrollView.addSubview(highlight)
         scrollView.addSubview(stackView)
     }
 
     func constrain() {
-        for view in [bar, scrollView, stackView] { view.translatesAutoresizingMaskIntoConstraints = false }
+        for view in [bar, scrollView, stackView, banner, searchButton] as [UIView] { view.translatesAutoresizingMaskIntoConstraints = false }
         let content = bar.contentView
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.leadingAnchor, constant: 16),
@@ -98,6 +138,24 @@ class LibraryCategorySelectionHeader: UICollectionReusableView {
             stackView.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 4),
             stackView.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -4),
             stackView.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -8)
+        ])
+        let top = banner.topAnchor.constraint(equalTo: topAnchor, constant: Self.top + Self.barHeight + 8)
+        bannerTop = top
+        let searchTop = searchButton.topAnchor.constraint(equalTo: topAnchor, constant: Self.top + Self.barHeight + 8)
+        self.searchTop = searchTop
+        NSLayoutConstraint.activate([
+            searchTop,
+            searchButton.heightAnchor.constraint(equalToConstant: Self.searchHeight),
+            searchButton.centerXAnchor.constraint(equalTo: safeAreaLayoutGuide.centerXAnchor),
+            searchButton.widthAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.widthAnchor, constant: -32)
+        ])
+        let wide = banner.widthAnchor.constraint(equalTo: safeAreaLayoutGuide.widthAnchor, constant: -32)
+        wide.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            top, wide,
+            banner.widthAnchor.constraint(lessThanOrEqualToConstant: 620),
+            banner.centerXAnchor.constraint(equalTo: safeAreaLayoutGuide.centerXAnchor),
+            banner.heightAnchor.constraint(equalToConstant: LibraryRefreshBanner.height)
         ])
         // au centre sur iPad, à gauche sur iPhone
         let side = UIDevice.current.userInterfaceIdiom == .pad

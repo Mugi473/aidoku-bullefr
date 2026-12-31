@@ -9,6 +9,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct CloudSettingsView: View {
+    /// Ajoute la synchronisation d'origine d'Aidoku en bas de page.
+    var showsOriginal = false
     @ObservedObject private var sync = CloudSync.shared
     @ObservedObject private var library = LibrarySync.shared
     @AppStorage(CloudOptions.pagesKey) private var sharesPages = true
@@ -100,6 +102,20 @@ struct CloudSettingsView: View {
                         } message: {
                             Text("Rien n'est effacé dans iCloud.")
                         }
+                }
+            }
+            if showsOriginal {
+                Section {
+                    SettingView(setting: .init(
+                        key: AppSettings.general.icloudSync.key,
+                        title: String(format: NSLocalizedString("%@_EXPERIMENTAL"), NSLocalizedString("ICLOUD_SYNC")),
+                        requires: AppSettings.flags.isiCloudAvailable.key,
+                        value: .toggle(.init())
+                    ))
+                } header: {
+                    Text("Synchronisation d'origine d'Aidoku")
+                } footer: {
+                    Text("Sans rapport avec ton dossier ci-dessus. Elle ne marche pas avec une app que tu signes toi-même.")
                 }
             }
         }

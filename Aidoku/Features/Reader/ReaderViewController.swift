@@ -681,6 +681,7 @@ extension ReaderViewController {
         ) { [weak self] in
             self?.dismiss(animated: true) { self?.openReaderSettings() }
         })
+        panel.view.backgroundColor = .secondarySystemBackground
         panel.sheetPresentationController?.detents = [.medium(), .large()]
         panel.sheetPresentationController?.prefersGrabberVisible = true
         present(panel, animated: true)
@@ -1903,6 +1904,7 @@ extension ReaderViewController {
             UIView.animate(withDuration: CATransaction.animationDuration()) {
                 navigationController.navigationBar.alpha = 1
                 self.bottomBar.alpha = 1
+                self.translationController.updateStatus()
                 self.updateBarInsets()
                 self.node.backgroundColor = ReaderComfort.pageColor
                 self.node.layoutIfNeeded()
@@ -1923,6 +1925,7 @@ extension ReaderViewController {
             UIView.animate(withDuration: CATransaction.animationDuration()) {
                 navigationController.navigationBar.alpha = 0
                 self.bottomBar.alpha = 0
+                self.translationController.updateStatus()
                 self.updateBarInsets()
                 self.node.backgroundColor = ReaderComfort.pageColor
                 self.node.layoutIfNeeded()

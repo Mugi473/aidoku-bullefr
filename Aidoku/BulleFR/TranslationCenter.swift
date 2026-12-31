@@ -345,6 +345,7 @@ final class TranslationCenter {
         relay = nil
         aheadPause = .distantPast
         TranslationEngine.shared.forgetTranslators()
+        ChapterTranslator.shared.recheck()
         answerAll()
         NotificationCenter.default.post(name: .translationDidChange, object: nil)
     }

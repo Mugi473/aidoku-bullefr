@@ -6,6 +6,7 @@
 //
 
 import AidokuRunner
+import Combine
 import SwiftUI
 import UIKit
 
@@ -30,6 +31,7 @@ final class ReaderTranslationController: NSObject {
     private(set) lazy var againButton = makeButton("arrow.clockwise", "Refaire cette page") { $0.translateAgain() }
     private(set) lazy var settingsButton = makeButton("globe", "Réglages de traduction") { $0.openSettings() }
 
+    private var progressObserver: AnyCancellable?
     private var panel: UIHostingController<PageDialoguesView>?
     private weak var sheet: UIViewController?
 
@@ -53,6 +55,9 @@ final class ReaderTranslationController: NSObject {
         self.store = store
         super.init()
         NativeVision.warmUp()
+        progressObserver = ChapterTranslator.shared.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateStatus() }
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .translationDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(relayDidChange), name: .translationRelayDidChange, object: nil)
     }
@@ -130,10 +135,7 @@ extension ReaderTranslationController {
                 return self.priority(position)
             }
             let last = min(currentPages.upperBound + pagesAhead, pages.count)
-            // vers la fin du chapitre, le suivant se prépare
-            if currentPages.upperBound * 10 >= pages.count * 7, let reader, let next = reader.chapterToPrepare {
-                ChapterTranslator.shared.prepareNext(reader.manga, next)
-            }
+            prepareChapters(pages.count)
             if currentPages.lowerBound >= 1, currentPages.lowerBound <= last {
                 TranslationCenter.shared.enqueue((currentPages.lowerBound...last).compactMap { position in
                     job(in: pages, at: position, priority: priority(position) ?? 5)
@@ -141,6 +143,19 @@ extension ReaderTranslationController {
             }
         }
         updateStatus()
+    }
+
+    /// Le chapitre en cours se traduit en entier, puis le suivant.
+    private func prepareChapters(_ count: Int) {
+        guard let reader else { return }
+        let translator = ChapterTranslator.shared
+        let next = reader.chapterToPrepare
+        let current = ChapterTranslator.id(reader.manga, reader.chapter)
+        translator.keepAutomatic(Set([current] + [next].compactMap { $0.map { ChapterTranslator.id(reader.manga, $0) } }))
+        if TranslationRelay.preparesCurrent { translator.prepare(reader.manga, reader.chapter, isCurrent: true) }
+        // sans le chapitre entier, le suivant attend la fin de la lecture
+        let isTime = TranslationRelay.preparesCurrent || currentPages.upperBound * 10 >= count * 7
+        if TranslationRelay.preparesNext, isTime, let next { translator.prepare(reader.manga, next) }
     }
 
     private func priority(_ position: Int) -> Int? {
@@ -216,7 +231,10 @@ extension ReaderTranslationController {
 
     func toggle() {
         isOn.toggle()
-        if !isOn { TranslationCenter.shared.stop() }
+        if !isOn {
+            ChapterTranslator.shared.keepAutomatic([])
+            TranslationCenter.shared.stop()
+        }
         update()
         NotificationCenter.default.post(name: .translationDidChange, object: nil)
     }
@@ -385,18 +403,44 @@ extension ReaderTranslationController {
 
     var statusText: String? { status.isHidden ? nil : status.configuration?.title }
 
-    private func updateStatus() {
+    /// « Chapitre 12/45 », puis l'avancement du suivant.
+    private var progressText: String? {
+        guard isTranslating, let reader else { return nil }
+        let pages = reader.pages.filter { $0.type == .imagePage && !$0.isTextPage }
+        guard !pages.isEmpty else { return nil }
+        let translator = ChapterTranslator.shared
+        let id = ChapterTranslator.id(reader.manga, reader.chapter)
+        let seen = Set(pages.map(\.translationID)).filter {
+            switch TranslationCenter.shared.state(of: $0) {
+                case .translated, .empty: true
+                default: false
+            }
+        }.count
+        let total = max(translator.item(id)?.total ?? 0, pages.count)
+        let done = min(max(seen, translator.item(id)?.done ?? 0), total)
+        guard translator.isReady(id) || done == total else { return "Chapitre traduit : \(done)/\(total)" }
+        guard let next = reader.chapterToPrepare.map({ ChapterTranslator.id(reader.manga, $0) }) else { return "Chapitre traduit" }
+        if let item = translator.item(next) {
+            return item.total == 0 ? "Chapitre traduit, le suivant commence" : "Chapitre traduit · suivant : \(item.done)/\(item.total)"
+        }
+        return translator.finished[next] == nil ? "Chapitre traduit" : "Chapitre traduit · suivant prêt"
+    }
+
+    func updateStatus() {
         let isBusy = currentStates.contains {
             switch $0 {
                 case .waiting, .running: true
                 default: false
             }
         }
-        guard isTranslating, currentError != nil || isBusy || notice != nil else {
+        let progress = progressText
+        // barres cachées, le suivi ne reste affiché qu'à la fin du chapitre
+        let showsProgress = progress != nil && reader.map { $0.bottomBar.alpha > 0 || currentPages.upperBound >= $0.pages.count } == true
+        guard isTranslating, currentError != nil || isBusy || notice != nil || showsProgress else {
             status.isHidden = true
             return
         }
-        let text = currentError == nil ? notice ?? "Traduction…" : "Traduction interrompue, touche ici"
+        let text = currentError == nil ? notice ?? (showsProgress ? progress : nil) ?? "Traduction…" : "Traduction interrompue, touche ici"
         status.configuration?.showsActivityIndicator = currentError == nil && isBusy
         status.configuration?.image = currentError == nil ? nil : UIImage(systemName: "exclamationmark.triangle.fill")
         status.configuration?.attributedTitle = AttributedString(

@@ -846,6 +846,10 @@ enum SelfTest {
         reader.showBars()
         await pause(1.5)
         photo("d9d2-sombre")
+        ReaderPreference.set("custom", "Reader.backgroundColor")
+        await pause(1)
+        photo("d9d3-fond-libre")
+        ReaderPreference.set("black", "Reader.backgroundColor")
         reader.openReaderPanel()
         await pause(2)
         photo("d9e-panneau")
@@ -1124,6 +1128,18 @@ enum SelfTest {
             return url
         }
         _ = await wait(90) { file() != nil }
+        // le chapitre lu se traduit en entier, avec son avancement, puis le suivant part tout seul
+        let id = ChapterTranslator.id(manga, chapter)
+        var texts: [String] = []
+        result["chapitre-entier"] = await wait(120) {
+            if let text = controller.statusText, texts.last != text { texts.append(text) }
+            return ChapterTranslator.shared.isReady(id)
+        }
+        await pause(1)
+        if let text = controller.statusText { texts.append(text) }
+        result["suivi-textes"] = texts
+        result["suivi"] = texts.contains { $0.contains("/") } && texts.last?.hasPrefix("Chapitre traduit") == true
+        photo("w8-suivi")
         let next = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key).first { $0.chapterNumber == 8 }
         if let next { result["suivant"] = await wait(120) { ChapterTranslator.shared.finished[ChapterTranslator.id(manga, next)] != nil } }
         guard let hash = file()?.lastPathComponent.split(separator: "-").first.map(String.init) else { return result["partage"] = false }

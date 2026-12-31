@@ -45,6 +45,9 @@ enum TranslationRelay {
     private static func value(_ key: String, _ start: Bool) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? start }
 
     static var isOn: Bool { value(onKey, true) }
+    static let currentKey = "Yomibulle.chapitreEnEntier"
+    /// Tout le chapitre en cours, au lieu des quelques pages qui suivent.
+    static var preparesCurrent: Bool { value(currentKey, true) }
     static var preparesNext: Bool { value(nextKey, true) }
     static var preparesNextWhenPaid: Bool { value(nextPaidKey, false) }
 
@@ -85,6 +88,7 @@ struct TranslationRelaySection: View {
     @AppStorage(TranslationRelay.firstKey) private var first = DeviceTranslators.appleID
     @AppStorage(TranslationRelay.secondKey) private var second = ""
     @AppStorage(TranslationRelay.aheadKey) private var ahead = TranslationRelay.sameAsReading
+    @AppStorage(TranslationRelay.currentKey) private var preparesCurrent = true
     @AppStorage(TranslationRelay.nextKey) private var preparesNext = true
     @AppStorage(TranslationRelay.nextPaidKey) private var preparesNextWhenPaid = false
 
@@ -125,12 +129,13 @@ struct TranslationRelaySection: View {
                 TranslationRelay.didChooseAhead(ahead)
                 TranslationCenter.shared.settingsDidChange()
             }
+            Toggle("Traduire tout le chapitre en cours", isOn: $preparesCurrent)
             Toggle("Préparer le chapitre suivant", isOn: $preparesNext)
-            if preparesNext { Toggle("Aussi avec un service payant", isOn: $preparesNextWhenPaid) }
+            if preparesNext || preparesCurrent { Toggle("Aussi avec un service payant", isOn: $preparesNextWhenPaid) }
         } header: {
             Text("Chapitres préparés à l'avance")
         } footer: {
-            Text("Gemini et Gemma 4 26B sont proposés ici seulement : trop lents ou trop limités pour les pages que tu es en train de lire. Si ce traducteur ne répond pas, celui de la lecture prend la suite. Vers la fin d'un chapitre, le suivant commence à se traduire.")
+            Text("Gemini et Gemma 4 26B sont proposés ici seulement : trop lents ou trop limités pour les pages que tu es en train de lire. Si ce traducteur ne répond pas, celui de la lecture prend la suite. Le chapitre que tu lis se traduit en entier, puis le suivant commence tout seul.")
         }
     }
 }

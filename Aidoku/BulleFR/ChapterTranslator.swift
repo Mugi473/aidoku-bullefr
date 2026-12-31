@@ -37,6 +37,10 @@ final class ChapterTranslator: ObservableObject {
     @Published private(set) var items: [Item] = []
     /// Chapitres prêts, avec le nom des pages gardées.
     @Published private(set) var finished: [String: Set<String>] = [:]
+    /// Chapitres finis avec les réglages actuels, depuis l'ouverture de l'app.
+    private var checked: Set<String> = []
+    /// Un chapitre préparé tout seul qui échoue n'est pas repris à chaque page tournée.
+    private var failures: [String: Date] = [:]
     private var worker: Task<Void, Never>?
     /// CBZ prêts, proposés ensemble à la fin.
     private(set) var exported: [URL] = []
@@ -82,20 +86,42 @@ final class ChapterTranslator: ObservableObject {
         start()
     }
 
-    /// Prépare le chapitre qui suit celui en cours de lecture.
-    func prepareNext(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter) {
+    /// Sans demande de sa part : le chapitre en cours de lecture en entier, puis le suivant.
+    func prepare(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter, isCurrent: Bool = false) {
         let id = Self.id(manga, chapter)
+        guard
+            canPrepare, TranslationCenter.shared.blockingError == nil, item(id) == nil,
+            // le chapitre lu est vérifié une fois, au cas où les réglages ont changé depuis
+            isCurrent ? !checked.contains(id) : finished[id] == nil,
+            (failures[id] ?? .distantPast).timeIntervalSinceNow < -60
+        else { return }
+        let new = Item(manga: manga, chapter: chapter, isAutomatic: true)
+        if isCurrent, let index = items.firstIndex(where: { $0.phase == .waiting }) {
+            items.insert(new, at: index)
+        } else {
+            items.append(new)
+        }
+        start()
+    }
+
+    /// Un service payant attend l'accord donné dans les réglages.
+    var canPrepare: Bool {
         let engine = TranslationEngine.shared
         let model = TranslationRelay.ahead ?? engine.selected
         // l'offre gratuite de Gemini suffit pour préparer un chapitre
         let isPaid = !model.isEmpty && !model.hasPrefix("gemini") && engine.known.first { $0.id == model }?.isPaid ?? true
-        guard
-            TranslationRelay.preparesNext, !isPaid || TranslationRelay.preparesNextWhenPaid,
-            TranslationCenter.shared.blockingError == nil, finished[id] == nil, item(id) == nil
-        else { return }
-        items.append(Item(manga: manga, chapter: chapter, isAutomatic: true))
-        start()
+        return !isPaid || TranslationRelay.preparesNextWhenPaid
     }
+
+    func isReady(_ id: String) -> Bool { checked.contains(id) }
+
+    /// Changement de chapitre ou de série : ce qui était préparé tout seul et ne sert plus s'arrête.
+    func keepAutomatic(_ ids: Set<String>) {
+        for item in items where item.isAutomatic && !ids.contains(item.id) { remove(item.id) }
+    }
+
+    /// Réglages modifiés : les chapitres sont à revoir.
+    func recheck() { checked = [] }
 
     func remove(_ id: String) {
         guard let item = item(id) else { return }
@@ -113,11 +139,13 @@ final class ChapterTranslator: ObservableObject {
         guard !files.isEmpty else { return }
         let kept = finished.filter { $0.value.isDisjoint(with: files) }
         guard kept.count != finished.count else { return }
+        checked = checked.filter { kept[$0] != nil }
         finished = kept
         save()
     }
 
     func forgetAll() {
+        checked = []
         finished = [:]
         save()
     }
@@ -134,6 +162,7 @@ final class ChapterTranslator: ObservableObject {
     /// Un chapitre préparé tout seul disparaît de la liste au lieu d'afficher une erreur.
     private func dropAutomatic(_ id: String) {
         guard let item = item(id), item.isAutomatic, case .failed = item.phase else { return }
+        failures[id] = Date()
         items.removeAll { $0.id == id }
     }
 
@@ -243,6 +272,7 @@ final class ChapterTranslator: ObservableObject {
             return update(id) { $0.phase = .failed(missing == 1 ? "Une page n'a pas pu être chargée." : "\(missing) pages n'ont pas pu être chargées.") }
         }
         finished[id] = files
+        checked.insert(id)
         save()
         if self.item(id)?.exports == true {
             do {

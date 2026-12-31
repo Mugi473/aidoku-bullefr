@@ -325,6 +325,9 @@ struct ReaderPanelView: View {
                 .listRowBackground(Color.clear)
             }
             .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            // le verre du système laisserait voir la page derrière le texte
+            .background(Color(uiColor: .secondarySystemBackground))
             .toolbar(.hidden, for: .navigationBar)
         }
         .onReceive(NotificationCenter.default.publisher(for: ReaderComfort.didChange)) { _ in version += 1 }

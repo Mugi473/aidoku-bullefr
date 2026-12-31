@@ -674,6 +674,7 @@ extension LibraryViewController {
     @objc func openRefreshSummary() {
         let path = NavigationCoordinator(rootViewController: self)
         let viewController = UIHostingController(rootView: LibraryRefreshView().environmentObject(path))
+        viewController.title = LibraryRefreshView.title
         viewController.navigationItem.largeTitleDisplayMode = .never
         navigationController?.pushViewController(viewController, animated: true)
     }

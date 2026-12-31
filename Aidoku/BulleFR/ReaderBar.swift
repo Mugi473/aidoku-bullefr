@@ -304,6 +304,9 @@ struct ReaderBarSettingsView: View {
                 .pickerStyle(.segmented)
                 .listRowBackground(Color.clear)
                 .listRowInsets(.init())
+                .listRowSeparator(.hidden)
+            }
+            Section {
                 preview
             }
             if style == ReaderBar.Style.custom.rawValue {

@@ -153,6 +153,8 @@ final class LibraryRefreshBanner: UIControl {
 // MARK: - Récapitulatif
 
 struct LibraryRefreshView: View {
+    static let title = "Récapitulatif"
+
     @ObservedObject private var refresh = LibraryRefresh.shared
     @EnvironmentObject private var path: NavigationCoordinator
     @State private var closed: Set<Group> = [.waiting, .done, .noSource]
@@ -211,7 +213,7 @@ struct LibraryRefreshView: View {
                 )
             }
         }
-        .navigationTitle("Récapitulatif des mises à jour")
+        .navigationTitle(Self.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if refresh.isRunning {

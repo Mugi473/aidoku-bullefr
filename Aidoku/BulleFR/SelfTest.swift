@@ -300,7 +300,7 @@ enum SelfTest {
         await pause(1.5)
         photo("2d-ferme")
         // la barre des pages doit rester à l'écran
-        result["barre"] = reader.toolbarItems?.first?.customView?.window != nil
+        result["barre"] = reader.bottomBar.window != nil && reader.bottomBar.alpha == 1 && !reader.bottomBar.isHidden
         save()
 
         // 3. réglages
@@ -833,6 +833,19 @@ enum SelfTest {
         reader.showBars()
         await pause(1.5)
         result["barres-visibles"] = reader.additionalSafeAreaInsets.bottom > 40
+        // pages qui se tournent seules, puis arrêt
+        set([ReaderComfort.pageSecondsKey: 3, "Reader.autoScroll": true])
+        let start = reader.currentPage
+        reader.toggleAutoScroll()
+        result["pages-seules"] = await wait(10) { reader.currentPage != start }
+        reader.toggleAutoScroll()
+        result["pages-arret"] = !reader.isScrollingAlone
+        set(["Reader.autoScroll": false])
+        // la suite en mode sombre
+        window?.overrideUserInterfaceStyle = .dark
+        reader.showBars()
+        await pause(1.5)
+        photo("d9d2-sombre")
         reader.openReaderPanel()
         await pause(2)
         photo("d9e-panneau")
@@ -908,6 +921,7 @@ enum SelfTest {
         }
         guard let host = window?.rootViewController as? TabBarController else { return }
         host.dismiss(animated: false)
+        window?.overrideUserInterfaceStyle = .dark
         host.selectedIndex = 0
         guard let library = find(LibraryViewController.self, in: host) else { return }
         library.navigationController?.popToRootViewController(animated: false)
@@ -963,9 +977,9 @@ enum SelfTest {
             photo("e5-fiche")
             library.navigationController?.popViewController(animated: false)
         }
-        if let (manga, _) = await Self.find("Confort") {
-            library.navigationController?.pushViewController(MangaViewController(manga: manga, parent: library), animated: false)
-            await pause(2.5)
+        if let info = infos.first(where: { $0.title == "Mon Essai" }) {
+            library.openInfoView(info: info, zoom: false)
+            await pause(4)
             photo("e6-fiche-locale")
             library.navigationController?.popViewController(animated: false)
         }

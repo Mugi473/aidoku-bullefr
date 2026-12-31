@@ -42,7 +42,7 @@ class ReaderViewController: BaseObservingViewController {
         }
     }
     private var forceStartPage: Int?
-    private var currentPage = 1
+    private(set) var currentPage = 1
     private var currentPosition: Double?
     private var sessionReadPages: Set<Int> = []
     private var sessionStartDate: Date?
@@ -75,7 +75,7 @@ class ReaderViewController: BaseObservingViewController {
     private let verticalSlider = ReaderVerticalSlider()
     private var shownLayout: ReaderBar.Layout?
     private var toolItems: [ReaderTool: UIBarButtonItem] = [:]
-    private lazy var bottomBar = ReaderBottomBar(slider: toolbarView)
+    private(set) lazy var bottomBar = ReaderBottomBar(slider: toolbarView)
     private var bottomBarHeight: NSLayoutConstraint?
     private lazy var titleButton: UIButton = {
         var configuration: UIButton.Configuration
@@ -1077,9 +1077,9 @@ extension ReaderViewController {
         (reader is ReaderWebtoonViewController || reader is ReaderPagedViewController) && UserDefaults.standard.bool(forKey: "Reader.autoScroll")
     }
 
-    private var isScrollingAlone: Bool { pageTimer != nil || (reader as? ReaderWebtoonViewController)?.isAutoScrolling == true }
+    var isScrollingAlone: Bool { pageTimer != nil || (reader as? ReaderWebtoonViewController)?.isAutoScrolling == true }
 
-    @objc private func toggleAutoScroll() {
+    @objc func toggleAutoScroll() {
         if let webtoonReader = reader as? ReaderWebtoonViewController {
             webtoonReader.toggleAutoScroll()
         } else if pageTimer != nil {

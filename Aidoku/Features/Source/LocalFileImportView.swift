@@ -130,11 +130,11 @@ extension LocalFileImportView.ContentView {
             .alert(NSLocalizedString("IMPORT_FAIL"), isPresented: $showImportFailAlert) {
                 Button(NSLocalizedString("OK"), role: .cancel) {}
             } message: {
-                Text(NSLocalizedString("FILE_IMPORT_FAIL_TEXT"))
+                Text(ComicConverter.lastProblem?.message ?? NSLocalizedString("FILE_IMPORT_FAIL_TEXT"))
             }
             .sheet(isPresented: $importing) {
                 DocumentPickerView(
-                    allowedContentTypes: [.init(filenameExtension: "cbz")!, .zip],
+                    allowedContentTypes: ["cbz", "cbr", "rar", "epub"].compactMap { UTType(filenameExtension: $0) } + [.zip],
                     onDocumentsPicked: { urls in
                         guard let url = urls.first else {
                             loadingImport = false
@@ -180,7 +180,7 @@ extension LocalFileImportView.ContentView {
                 Text(NSLocalizedString("LOCAL_FILE_IMPORT"))
                     .font(.title2)
                     .fontWeight(.semibold)
-                Text(NSLocalizedString("LOCAL_FILE_IMPORT_TEXT"))
+                Text("Ajoute un CBZ, ZIP, CBR, RAR, ou un EPUB fait d'images.")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }

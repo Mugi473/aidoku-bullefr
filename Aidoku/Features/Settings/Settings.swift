@@ -164,6 +164,11 @@ enum Settings {
                 ))
             ),
             .init(
+                key: "Yomibulle.stockage",
+                title: "Stockage",
+                value: .page(.init(items: [], inlineTitle: true, icon: .system(name: "internaldrive.fill", color: "gray", inset: 6)))
+            ),
+            .init(
                 key: "Downloads",
                 title: NSLocalizedString("DOWNLOADS"),
                 value: .page(.init(

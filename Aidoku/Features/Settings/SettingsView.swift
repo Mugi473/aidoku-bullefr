@@ -344,7 +344,7 @@ extension SettingsView {
     @ContentBuilder
     func pageContentHandler(_ key: String) -> (some View)? {
         if key.hasPrefix("Yomibulle.") {
-            YomibullePage(key: key)
+            YomibullePage(key: key).environmentObject(path)
         } else if key == "Library.categories" {
             CategoriesView(categories: $categoriesOnly)
         } else if key == "Library.filterGroups" {

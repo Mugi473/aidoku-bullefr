@@ -31,8 +31,11 @@ actor TrackerManager {
     /// An instance of the Bangumi tracker.
     static let bangumi = BangumiTracker()
 
+    static let mangaupdates = MangaUpdatesTracker()
+    static let comick = ComickTracker()
+
     /// An array of the available trackers.
-    static let trackers: [Tracker] = [komga, kavita, suwayomi, anilist, myanimelist, mangabaka, shikimori, bangumi]
+    static let trackers: [Tracker] = [komga, kavita, suwayomi, anilist, myanimelist, mangabaka, mangaupdates, comick, shikimori, bangumi]
 
     /// A boolean indicating if there is a tracker that is currently logged in.
     static var hasAvailableTrackers: Bool {
@@ -255,6 +258,13 @@ actor TrackerManager {
                 highestChapterRead: highestReadNumber,
                 earliestReadDate: earliestReadDate
             )
+            if PrivateTracking.isDefault, let tracker = tracker as? PrivateTracker {
+                do {
+                    try await tracker.setPrivate(true, trackId: item.id)
+                } catch {
+                    LogManager.logger.error("Suivi privé (\(tracker.id)) : \(error)")
+                }
+            }
             let trackItem = TrackItem(
                 id: id ?? item.id,
                 trackerId: tracker.id,

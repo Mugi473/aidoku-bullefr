@@ -182,6 +182,7 @@ struct UpdatesTab: View {
 /// Pages de Yomibulle rangées dans les paramètres d'Aidoku.
 struct YomibullePage: View {
     let key: String
+    @EnvironmentObject private var path: NavigationCoordinator
 
     var body: some View {
         switch key {
@@ -191,6 +192,7 @@ struct YomibullePage: View {
             case "Yomibulle.confort.page": ReaderComfortView()
             case "Yomibulle.barre.page": ReaderBarSettingsView()
             case "Yomibulle.icloud": CloudSettingsView(showsOriginal: true)
+            case "Yomibulle.stockage": StorageView().environmentObject(path)
             default: EmptyView()
         }
     }

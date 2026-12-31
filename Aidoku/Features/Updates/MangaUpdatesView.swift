@@ -82,6 +82,12 @@ struct MangaUpdatesView: View {
         .navigationTitle(editMode == .active && !selection.isEmpty ? "\(selection.count) choisies" : NSLocalizedString("MANGA_UPDATES"))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
+                if editMode != .active {
+                    NavigationLink { ReleaseCalendarView().environmentObject(path) } label: { Image(systemName: "calendar") }
+                        .accessibilityLabel("Calendrier des sorties")
+                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 if editMode == .active {
                     DoneButton { stopSelecting() }
                 } else {

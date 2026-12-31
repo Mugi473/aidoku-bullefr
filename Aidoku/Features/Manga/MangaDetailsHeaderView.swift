@@ -55,6 +55,7 @@ struct MangaDetailsHeaderView: View {
     @State private var hasAvailableTrackers = false
     @State private var showLibraryRemoveConfirm = false
     @State private var readingTime: TimeInterval = 0
+    @State private var rhythm: ReleaseRhythm?
 
     static let coverWidth: CGFloat = 114
 
@@ -202,6 +203,14 @@ struct MangaDetailsHeaderView: View {
                     .padding(.horizontal, 20)
             }
 
+            if let rhythm {
+                Label("\(rhythm.announcement) (\(rhythm.text))", systemImage: "calendar")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.bottom, 12)
+                    .padding(.horizontal, 20)
+            }
+
             if let description = manga.description, !description.isEmpty {
                 ExpandableTextView(text: description, expanded: $descriptionExpanded)
                     .fixedSize(horizontal: false, vertical: true)
@@ -281,6 +290,7 @@ struct MangaDetailsHeaderView: View {
         .task {
             updateReadButtonText()
             await loadReadingTime()
+            rhythm = await ReleaseRhythm.of(manga.identifier, status: manga.status)
             hasAvailableTrackers = await TrackerManager.shared.hasAvailableTrackers(mangaId: manga.identifier)
         }
     }

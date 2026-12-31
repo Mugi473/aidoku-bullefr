@@ -34,6 +34,7 @@ struct TrackerView: View {
     @State var safariUrl: URL?
     @State var showSafari = false
     @State var chapterOffset = 0
+    @State private var isPrivate: Bool?
 
     var body: some View {
         VStack {
@@ -45,6 +46,9 @@ struct TrackerView: View {
                     .padding(.trailing, 2)
                 Text(item.title ?? "")
                     .lineLimit(1)
+                if isPrivate == true {
+                    Image(systemName: "eye.slash").foregroundStyle(.secondary).accessibilityLabel("Suivi privé")
+                }
                 Spacer()
                 Menu {
                     Button {
@@ -80,6 +84,20 @@ struct TrackerView: View {
                             NSLocalizedString("SYNC_LOCAL_HISTORY"),
                             systemImage: "clock.arrow.circlepath"
                         )
+                    }
+                    if let isPrivate, let tracker = tracker as? PrivateTracker {
+                        Button {
+                            Task {
+                                do {
+                                    try await tracker.setPrivate(!isPrivate, trackId: item.id)
+                                    self.isPrivate = !isPrivate
+                                } catch {
+                                    LogManager.logger.error("Suivi privé (\(tracker.id)) : \(error)")
+                                }
+                            }
+                        } label: {
+                            Label(isPrivate ? "Rendre public" : "Rendre privé", systemImage: isPrivate ? "eye" : "eye.slash")
+                        }
                     }
                     Menu {
                         Button {
@@ -228,6 +246,9 @@ struct TrackerView: View {
                 startReadDate = state.startReadDate
                 finishReadDate = state.finishReadDate
             }
+        }
+        .task {
+            if let tracker = tracker as? PrivateTracker { isPrivate = try? await tracker.isPrivate(trackId: item.id) }
         }
         // send tracker updated state
         .onDisappear {

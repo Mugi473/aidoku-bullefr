@@ -22,6 +22,14 @@ struct SettingsTrackingView: View {
     @State private var loadingTrackerId: String?
     @State private var logoutTrackerName: String?
     @State private var showLogoutAlert = false
+    @State private var passwordTracker: PasswordTracker?
+    @State private var username = ""
+    @State private var password = ""
+    @State private var loginProblem: String?
+    @State private var asksComickApp = false
+    @State private var comickApp = ""
+    @AppStorage(PrivateTracking.key) private var isPrivateByDefault = false
+    @Environment(\.openURL) private var openURL
 
     private let iconSize: CGFloat = 42
     private let iconCornerRadius: CGFloat = 42 * 0.225
@@ -53,6 +61,12 @@ struct SettingsTrackingView: View {
                 ))
             } footer: {
                 Text(NSLocalizedString("AUTO_SYNC_HISTORY_INFO"))
+            }
+
+            Section {
+                Toggle("Nouveaux suivis privés", isOn: $isPrivateByDefault)
+            } footer: {
+                Text("Sur AniList et MangaBaka, un titre ajouté n'apparaît pas sur ton profil public. Pour un titre déjà suivi, le choix est dans le menu « … » de son suivi.")
             }
 
             Section(NSLocalizedString("TRACKERS")) {
@@ -178,6 +192,35 @@ struct SettingsTrackingView: View {
         } message: {
             Text(NSLocalizedString("TRACKER_LOGOUT_INFO"))
         }
+        .alert(passwordTracker?.name ?? "", isPresented: Binding { passwordTracker != nil } set: { if !$0 { passwordTracker = nil } }) {
+            TextField("Nom d'utilisateur", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField("Mot de passe", text: $password)
+            Button(NSLocalizedString("CANCEL"), role: .cancel) { password = "" }
+            Button("Se connecter") { signIn() }
+        } message: {
+            Text("Le mot de passe sert une seule fois et n'est pas gardé dans l'app.")
+        }
+        .alert("Connexion impossible", isPresented: Binding { loginProblem != nil } set: { if !$0 { loginProblem = nil } }) {
+            Button(NSLocalizedString("OK"), role: .cancel) {}
+        } message: {
+            Text(loginProblem ?? "")
+        }
+        .alert("Identifiant Comick", isPresented: $asksComickApp) {
+            TextField("Client ID", text: $comickApp).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button(NSLocalizedString("CANCEL"), role: .cancel) {}
+            Button("Ouvrir le site") {
+                UIPasteboard.general.string = ComickTracker.callback
+                openURL(ComickTracker.registration)
+            }
+            Button("Continuer") {
+                let value = comickApp.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty else { return }
+                UserDefaults.standard.set(value, forKey: ComickTracker.clientKey)
+                Task { await login(to: TrackerManager.comick) }
+            }
+        } message: {
+            Text("Comick demande un identifiant par app. Sur son site, crée une app publique avec l'adresse de retour \(ComickTracker.callback) (copiée quand tu ouvres le site), puis colle ici le Client ID.")
+        }
         .onReceive(NotificationCenter.default.publisher(for: .updateSourceList)) { _ in
             Task {
                 await loadEnhancedTrackerSources()
@@ -187,7 +230,7 @@ struct SettingsTrackingView: View {
             guard !loadedData else { return }
 
             for tracker in trackers {
-                guard let oauthTracker = tracker as? OAuthTracker else { return }
+                guard let oauthTracker = tracker as? OAuthTracker else { continue }
                 await oauthTracker.oauthClient.loadTokens()
                 let needsRelogin = await oauthTracker.oauthClient.tokens?.askedForRefresh == true
                 if needsRelogin {
@@ -299,10 +342,35 @@ extension SettingsTrackingView {
         }
     }
 
+    private func signIn() {
+        guard let tracker = passwordTracker else { return }
+        let (name, secret) = (username.trimmingCharacters(in: .whitespaces), password)
+        password = ""
+        loadingTrackerId = tracker.id
+        Task {
+            do {
+                try await tracker.login(username: name, password: secret)
+            } catch {
+                loginProblem = error.localizedDescription
+            }
+            loadingTrackerId = nil
+            if let index = trackers.firstIndex(where: { $0.id == tracker.id }) { trackers[index] = tracker }
+            NotificationCenter.default.post(name: .updateTrackers, object: nil)
+        }
+    }
+
     func login(to tracker: Tracker) async {
+        if let tracker = tracker as? PasswordTracker {
+            passwordTracker = tracker
+            return
+        }
+        if tracker is ComickTracker, ComickTracker.client == nil {
+            asksComickApp = true
+            return
+        }
         if let tracker = tracker as? OAuthTracker {
             guard let url = await tracker.getAuthenticationUrl() else { return }
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "aidoku") { callbackURL, error in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: tracker is ComickTracker ? ComickTracker.scheme : "aidoku") { callbackURL, error in
                 if let error {
                     LogManager.logger.error("Tracker authentication error: \(error.localizedDescription)")
                 }
@@ -322,6 +390,10 @@ extension SettingsTrackingView {
                         if tracker.isLoggedIn {
                             await tracker.oauthClient.loadTokens()
                             trackersNeedingRelogin.remove(tracker.id)
+                        } else if tracker is ComickTracker {
+                            // identifiant refusé : il pourra être corrigé
+                            UserDefaults.standard.removeObject(forKey: ComickTracker.clientKey)
+                            loginProblem = "Comick n'a pas accepté la connexion. Vérifie le Client ID et l'adresse de retour."
                         }
 
                         NotificationCenter.default.post(name: .updateTrackers, object: nil)

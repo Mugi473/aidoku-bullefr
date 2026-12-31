@@ -19,6 +19,8 @@ actor LocalFileManager {
     private var needsRescan = false
 
     static let allowedFileExtensions = Set(["cbz", "zip"])
+    /// Files the app can add: some are converted to cbz on arrival.
+    static let importExtensions = allowedFileExtensions.union(ComicConverter.extensions)
     static let allowedImageExtensions = Set(["jpg", "jpeg", "png", "webp", "gif", "heic", "avif", "jxl"])
     static let allowedTextExtensions = Set(["txt", "md"])
     static let allowedPageExtensions = allowedImageExtensions.union(allowedTextExtensions)
@@ -27,6 +29,8 @@ actor LocalFileManager {
     private var localFolderSource: DispatchSourceFileSystemObject?
 
     private var suppressFileEvents = false
+    /// Files that couldn't be converted, so they aren't tried again at each scan.
+    private var unreadableFiles: Set<String> = []
 
     private init() {
         Task {
@@ -47,6 +51,15 @@ extension LocalFileManager {
         let accessGranted = url.startAccessingSecurityScopedResource()
         defer {
             if accessGranted { url.stopAccessingSecurityScopedResource() }
+        }
+
+        // a cbr or an epub is shown, then added, as the cbz made from it
+        var url = url
+        if ComicConverter.handles(url) {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Import", isDirectory: true)
+            try? FileManager.default.removeItem(at: folder)
+            guard let converted = try? ComicConverter.convert(url, to: folder) else { return nil }
+            url = converted
         }
 
         // ensure the file is one we can parse
@@ -672,6 +685,15 @@ extension LocalFileManager {
 
         // get all manga folders
         let mangaFolders = localFolder.contents.filter { $0.isDirectory }
+
+        // cbr and epub files put here from the files app become cbz files
+        for file in mangaFolders.flatMap(\.contents) where ComicConverter.handles(file) && !unreadableFiles.contains(file.path) {
+            if (try? ComicConverter.convert(file, to: file.deletingLastPathComponent())) != nil {
+                try? fileManager.removeItem(at: file)
+            } else {
+                unreadableFiles.insert(file.path)
+            }
+        }
 
         let (toRemove, toAdd) = await LocalFileDataManager.shared.findMangaDiskChanges(mangaFolders: mangaFolders)
 

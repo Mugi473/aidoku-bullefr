@@ -679,6 +679,13 @@ extension LibraryViewController {
         navigationController?.pushViewController(viewController, animated: true)
     }
 
+    func openCalendar() {
+        let path = NavigationCoordinator(rootViewController: self)
+        let viewController = UIHostingController(rootView: ReleaseCalendarView().environmentObject(path))
+        viewController.navigationItem.largeTitleDisplayMode = .never
+        navigationController?.pushViewController(viewController, animated: true)
+    }
+
     private func openRandomEntry() {
         guard !locked, let info = (viewModel.pinnedManga + viewModel.manga).randomElement() else { return }
         openInfoView(info: info, zoom: false)
@@ -1277,6 +1284,9 @@ extension LibraryViewController {
                     UIAction(title: "Récapitulatif des mises à jour", image: UIImage(systemName: "info.circle")) { [weak self] _ in
                         self?.openRefreshSummary()
                     },
+                    UIAction(title: "Calendrier des sorties", image: UIImage(systemName: "calendar")) { [weak self] _ in
+                        self?.openCalendar()
+                    },
                     UIAction(title: "Ouvrir une entrée aléatoire", image: UIImage(systemName: "shuffle")) { [weak self] _ in
                         self?.openRandomEntry()
                     }
@@ -1537,6 +1547,13 @@ extension LibraryViewController {
                 let viewController = SwiftUINavigationViewController(rootView: migrateView)
                 self.present(viewController, animated: true)
             })
+
+            if !BulkTrackingView.trackers.isEmpty {
+                actions.append(UIAction(title: "Suivre sur un service", image: UIImage(systemName: "clock.arrow.2.circlepath")) { _ in
+                    let view = BulkTrackingView(manga: mangaInfo.map { $0.toManga().toNew() })
+                    self.present(UIHostingController(rootView: view), animated: true)
+                })
+            }
 
             var bottomMenuChildren: [UIMenuElement] = []
 

@@ -769,8 +769,8 @@ actor TranslationStore {
         return removed
     }
 
-    func removeAll() {
-        for file in files() { try? FileManager.default.removeItem(at: file.url) }
+    func removeAll(keepsCorrections: Bool = false) {
+        for file in files() where !keepsCorrections || !file.url.lastPathComponent.contains("-\(Self.correction).") { try? FileManager.default.removeItem(at: file.url) }
     }
 }
 

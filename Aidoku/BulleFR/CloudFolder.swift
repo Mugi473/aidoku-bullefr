@@ -220,7 +220,7 @@ actor CloudFolder {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
             guard let files = try? self.names(in: url) else { return nil }
-            let comics = files.filter { LocalFileManager.allowedFileExtensions.contains($0.pathExtension().lowercased()) }
+            let comics = files.filter { LocalFileManager.importExtensions.contains($0.pathExtension().lowercased()) }
             if !comics.isEmpty { result[name] = Set(comics) }
         }
         return result
@@ -231,7 +231,7 @@ actor CloudFolder {
         guard let folder = try? folder() else { return nil }
         let url = folder.appendingPathComponent(series, isDirectory: true)
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        return (try? names(in: url)).map { Set($0.filter { LocalFileManager.allowedFileExtensions.contains($0.pathExtension().lowercased()) }) }
+        return (try? names(in: url)).map { Set($0.filter { LocalFileManager.importExtensions.contains($0.pathExtension().lowercased()) }) }
     }
 
     /// Couverture rangée à côté des CBZ, s'il y en a une.
@@ -250,7 +250,9 @@ actor CloudFolder {
     /// Télécharge un CBZ et le garde le temps de la lecture. `path` : « Cloud/Série/fichier.cbz ».
     func file(_ path: String) throws -> URL {
         let relative = String(path.dropFirst(Self.prefix.count))
-        let kept = Self.cache.appendingPathComponent(relative)
+        let original = Self.cache.appendingPathComponent(relative)
+        // un CBR ou un EPUB est gardé sous la forme du CBZ lu
+        let kept = ComicConverter.handles(original) ? original.appendingPathExtension("cbz") : original
         if FileManager.default.fileExists(atPath: kept.path) {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: kept.path)
             return kept
@@ -260,7 +262,21 @@ actor CloudFolder {
         let partial = kept.appendingPathExtension("partiel")
         try? FileManager.default.removeItem(at: partial)
         try read(source, timeout: 600) { try FileManager.default.copyItem(at: $0, to: partial) }
-        try FileManager.default.moveItem(at: partial, to: kept)
+        if kept == original {
+            try FileManager.default.moveItem(at: partial, to: kept)
+        } else {
+            // « tome.cbr » donne « tome.cbz » : le nom gardé rappelle son origine
+            try? FileManager.default.removeItem(at: original)
+            try FileManager.default.moveItem(at: partial, to: original)
+            defer { try? FileManager.default.removeItem(at: original) }
+            do {
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Nuage-\(UUID().uuidString)", isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                try FileManager.default.moveItem(at: ComicConverter.convert(original, to: folder), to: kept)
+            } catch let problem as ComicConverter.Problem {
+                throw Failure(message: problem.message)
+            }
+        }
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: kept.path)
         // iCloud Drive n'a plus besoin de garder sa propre copie sur l'appareil
         try? FileManager.default.evictUbiquitousItem(at: source)

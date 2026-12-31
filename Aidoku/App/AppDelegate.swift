@@ -608,7 +608,7 @@ extension AppDelegate {
             }
         } else if
             SourceManager.shared.store.localSourceInstalled
-                && LocalFileManager.allowedFileExtensions.contains(url.pathExtension.lowercased())
+                && LocalFileManager.importExtensions.contains(url.pathExtension.lowercased())
         {
             Task {
                 let fileInfo = await LocalFileManager.shared.loadImportFileInfo(url: url)
@@ -620,7 +620,7 @@ extension AppDelegate {
                 } else {
                     presentAlert(
                         title: NSLocalizedString("IMPORT_FAIL"),
-                        message: NSLocalizedString("FILE_IMPORT_FAIL_TEXT")
+                        message: ComicConverter.lastProblem?.message ?? NSLocalizedString("FILE_IMPORT_FAIL_TEXT")
                     )
                 }
             }

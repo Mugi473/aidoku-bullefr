@@ -73,25 +73,38 @@ class ReaderViewController: BaseObservingViewController {
     // Yomibulle
     private let filter = ReaderFilter()
     private let verticalSlider = ReaderVerticalSlider()
-    private var shownButtons: [ReaderButton] = []
-    private lazy var webButton = UIBarButtonItem(
-        image: UIImage(systemName: "safari"), style: .plain, target: self, action: #selector(openWebView)
-    )
-    private lazy var readerButton = UIBarButtonItem(
-        image: UIImage(systemName: "textformat.size"), style: .plain, target: self, action: #selector(openReaderSettings)
-    )
-    private lazy var bookmarkButton = UIBarButtonItem(
-        image: UIImage(systemName: "bookmark"), style: .plain, target: self, action: #selector(toggleBookmark)
-    )
-    private lazy var lightButton = UIBarButtonItem(
-        image: UIImage(systemName: "sun.max"), style: .plain, target: self, action: #selector(openLight)
-    )
+    private var shownLayout: ReaderBar.Layout?
+    private var toolItems: [ReaderTool: UIBarButtonItem] = [:]
+    private lazy var bottomBar = ReaderBottomBar(slider: toolbarView)
+    private var bottomBarHeight: NSLayoutConstraint?
+    private lazy var titleButton: UIButton = {
+        var configuration: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            configuration = .glass()
+        } else {
+            configuration = .gray()
+        }
+        configuration.cornerStyle = .capsule
+        configuration.baseForegroundColor = .label
+        configuration.image = UIImage(systemName: "chevron.down")
+        configuration.imagePlacement = .trailing
+        configuration.imagePadding = 8
+        configuration.preferredSymbolConfigurationForImage = .init(pointSize: 10, weight: .semibold)
+        configuration.contentInsets = .init(top: 11, leading: 18, bottom: 11, trailing: 14)
+        configuration.titleLineBreakMode = .byTruncatingTail
+        let button = UIButton(configuration: configuration)
+        button.addTarget(self, action: #selector(openChapterList), for: .touchUpInside)
+        button.accessibilityHint = "Ouvre la liste des chapitres"
+        return button
+    }()
+    /// Pages qui se tournent toutes seules.
+    private var pageTimer: Timer?
+    private var stopTimer: Timer?
     /// Chapitres déjà lus à l'ouverture, pour pouvoir les sauter.
     private var readChapters: Set<String> = []
 
     private lazy var activityIndicator = UIActivityIndicatorView(style: .medium)
     private lazy var toolbarView = ReaderToolbarView()
-    private var toolbarViewWidthConstraint: NSLayoutConstraint?
 
     private var squeezeTimer: Timer?
     private var longSqueezeTimer: Timer?
@@ -166,6 +179,13 @@ class ReaderViewController: BaseObservingViewController {
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation {
         UIStatusBarAnimation.fade
     }
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        // l'heure reste lisible sur un fond noir, même avec l'app en clair
+        guard reader is ReaderPagedViewController || reader is ReaderWebtoonViewController else { return .default }
+        var white: CGFloat = 0
+        ReaderComfort.pageColor.resolvedColor(with: traitCollection).getWhite(&white, alpha: nil)
+        return white < 0.5 ? .lightContent : .darkContent
+    }
     override var prefersStatusBarHidden: Bool {
         statusBarHidden
     }
@@ -202,56 +222,33 @@ class ReaderViewController: BaseObservingViewController {
     }
 
     override func configure() {
-        node.backgroundColor = .systemBackground
+        node.backgroundColor = ReaderComfort.pageColor
         navigationController?.navigationBar.prefersLargeTitles = false
 
-        // navbar buttons
-        navigationItem.leftBarButtonItems = [
-            UIBarButtonItem(
-                barButtonSystemItem: .close,
-                target: self,
-                action: #selector(close)
-            ),
-            UIBarButtonItem(
-                image: UIImage(systemName: "list.bullet"),
-                style: .plain,
-                target: self,
-                action: #selector(openChapterList)
-            )
-        ]
-        updateButtons()
+        // en haut : retour, chapitre, et le reste dans un menu
+        let back = UIBarButtonItem(image: UIImage(systemName: "chevron.left"), style: .plain, target: self, action: #selector(close))
+        back.accessibilityLabel = "Fermer le lecteur"
+        navigationItem.leftBarButtonItems = [back]
+        let more = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in completion(self?.moreMenu() ?? []) }
+        ]))
+        more.accessibilityLabel = "Autres actions"
+        navigationItem.rightBarButtonItems = [more]
+        bottomBar.source = { [weak self] in self?.item(for: $0) ?? UIBarButtonItem() }
+        bottomBar.translationMenu = { [weak self] in self?.translationController.menu ?? [] }
 
         // fix navbar being clear
         let navigationBarAppearance = UINavigationBarAppearance()
-        let toolbarAppearance = UIToolbarAppearance()
         navigationBarAppearance.configureWithDefaultBackground()
-        toolbarAppearance.configureWithDefaultBackground()
         navigationController?.navigationBar.standardAppearance = navigationBarAppearance
         navigationController?.navigationBar.compactAppearance = navigationBarAppearance
         navigationController?.navigationBar.scrollEdgeAppearance = navigationBarAppearance
-        navigationController?.toolbar.standardAppearance = toolbarAppearance
-        navigationController?.toolbar.compactAppearance = toolbarAppearance
-        navigationController?.toolbar.scrollEdgeAppearance = toolbarAppearance
 
         loadNavbarTitle()
 
-        // toolbar view
+        // barre d'avancement
         toolbarView.sliderView.addTarget(self, action: #selector(sliderMoved(_:)), for: .valueChanged)
         toolbarView.sliderView.addTarget(self, action: #selector(sliderStopped(_:)), for: .editingDidEnd)
-        toolbarView.translatesAutoresizingMaskIntoConstraints = false
-        let toolbarButtonItemView = UIBarButtonItem(customView: toolbarView)
-        toolbarButtonItemView.customView?.heightAnchor.constraint(equalToConstant: 40).isActive = true
-        if #available(iOS 26.0, *) {
-            toolbarViewWidthConstraint = toolbarButtonItemView.customView?.widthAnchor.constraint(
-                equalToConstant: node.bounds.width - 32 - 10
-            )
-            // shift down farther to account for different toolbar and slider knob size
-            toolbarButtonItemView.customView?.transform = CGAffineTransform(translationX: 0, y: -5)
-        } else {
-            toolbarViewWidthConstraint = toolbarButtonItemView.customView?.widthAnchor.constraint(equalToConstant: view.bounds.width)
-            toolbarButtonItemView.customView?.transform = CGAffineTransform(translationX: 0, y: -10)
-        }
-
         add(child: descriptionButtonController)
         filter.install(in: view, below: descriptionButtonController.view)
         verticalSlider.isHidden = true
@@ -265,9 +262,10 @@ class ReaderViewController: BaseObservingViewController {
         }
         view.addSubview(autoScrollButton)
 
-        toolbarItems = [toolbarButtonItemView]
-        navigationController?.isToolbarHidden = false
-        navigationController?.toolbar.fitContentViewToToolbar()
+        navigationController?.isToolbarHidden = true
+        bottomBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bottomBar)
+        updateButtons()
 
         // loading indicator
         activityIndicator.startAnimating()
@@ -315,7 +313,17 @@ class ReaderViewController: BaseObservingViewController {
     }
 
     override func constrain() {
-        toolbarViewWidthConstraint?.isActive = true
+        // sous la zone sûre, que la barre agrandit de sa hauteur
+        let wide = bottomBar.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -24)
+        wide.priority = .defaultHigh
+        let height = bottomBar.heightAnchor.constraint(equalToConstant: bottomBar.height)
+        bottomBarHeight = height
+        NSLayoutConstraint.activate([
+            wide, height,
+            bottomBar.widthAnchor.constraint(lessThanOrEqualToConstant: UIDevice.current.userInterfaceIdiom == .pad ? 720 : 560),
+            bottomBar.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            bottomBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: 6)
+        ])
 
         NSLayoutConstraint.activate([
             activityIndicator.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -335,6 +343,12 @@ class ReaderViewController: BaseObservingViewController {
     }
 
     override func observe() {
+        addObserver(forName: "Reader.backgroundColor") { [weak self] _ in
+            self?.node.backgroundColor = ReaderComfort.pageColor
+        }
+        addObserver(forName: "Reader.cropBorders") { [weak self] _ in
+            self?.updateChapterButtons()
+        }
         addObserver(forName: ReaderComfort.didChange) { [weak self] _ in
             self?.comfortDidChange()
         }
@@ -431,7 +445,7 @@ class ReaderViewController: BaseObservingViewController {
         }
         if #available(iOS 26.0, *) {
             addObserver(forName: UIScene.willEnterForegroundNotification) { [weak self] _ in
-                if self?.navigationController?.toolbar.alpha == 0 {
+                if self?.bottomBar.alpha == 0 {
                     self?.hideBars()
                 }
             }
@@ -441,8 +455,7 @@ class ReaderViewController: BaseObservingViewController {
         }
         addObserver(forName: AppSettings.reader.autoScrollPosition.key) { [weak self] _ in
             guard let self else { return }
-            let visible = self.reader is ReaderWebtoonViewController && UserDefaults.standard.bool(forKey: "Reader.autoScroll")
-            self.updateAutoScrollButtonPosition(visible: visible, animated: true)
+            self.updateAutoScrollButtonPosition(visible: self.showsAutoScroll, animated: true)
         }
     }
 
@@ -454,13 +467,11 @@ class ReaderViewController: BaseObservingViewController {
         sessionStartDate = Date.now
         sessionLastInteraction = nil
 
-        if navigationController?.toolbar.alpha == 0 {
+        if bottomBar.alpha == 0 {
             hideBars()
+        } else {
+            updateBarInsets()
         }
-
-        // there's a bug on ios 15 where the toolbar just disappears when adding a child hosting controller
-        navigationController?.isToolbarHidden = false
-        navigationController?.toolbar.alpha = 1
 
         disableSwipeGestures()
         configureNavigationBarDismissTapGesture(enabled: isDictionarySingleTapLookupActiveForCurrentChapter)
@@ -475,6 +486,7 @@ class ReaderViewController: BaseObservingViewController {
         super.viewWillDisappear(animated)
 
         (reader as? ReaderWebtoonViewController)?.stopAutoScroll()
+        stopPageTimer()
 
         if !chaptersToRemoveDownload.isEmpty {
             Task {
@@ -499,13 +511,7 @@ class ReaderViewController: BaseObservingViewController {
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
 
-        coordinator.animate(alongsideTransition: nil) { _ in
-            if #available(iOS 26.0, *) {
-                self.toolbarViewWidthConstraint?.constant = size.width - 32 - 10
-            } else {
-                self.toolbarViewWidthConstraint?.constant = size.width
-            }
-        }
+        coordinator.animate(alongsideTransition: nil) { _ in self.updateBarInsets() }
     }
 }
 
@@ -644,7 +650,13 @@ extension ReaderViewController {
                 chapter.title ?? ""
             }
 
-        navigationItem.setTitle(upper: volume, lower: title)
+        titleButton.configuration?.attributedTitle = AttributedString(
+            [volume, title].compactMap { $0 }.joined(separator: " · "),
+            attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 15, weight: .semibold)])
+        )
+        let size = titleButton.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        titleButton.frame.size = CGSize(width: min(size.width, UIDevice.current.userInterfaceIdiom == .pad ? 420 : 210), height: 44)
+        navigationItem.titleView = titleButton
         // re-apply theme title colors, since setTitle recreates the title view
         updateTextThemeOverride()
     }
@@ -657,6 +669,21 @@ extension ReaderViewController {
         )
         alert.addAction(UIAlertAction(title: NSLocalizedString("OK"), style: .cancel))
         present(alert, animated: true)
+    }
+
+    /// Panneau des réglages les plus utiles. Un roman garde la page complète.
+    @objc func openReaderPanel() {
+        guard !(reader is ReaderTextViewController), !(reader is ReaderPagedTextViewController) else { return openReaderSettings() }
+        (reader as? ReaderWebtoonViewController)?.stopAutoScroll()
+        let panel = UIHostingController(rootView: ReaderPanelView(
+            manga: manga,
+            isWebtoon: reader is ReaderWebtoonViewController
+        ) { [weak self] in
+            self?.dismiss(animated: true) { self?.openReaderSettings() }
+        })
+        panel.sheetPresentationController?.detents = [.medium(), .large()]
+        panel.sheetPresentationController?.prefersGrabberVisible = true
+        present(panel, animated: true)
     }
 
     @objc func openReaderSettings() {
@@ -729,46 +756,112 @@ extension ReaderViewController {
 
 // MARK: - Yomibulle
 extension ReaderViewController {
-    private func item(for button: ReaderButton) -> UIBarButtonItem {
-        switch button {
-            case .translate: translationController.button
-            case .dialogues: translationController.dialoguesButton
-            case .again: translationController.againButton
-            case .translation: translationController.settingsButton
-            case .reader: readerButton
-            case .web: webButton
-            case .bookmark: bookmarkButton
-            case .light: lightButton
+    private func item(for tool: ReaderTool) -> UIBarButtonItem {
+        switch tool {
+            case .translate: return translationController.button
+            case .dialogues: return translationController.dialoguesButton
+            case .again: return translationController.againButton
+            case .translation: return translationController.settingsButton
+            default: break
         }
+        if let item = toolItems[tool] { return item }
+        let item = UIBarButtonItem(primaryAction: UIAction { [weak self] _ in self?.run(tool) })
+        item.image = UIImage(systemName: tool.symbol)
+        item.accessibilityLabel = tool.title
+        toolItems[tool] = item
+        return item
     }
 
-    private func updateButtons() {
-        let buttons = ReaderButton.shown
-        guard buttons != shownButtons else { return }
-        shownButtons = buttons
-        for button in buttons { item(for: button).accessibilityLabel = button.title }
+    private var isPagedReader: Bool { reader is ReaderPagedViewController }
+
+    private func run(_ tool: ReaderTool) {
+        let isWebtoon = reader is ReaderWebtoonViewController
+        switch tool {
+            case .bookmark: toggleBookmark()
+            case .chapters: openChapterList()
+            // la flèche de gauche avance dans un manga
+            case .previous: readingMode == .rtl && isPagedReader ? nextChapter() : previousChapter()
+            case .next: readingMode == .rtl && isPagedReader ? previousChapter() : nextChapter()
+            case .settings: openReaderPanel()
+            case .mode: ReaderChoices.mode(manga)
+            case .layout: ReaderChoices.layout(manga)
+            case .zones: ReaderChoices.zones(isWebtoon: isWebtoon)
+            case .crop: ReaderPreference.set(!UserDefaults.standard.bool(forKey: "Reader.cropBorders"), "Reader.cropBorders")
+            case .autoScroll: toggleAutoScroll()
+            case .light: openLight()
+            case .web: openWebView()
+            case .translate, .dialogues, .again, .translation: break
+        }
         updateChapterButtons()
-        // UIKit range ces boutons de droite à gauche
-        navigationItem.rightBarButtonItems = translationController.compactItems(buttons.reversed().map(item))
-        translationController.updateButtons()
+    }
+
+    private func moreMenu() -> [UIMenuElement] {
+        func action(_ tool: ReaderTool, title: String? = nil) -> UIAction {
+            UIAction(title: title ?? tool.title, image: item(for: tool).image ?? UIImage(systemName: tool.symbol)) { [weak self] _ in self?.run(tool) }
+        }
+        let isMarked = ChapterBookmarks.shared.contains(chapterIdentifier)
+        var first = [action(.chapters), action(.bookmark, title: isMarked ? "Retirer le marque-page" : nil), action(.light)]
+        if chapter.url != nil { first.append(action(.web)) }
+        return [
+            UIMenu(options: .displayInline, children: first),
+            UIMenu(options: .displayInline, children: [
+                UIAction(title: "Barre d'outils", image: UIImage(systemName: "dock.rectangle")) { [weak self] _ in self?.openBarSettings() },
+                action(.settings)
+            ])
+        ]
+    }
+
+    private func openBarSettings() {
+        (reader as? ReaderWebtoonViewController)?.stopAutoScroll()
+        let view = NavigationStack {
+            ReaderBarSettingsView().toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("OK") { [weak self] in self?.dismiss(animated: true) } }
+            }
+        }
+        present(UIHostingController(rootView: view), animated: true)
+    }
+
+    func refreshBar() { bottomBar.refresh() }
+
+    private func updateButtons() {
+        let layout = ReaderBar.layout
+        // la traduction regroupée ou non change aussi le menu du bouton
+        guard layout != shownLayout else { return refreshBar() }
+        shownLayout = layout
+        bottomBar.build(layout)
+        bottomBarHeight?.constant = bottomBar.height
+        updateChapterButtons()
+        updateBarInsets()
+    }
+
+    /// La barre agrandit la zone sûre : les boutons flottants et les messages restent au-dessus.
+    private func updateBarInsets() {
+        let margin: CGFloat = (view.window?.safeAreaInsets.bottom ?? 0) < 1 ? 8 : 0
+        let bottom = bottomBar.alpha > 0 ? bottomBar.height + 6 + margin : 0
+        if additionalSafeAreaInsets.bottom != bottom { additionalSafeAreaInsets.bottom = bottom }
     }
 
     private func updateChapterButtons() {
-        webButton.isEnabled = chapter.url != nil
-        webButton.isHidden = chapter.url == nil // leaves room for the title
+        item(for: .web).isEnabled = chapter.url != nil
         let isMarked = ChapterBookmarks.shared.contains(chapterIdentifier)
-        bookmarkButton.image = UIImage(systemName: isMarked ? "bookmark.fill" : "bookmark")
-        bookmarkButton.accessibilityLabel = isMarked ? "Retirer le marque-page" : "Marque-page"
-        translationController.updateButtons()
+        item(for: .bookmark).image = UIImage(systemName: isMarked ? "bookmark.fill" : "bookmark")
+        item(for: .bookmark).accessibilityLabel = isMarked ? "Retirer le marque-page" : "Marque-page"
+        let turnsLeft = readingMode == .rtl && isPagedReader
+        item(for: .previous).accessibilityLabel = turnsLeft ? "Chapitre suivant" : "Chapitre précédent"
+        item(for: .next).accessibilityLabel = turnsLeft ? "Chapitre précédent" : "Chapitre suivant"
+        item(for: .layout).isHidden = !isPagedReader
+        item(for: .crop).image = UIImage(systemName: UserDefaults.standard.bool(forKey: "Reader.cropBorders") ? "crop.rotate" : "crop")
+        item(for: .autoScroll).image = UIImage(systemName: isScrollingAlone ? "pause.circle" : "play.circle")
+        refreshBar()
     }
 
     private var chapterIdentifier: ChapterIdentifier {
         .init(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
     }
 
-    @objc private func toggleBookmark() { ChapterBookmarks.shared.toggle(chapterIdentifier) }
+    private func toggleBookmark() { ChapterBookmarks.shared.toggle(chapterIdentifier) }
 
-    @objc private func openLight() {
+    private func openLight() {
         (reader as? ReaderWebtoonViewController)?.stopAutoScroll()
         present(UIHostingController(rootView: ReaderFilterSheet()), animated: true)
     }
@@ -925,6 +1018,9 @@ extension ReaderViewController {
         updateTextThemeOverride()
         translationController.update()
         updateVerticalSlider()
+        toolbarView.updatePageLabels()
+        updateChapterButtons()
+        if !isPagedReader { stopPageTimer() }
     }
 
     func updateTextThemeOverride() {
@@ -971,34 +1067,73 @@ extension ReaderViewController {
                 navigationBar.scrollEdgeAppearance = scrollEdge
             }
         }
-        // the two-line title view (volume + chapter) uses plain labels instead
-        if let stackView = navigationItem.titleView as? UIStackView {
-            let labels = stackView.arrangedSubviews.compactMap { $0 as? UILabel }
-            if labels.count == 2 {
-                labels[0].textColor = titleColor?.withAlphaComponent(0.6) ?? .secondaryLabel
-                labels[1].textColor = titleColor ?? .label
-            }
-        }
+        titleButton.configuration?.baseForegroundColor = titleColor ?? .label
     }
 }
 
 // MARK: - Auto Scroll
 extension ReaderViewController {
+    private var showsAutoScroll: Bool {
+        (reader is ReaderWebtoonViewController || reader is ReaderPagedViewController) && UserDefaults.standard.bool(forKey: "Reader.autoScroll")
+    }
+
+    private var isScrollingAlone: Bool { pageTimer != nil || (reader as? ReaderWebtoonViewController)?.isAutoScrolling == true }
+
     @objc private func toggleAutoScroll() {
-        guard let webtoonReader = reader as? ReaderWebtoonViewController else { return }
-        webtoonReader.toggleAutoScroll()
+        if let webtoonReader = reader as? ReaderWebtoonViewController {
+            webtoonReader.toggleAutoScroll()
+        } else if pageTimer != nil {
+            stopPageTimer()
+        } else if reader is ReaderPagedViewController {
+            let seconds = max(UserDefaults.standard.integer(forKey: ReaderComfort.pageSecondsKey), 3)
+            pageTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(seconds), repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    // une fenêtre ouverte par-dessus met en pause
+                    guard let self, self.presentedViewController == nil else { return }
+                    self.nextPage()
+                }
+            }
+            scrollingAloneDidChange()
+        }
+    }
+
+    private func stopPageTimer() {
+        guard pageTimer != nil else { return }
+        pageTimer?.invalidate()
+        pageTimer = nil
+        scrollingAloneDidChange()
+    }
+
+    /// Bouton à jour, et arrêt prévu au bout du temps choisi.
+    private func scrollingAloneDidChange() {
+        updateAutoScrollButtonIcon()
+        updateChapterButtons()
+        let minutes = UserDefaults.standard.integer(forKey: ReaderComfort.stopAfterKey)
+        guard isScrollingAlone, minutes > 0 else {
+            stopTimer?.invalidate()
+            stopTimer = nil
+            return
+        }
+        guard stopTimer == nil else { return }
+        stopTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(minutes * 60), repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.stopTimer = nil
+                (self?.reader as? ReaderWebtoonViewController)?.stopAutoScroll()
+                self?.stopPageTimer()
+            }
+        }
     }
 
     private func updateAutoScrollButton() {
         let webtoonReader = reader as? ReaderWebtoonViewController
-        let visible = webtoonReader != nil && UserDefaults.standard.bool(forKey: "Reader.autoScroll")
+        let visible = showsAutoScroll
 
         if !visible {
             webtoonReader?.stopAutoScroll()
         }
 
         webtoonReader?.onAutoScrollStateChange = { [weak self] _ in
-            self?.updateAutoScrollButtonIcon()
+            self?.scrollingAloneDidChange()
         }
         webtoonReader?.onContentScrollingChange = { [weak self] isScrolling in
             self?.setAutoScrollButtonDimmed(isScrolling)
@@ -1043,7 +1178,7 @@ extension ReaderViewController {
     }
 
     private func updateAutoScrollButtonIcon() {
-        let isAutoScrolling = (reader as? ReaderWebtoonViewController)?.isAutoScrolling == true
+        let isAutoScrolling = isScrollingAlone
         autoScrollButton.configuration?.image = UIImage(systemName: isAutoScrolling ? "pause.fill" : "play.fill")
     }
 
@@ -1762,34 +1897,14 @@ extension ReaderViewController {
             NotificationCenter.default.post(name: .readerShowingBars, object: nil)
 
             UIView.setAnimationsEnabled(false)
-            if #available(iOS 26.0, *) {
-                if navigationController.isToolbarHidden {
-                    (navigationController.value(forKey: "_floatingBarContainerView") as? UIView)?.alpha = 0
-                    navigationController.isToolbarHidden = false
-                }
-            } else {
-                if navigationController.toolbar.isHidden {
-                    navigationController.toolbar.alpha = 0
-                    navigationController.toolbar.isHidden = false
-                }
-            }
             navigationController.navigationBar.isHidden = false
+            self.bottomBar.isHidden = false
             UIView.setAnimationsEnabled(true)
             UIView.animate(withDuration: CATransaction.animationDuration()) {
                 navigationController.navigationBar.alpha = 1
-                navigationController.toolbar.alpha = 1
-                if #available(iOS 26.0, *) {
-                    (navigationController.value(forKey: "_floatingBarContainerView") as? UIView)?.alpha = 1
-                }
-                self.node.backgroundColor = if AppSettings.appearance.useSystemAppearance.get() {
-                    .systemBackground
-                } else {
-                    if AppSettings.appearance.appearance.get() == 0 {
-                        .white
-                    } else {
-                        .black
-                    }
-                }
+                self.bottomBar.alpha = 1
+                self.updateBarInsets()
+                self.node.backgroundColor = ReaderComfort.pageColor
                 self.node.layoutIfNeeded()
             }
         }
@@ -1807,31 +1922,18 @@ extension ReaderViewController {
 
             UIView.animate(withDuration: CATransaction.animationDuration()) {
                 navigationController.navigationBar.alpha = 0
-                navigationController.toolbar.alpha = 0
-
-                if #available(iOS 26.0, *) {
-                    (navigationController.value(forKey: "_floatingBarContainerView") as? UIView)?.alpha = 0
-                }
-
-                self.node.backgroundColor = switch UserDefaults.standard.string(forKey: "Reader.backgroundColor") {
-                    case "system":
-                        .systemBackground
-                    case "white":
-                        .white
-                    default:
-                        .black
-                }
+                self.bottomBar.alpha = 0
+                self.updateBarInsets()
+                self.node.backgroundColor = ReaderComfort.pageColor
                 self.node.layoutIfNeeded()
             } completion: { _ in
+                // rouvertes entre-temps : on n'y touche plus
+                guard self.bottomBar.alpha == 0 else { return }
+                self.bottomBar.isHidden = true
                 if #available(iOS 27.0, *) {
                     navigationController.isNavigationBarHidden = true
                 } else {
                     navigationController.navigationBar.isHidden = true
-                }
-                if #available(iOS 26.0, *) {
-                    navigationController.isToolbarHidden = true
-                } else {
-                    navigationController.toolbar.isHidden = true
                 }
             }
         }
@@ -1854,6 +1956,8 @@ extension ReaderViewController: UIGestureRecognizerDelegate {
         else {
             return true
         }
+        // entre deux boutons de la barre du bas, un appui ne change pas de page
+        if touch.view?.isDescendant(of: bottomBar) == true { return false }
 
         var view: UIView? = touch.view
         while let currentView = view {

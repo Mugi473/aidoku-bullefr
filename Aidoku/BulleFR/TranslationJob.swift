@@ -69,6 +69,16 @@ extension ReadingMode {
         }
         let own = UserDefaults.standard.string(forKey: "Reader.readingMode.\(manga.identifier)")
         if let mode = named(own) { return mode }
+        return automatic(for: manga)
+    }
+
+    /// Sans choix fait à la main pour cette série.
+    @MainActor
+    static func automatic(for manga: AidokuRunner.Manga) -> ReadingMode {
+        func named(_ value: String?) -> ReadingMode? {
+            value == "scroll" ? .webtoon : value.flatMap(ReadingMode.init)
+        }
+        let own = UserDefaults.standard.string(forKey: "Reader.readingMode.\(manga.identifier)")
         if let format = ReaderComfort.format(for: manga) { return format }
         if own == nil || own == "default", let mode = named(UserDefaults.standard.string(forKey: "Reader.readingMode")) {
             return mode

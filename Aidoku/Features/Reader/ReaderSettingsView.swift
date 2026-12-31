@@ -313,12 +313,13 @@ extension ReaderSettingsView {
                         key: "Reader.backgroundColor",
                         title: NSLocalizedString("READER_BG_COLOR"),
                         value: .select(.init(
-                            values: ["system", "auto", "white", "black"],
+                            values: ["system", "auto", "white", "black", "custom"],
                             titles: [
                                 NSLocalizedString("READER_BG_COLOR_SYSTEM"),
                                 NSLocalizedString("READER_BG_COLOR_AUTO"),
                                 NSLocalizedString("READER_BG_COLOR_WHITE"),
-                                NSLocalizedString("READER_BG_COLOR_BLACK")
+                                NSLocalizedString("READER_BG_COLOR_BLACK"),
+                                "Couleur au choix"
                             ]
                         ))
                     )

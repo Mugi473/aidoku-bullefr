@@ -3,9 +3,9 @@
 //  Aidoku (iOS)
 //
 //  Created by Skitty on 8/15/22.
+//  Yomibulle : la barre d'avancement avec la page en cours et le total de chaque côté.
 //
 
-import Combine
 import UIKit
 
 class ReaderToolbarView: UIView {
@@ -25,121 +25,57 @@ class ReaderToolbarView: UIView {
     }
 
     let sliderView = ReaderSliderView()
-    private let incognitoModeLabel = UILabel()
-    private let currentPageLabel = UILabel()
-    private let pagesLeftLabel = UILabel()
-
-    private var cancellables: [AnyCancellable] = []
+    private let leftLabel = UILabel()
+    private let rightLabel = UILabel()
 
     init() {
         super.init(frame: .zero)
-        configure()
-        constrain()
-        observe()
+        for label in [leftLabel, rightLabel] {
+            label.font = .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+            label.textAlignment = .center
+            label.setContentCompressionResistancePriority(.required, for: .horizontal)
+            label.widthAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+        }
+        sliderView.semanticContentAttribute = .playback // for rtl languages
+        let stack = UIStackView(arrangedSubviews: [leftLabel, sliderView, rightLabel])
+        stack.semanticContentAttribute = .playback
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure() {
-        incognitoModeLabel.font = .systemFont(ofSize: 10)
-        incognitoModeLabel.textColor = .secondaryLabel
-        incognitoModeLabel.textAlignment = .left
-        incognitoModeLabel.isHidden = !AppSettings.general.incognitoMode.get()
-        addSubview(incognitoModeLabel)
-
-        currentPageLabel.font = .systemFont(ofSize: 10)
-        currentPageLabel.textAlignment = .center
-        currentPageLabel.sizeToFit()
-        addSubview(currentPageLabel)
-
-        pagesLeftLabel.font = .systemFont(ofSize: 10)
-        pagesLeftLabel.textColor = .secondaryLabel
-        pagesLeftLabel.textAlignment = .right
-        addSubview(pagesLeftLabel)
-
-        sliderView.semanticContentAttribute = .playback // for rtl languages
-        addSubview(sliderView)
-    }
-
-    func constrain() {
-        incognitoModeLabel.translatesAutoresizingMaskIntoConstraints = false
-        currentPageLabel.translatesAutoresizingMaskIntoConstraints = false
-        pagesLeftLabel.translatesAutoresizingMaskIntoConstraints = false
-        sliderView.translatesAutoresizingMaskIntoConstraints = false
-
-        NSLayoutConstraint.activate([
-            incognitoModeLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            incognitoModeLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            currentPageLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            currentPageLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            pagesLeftLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            pagesLeftLabel.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            sliderView.heightAnchor.constraint(equalToConstant: 12),
-            sliderView.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            sliderView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            sliderView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12)
-        ])
-    }
-
-    func observe() {
-        NotificationCenter.default.publisher(for: .init(AppSettings.general.incognitoMode.key))
-            .sink { [weak self] _ in
-                self?.incognitoModeLabel.isHidden = !AppSettings.general.incognitoMode.get()
-            }
-            .store(in: &cancellables)
-    }
-
-    // allow slider thumb to be touched outside bounds
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        for subview in subviews where subview is ReaderSliderView {
-            if subview.subviews.contains(where: { $0.bounds.contains(convert(point, to: $0)) }) {
-                return subview
-            }
-        }
-        return super.hitTest(point, with: event)
-    }
-
     func displayPage(_ page: Int) {
-        guard let totalPages = totalPages else {
-            return
-        }
-        var page = page
-        if page > totalPages {
-            page = totalPages
-        } else if page < 1 {
-            page = 1
-        }
-        currentPageLabel.text = String(format: NSLocalizedString("%i_OF_%i"), page, totalPages)
+        guard let totalPages else { return }
+        let page = min(max(page, 1), max(totalPages, 1))
+        show(page, of: totalPages)
         currentPageValue = page
     }
 
     func updatePageLabels() {
-        guard var currentPage = currentPage, let totalPages = totalPages else {
-            currentPageLabel.text = nil
-            pagesLeftLabel.text = nil
+        guard let currentPage, let totalPages else {
+            leftLabel.text = nil
+            rightLabel.text = nil
             return
         }
+        show(min(max(currentPage, 1), max(totalPages, 1)), of: totalPages)
+    }
 
-        if currentPage > totalPages {
-            currentPage = totalPages
-        } else if currentPage < 1 {
-            currentPage = 1
-        }
-        let pagesLeft = totalPages - currentPage
-        currentPageLabel.text = String(format: NSLocalizedString("%i_OF_%i"), currentPage, totalPages)
-        if pagesLeft < 1 {
-            pagesLeftLabel.text = nil
-        } else {
-            pagesLeftLabel.text = pagesLeft == 1
-                ? NSLocalizedString("ONE_PAGE_LEFT")
-                : String(format: NSLocalizedString("%i_PAGES_LEFT"), pagesLeft)
-        }
-        incognitoModeLabel.text = NSLocalizedString("INCOGNITO_MODE")
+    /// Un manga se lit de droite à gauche : la page en cours est du côté du départ.
+    private func show(_ page: Int, of total: Int) {
+        let isForward = sliderView.direction == .forward
+        leftLabel.text = String(isForward ? page : total)
+        rightLabel.text = String(isForward ? total : page)
+        accessibilityLabel = String(format: NSLocalizedString("%i_OF_%i"), page, total)
     }
 
     func updateSliderPosition() {

@@ -374,6 +374,7 @@ enum SelfTest {
         save()
         await library()
         await comfort()
+        await versionThree()
     }
 
     /// Modèle téléchargé, choisi, utilisé puis désinstallé ; et état des outils d'Apple.
@@ -732,12 +733,15 @@ enum SelfTest {
         let defaults = UserDefaults.standard
         let source = await SourceManager.shared.source(for: manga.sourceKey)
 
+        func tagged(_ tags: [String]) -> AidokuRunner.Manga {
+            var tagged = manga
+            tagged.tags = tags
+            return tagged
+        }
         @MainActor func show(_ tags: [String]) async -> ReaderViewController {
             window?.rootViewController?.dismiss(animated: false)
             await pause(1)
-            var tagged = manga
-            tagged.tags = tags
-            let reader = ReaderViewController(source: source, manga: tagged, chapter: first, startPage: 1)
+            let reader = ReaderViewController(source: source, manga: tagged(tags), chapter: first, startPage: 1)
             let navigation = ReaderNavigationController(readerViewController: reader)
             navigation.modalPresentationStyle = .fullScreen
             window?.rootViewController?.present(navigation, animated: false)
@@ -802,12 +806,51 @@ enum SelfTest {
         photo("d8-retour")
 
         // boutons choisis
-        ReaderButton.shown = [.translate, .bookmark, .light, .reader]
+        defaults.set("compact", forKey: ReaderBar.styleKey)
         set([:])
         await pause(1)
-        photo("d9-boutons")
-        ReaderButton.shown = ReaderButton.start
-        set([:])
+        photo("d9-barre-compacte")
+        ReaderBar.custom = .init(left: [.bookmark, .chapters, .previous], right: [.next, .crop, .light, .translate, .settings])
+        set([ReaderBar.styleKey: "perso"])
+        await pause(1)
+        photo("d9b-barre-perso")
+        result["barre-perso"] = ReaderBar.custom.left.count == 3 && ReaderBar.custom.right.count == 5
+        set([ReaderBar.styleKey: "classique", ReaderBar.separateKey: true])
+        await pause(1)
+        photo("d9c-traduction-separee")
+        set([ReaderBar.separateKey: false])
+        await pause(1)
+        // chapitre suivant par la barre, puis retour
+        reader.nextChapter()
+        result["barre-suivant"] = await wait(8) { reader.chapter == second }
+        reader.previousChapter()
+        result["barre-precedent"] = await wait(8) { reader.chapter == first }
+        await pause(1.5)
+        reader.hideBars()
+        await pause(1.5)
+        photo("d9d-sans-barres")
+        result["barres-cachees"] = reader.additionalSafeAreaInsets.bottom == 0
+        reader.showBars()
+        await pause(1.5)
+        result["barres-visibles"] = reader.additionalSafeAreaInsets.bottom > 40
+        reader.openReaderPanel()
+        await pause(2)
+        photo("d9e-panneau")
+        ReaderChoices.mode(tagged(["Manga"]))
+        await pause(1.5)
+        photo("d9f-mode")
+        reader.dismiss(animated: false)
+        await pause(1)
+        ReaderChoices.layout(tagged(["Manga"]))
+        await pause(1.5)
+        photo("d9g-disposition")
+        reader.dismiss(animated: false)
+        await pause(1)
+        reader.present(form(ReaderBarSettingsView()), animated: false)
+        await pause(1.5)
+        photo("d9h-reglage-barre")
+        reader.dismiss(animated: false)
+        await pause(1)
         reader.present(UIHostingController(rootView: ReaderFilterSheet()), animated: false)
         await pause(1.5)
         photo("d10-luminosite")
@@ -838,13 +881,13 @@ enum SelfTest {
         photo("d13-choix-onglets")
         host?.dismiss(animated: false)
         await pause(1)
-        MainTab.shown = [.library, .updates, .history, .settings]
+        MainTab.shown = [.library, .updates, .browse, .history, .settings]
         NotificationCenter.default.post(name: MainTab.didChange, object: nil)
         await pause(1.5)
         photo("d14-onglets-app")
         if #available(iOS 18.0, *) {
             let titles = (host?.tabs ?? []).map(\.title)
-            result["onglets-app"] = titles.count == 5 && Array(titles.prefix(4)) == MainTab.shown.map(\.title)
+            result["onglets-app"] = titles.count == 5 && titles == MainTab.shown.map(\.title)
         }
         MainTab.shown = MainTab.start
         NotificationCenter.default.post(name: MainTab.didChange, object: nil)
@@ -853,6 +896,89 @@ enum SelfTest {
         await pause(1.5)
         photo("d15-confort")
         host?.dismiss(animated: false)
+        await pause(1)
+        save()
+    }
+
+    /// Version 3 : mise à jour de la bibliothèque, sélection, recherche, fiche d'une série, paramètres.
+    private static func versionThree() async {
+        func find<T: UIViewController>(_ type: T.Type, in controller: UIViewController?) -> T? {
+            guard let controller else { return nil }
+            return controller as? T ?? controller.children.lazy.compactMap { find(type, in: $0) }.first
+        }
+        guard let host = window?.rootViewController as? TabBarController else { return }
+        host.dismiss(animated: false)
+        host.selectedIndex = 0
+        guard let library = find(LibraryViewController.self, in: host) else { return }
+        library.navigationController?.popToRootViewController(animated: false)
+        await pause(1)
+
+        // vraie mise à jour : la source locale répond, les titres de Tachimanga n'ont pas de source
+        await MangaManager.shared.refreshLibrary(forceAll: true)
+        let items = LibraryRefresh.shared.items
+        result["maj-etats"] = items.map { "\($0.title) : \($0.state)" }
+        result["maj"] = !LibraryRefresh.shared.isRunning && items.contains { $0.state == .noSource }
+            && items.allSatisfy { $0.state != .waiting && $0.state != .running }
+
+        // bandeau et récapitulatif, avec des états inventés
+        let infos = items.map(\.info)
+        let states: [LibraryRefresh.State] = [.done(new: 2), .running, .waiting, .failed("Le site n'a pas répondu"), .noSource]
+        LibraryRefresh.shared.start(infos.enumerated().map { .init(info: $1, state: states[$0 % states.count], unread: 3 * $0) })
+        await pause(1.5)
+        photo("e1-bandeau")
+        library.openRefreshSummary()
+        await pause(1.5)
+        photo("e2-recapitulatif")
+        library.navigationController?.popViewController(animated: false)
+        LibraryRefresh.shared.stop()
+        result["maj-arret"] = !LibraryRefresh.shared.isRunning
+        await pause(1)
+
+        // sélection
+        library.setEditing(true, animated: false)
+        await pause(1)
+        library.selectAllItems()
+        await pause(1.5)
+        photo("e3-selection")
+        library.stopEditing()
+        await pause(1.5)
+
+        // recherche dans la bibliothèque, avec le lien vers les sources
+        if let search = library.navigationItem.searchController {
+            search.isActive = true
+            search.searchBar.text = "Sword"
+            library.updateSearchResults(for: search)
+            await pause(1.5)
+            photo("e4-recherche")
+            search.searchBar.text = ""
+            search.isActive = false
+            library.updateSearchResults(for: search)
+            await pause(1)
+        }
+
+        // fiche d'une série
+        if let info = (library.viewModel.pinnedManga + library.viewModel.manga).first {
+            library.openInfoView(info: info, zoom: false)
+            await pause(2.5)
+            photo("e5-fiche")
+            library.navigationController?.popViewController(animated: false)
+        }
+        if let (manga, _) = await Self.find("Confort") {
+            library.navigationController?.pushViewController(MangaViewController(manga: manga, parent: library), animated: false)
+            await pause(2.5)
+            photo("e6-fiche-locale")
+            library.navigationController?.popViewController(animated: false)
+        }
+
+        // paramètres rangés
+        host.selectedIndex = MainTab.shown.firstIndex(of: .settings) ?? 3
+        await pause(1.5)
+        photo("e7-parametres")
+        host.search(for: "")
+        await pause(2)
+        photo("e8-recherche-globale")
+        result["recherche"] = host.selectedViewController != nil
+        host.selectedIndex = 0
         await pause(1)
         save()
     }

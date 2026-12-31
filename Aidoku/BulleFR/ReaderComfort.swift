@@ -24,7 +24,10 @@ enum ReaderComfort {
     static let warmKey = "Yomibulle.filtreChaud"
     static let grayKey = "Yomibulle.filtreGris"
     static let invertKey = "Yomibulle.filtreInverse"
-    static let buttonsKey = "Yomibulle.boutonsLecteur"
+    /// Défilement automatique en mode page, et arrêt au bout d'un moment.
+    static let pageSecondsKey = "Yomibulle.pageToutesLes"
+    static let stopAfterKey = "Yomibulle.defilementArret"
+    private static let colorKey = "Yomibulle.couleurFond"
     static let blackKey = "Yomibulle.noirPur"
 
     /// Un réglage qui change l'écran du lecteur tout de suite.
@@ -33,7 +36,8 @@ enum ReaderComfort {
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
             formatKey: true, awakeKey: true, holdKey: true, webtoonZonesKey: sameZones, curlKey: false, chainKey: false,
-            skipKey: false, sliderKey: true, wideKey: Wide.right.rawValue, dimKey: 0.0, warmKey: 0.0, grayKey: false, invertKey: false, blackKey: true
+            skipKey: false, sliderKey: true, wideKey: Wide.right.rawValue, dimKey: 0.0, warmKey: 0.0, grayKey: false, invertKey: false, blackKey: true,
+            pageSecondsKey: 10, stopAfterKey: 0
         ])
     }
 
@@ -42,7 +46,22 @@ enum ReaderComfort {
         switch UserDefaults.standard.string(forKey: "Reader.backgroundColor") {
             case "system": .systemBackground
             case "white": .white
+            case "custom": customColor
             default: .black
+        }
+    }
+
+    /// Couleur de fond choisie librement.
+    static var customColor: UIColor {
+        get {
+            let parts = UserDefaults.standard.array(forKey: colorKey) as? [Double] ?? []
+            guard parts.count == 3 else { return UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1) }
+            return UIColor(red: parts[0], green: parts[1], blue: parts[2], alpha: 1)
+        }
+        set {
+            var (r, g, b, a): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            guard newValue.getRed(&r, green: &g, blue: &b, alpha: &a) else { return }
+            UserDefaults.standard.set([Double(r), Double(g), Double(b)], forKey: colorKey)
         }
     }
 
@@ -234,108 +253,6 @@ final class ReaderVerticalSlider: UIControl {
     override func cancelTracking(with event: UIEvent?) { sendActions(for: .editingDidEnd) }
 }
 
-// MARK: - Barre du haut
-
-/// Boutons du lecteur, dans l'ordre choisi.
-enum ReaderButton: String, CaseIterable, Identifiable {
-    case translate = "traduire"
-    case dialogues = "dialogues"
-    case again = "refaire"
-    case translation = "traduction"
-    case reader = "lecture"
-    case web = "site"
-    case bookmark = "marque-page"
-    case light = "lumiere"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-            case .translate: "Traduire en français"
-            case .dialogues: "Dialogues de la page"
-            case .again: "Refaire cette page"
-            case .translation: "Réglages de traduction"
-            case .reader: "Réglages de lecture"
-            case .web: "Ouvrir le site"
-            case .bookmark: "Marque-page"
-            case .light: "Luminosité et filtres"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-            case .translate: "character.bubble"
-            case .dialogues: "text.bubble"
-            case .again: "arrow.clockwise"
-            case .translation: "gearshape"
-            case .reader: "textformat.size"
-            case .web: "safari"
-            case .bookmark: "bookmark"
-            case .light: "sun.max"
-        }
-    }
-
-    static let start: [ReaderButton] = [.translate, .dialogues, .again, .translation, .reader, .web]
-    /// Au-delà, le titre du chapitre disparaît sur iPhone.
-    @MainActor static var limit: Int { UIDevice.current.userInterfaceIdiom == .phone ? 6 : allCases.count }
-
-    /// Les réglages de lecture restent toujours joignables, pour pouvoir revenir en arrière.
-    static var shown: [ReaderButton] {
-        get {
-            guard let names = UserDefaults.standard.stringArray(forKey: ReaderComfort.buttonsKey) else { return start }
-            let list = names.compactMap(ReaderButton.init)
-            return list.contains(.reader) ? list : list + [.reader]
-        }
-        set { UserDefaults.standard.set(newValue.map(\.rawValue), forKey: ReaderComfort.buttonsKey) }
-    }
-}
-
-struct ReaderButtonsView: View {
-    @State private var shown = ReaderButton.shown
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(shown) { button in
-                    Label(button.title, systemImage: button.symbol).deleteDisabled(button == .reader)
-                }
-                .onMove { shown.move(fromOffsets: $0, toOffset: $1) }
-                .onDelete { shown.remove(atOffsets: $0) }
-            } header: {
-                Text("Affichés, de gauche à droite")
-            } footer: {
-                Text("Fais glisser pour changer l'ordre. Les réglages de lecture restent toujours là." + (ReaderButton.limit < ReaderButton.allCases.count ? " Sur iPhone, six boutons au plus." : ""))
-            }
-            let others = ReaderButton.allCases.filter { !shown.contains($0) }
-            if !others.isEmpty {
-                Section("Masqués") {
-                    ForEach(others) { button in
-                        Button { shown.append(button) } label: {
-                            HStack {
-                                Label(button.title, systemImage: button.symbol).foregroundStyle(.primary)
-                                Spacer()
-                                Image(systemName: "plus.circle.fill").foregroundStyle(.green)
-                            }
-                        }
-                        .disabled(shown.count >= ReaderButton.limit)
-                    }
-                }
-            }
-            if shown != ReaderButton.start {
-                Button("Remettre comme au départ") { shown = ReaderButton.start }
-            }
-        }
-        .environment(\.editMode, .constant(.active))
-        .animation(.default, value: shown)
-        .navigationTitle("Boutons du lecteur")
-        .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: shown) {
-            ReaderButton.shown = shown
-            NotificationCenter.default.post(name: ReaderComfort.didChange, object: nil)
-        }
-    }
-}
-
 // MARK: - Réglages
 
 struct ReaderFilterSection: View {
@@ -395,7 +312,7 @@ struct ReaderComfortSections: View {
             Toggle("Format selon les tags", isOn: $format)
             Toggle("Écran toujours allumé", isOn: $awake)
             Toggle("Sauter les chapitres déjà lus", isOn: $skip)
-            NavigationLink { ReaderButtonsView() } label: { Text("Boutons du lecteur") }
+            NavigationLink { ReaderBarSettingsView() } label: { Text("Barre d'outils du lecteur") }
         } header: {
             Text("Confort de lecture")
         } footer: {

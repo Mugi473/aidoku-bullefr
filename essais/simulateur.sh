@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installe l'app dans un simulateur, traduit un CBZ, relie un faux PC et récupère le résultat
-set -uo pipefail; cd "$(dirname "$0")/.."; APP=$1; ID=fr.bullefr.aidoku; R=$PWD; mkdir -p out/essais /tmp/pc/Documents; ok=0
+set -uo pipefail; cd "$(dirname "$0")/.."; [ -f essais/vite ] && VITE=1; APP=$1; ID=fr.bullefr.aidoku; R=$PWD; mkdir -p out/essais /tmp/pc/Documents; ok=0
 (cd moteur/bullefr && CGO_ENABLED=0 go build -o "$R/out/pc" .); python3 essais/faux_ollama.py & O=$!
 pc() { rm -f out/pc.url; HOME=/tmp/pc BULLEFR_TEST_API=http://127.0.0.1:9913 out/pc > out/pc.url & P=$!; for _ in $(seq 1 30); do [ -s out/pc.url ] && break; sleep 1; done; sleep 2; U=$(head -1 out/pc.url); curl -sN "${U%%/\?*}/api/alive?t=${U##*=}" >/dev/null & A=$!; }
 code() { curl -s -X POST -H "X-Token: ${U##*=}" "${U%%/\?*}/api/link" | python3 -c "import json,sys;print(json.load(sys.stdin).get('code',''))"; }
@@ -9,8 +9,9 @@ one() { local nom=$1 T RT D C; shift
   [ -n "${D:-}" ] || { echo "$nom : aucun simulateur"; ok=1; return; }; echo "$nom : $T sur $RT"
   xcrun simctl boot "$D"; xcrun simctl bootstatus "$D" >/dev/null; xcrun simctl install "$D" "$APP" || { ok=1; return; }
   C=$(xcrun simctl get_app_container "$D" $ID data); mkdir -p "$C/Documents/Local/Essai" "$C/Documents/Local/Webtoon"; cp "essais/Essai 001.cbz" "$C/Documents/Local/Essai/"; cp "essais/Webtoon 001.cbz" "$C/Documents/Local/Webtoon/"; python3 essais/fausse_sauvegarde.py "$C/Documents/essai.tmb"; cp -R essais/Confort "$C/Documents/Confort"; cp -R essais/Livres "$C/Documents/Livres"
-  pc; SIMCTL_CHILD_AIDOKU_FR_CODE="$(code)" SIMCTL_CHILD_AIDOKU_FR_TEST=1 SIMCTL_CHILD_AIDOKU_FR_MODELE=https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/resolve/main/gemma-3-270m-it-Q8_0.gguf xcrun simctl launch "$D" $ID
-  for _ in $(seq 1 660); do sleep 2; [ -f "$C/Documents/test.json" ] && break
+  pc; env SIMCTL_CHILD_AIDOKU_FR_CODE="$(code)" SIMCTL_CHILD_AIDOKU_FR_TEST=1 ${VITE:+SIMCTL_CHILD_AIDOKU_FR_VITE=1} SIMCTL_CHILD_AIDOKU_FR_MODELE=https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/resolve/main/gemma-3-270m-it-Q8_0.gguf xcrun simctl launch "$D" $ID
+  for _ in $(seq 1 660); do sleep 2; [ -f "$C/Documents/echantillon" ] && { rm "$C/Documents/echantillon"; N=$((${N:-0}+1)); sample "$(pgrep -x Aidoku | head -1)" 7 -file "out/essais/$nom-echantillon-$N.txt" >/dev/null 2>&1 & }
+    [ -f "$C/Documents/test.json" ] && break
     [ -f "$C/Documents/couper-le-pc" ] && { kill $A $P; sleep 1; rm "$C/Documents/couper-le-pc"; }; done
   kill $A $P 2>/dev/null; xcrun simctl io "$D" screenshot "out/essais/$nom.png" >/dev/null 2>&1
   for f in "$C"/Documents/vue-*.jpg; do [ -f "$f" ] && cp "$f" "out/essais/$nom-$(basename "$f")"; done

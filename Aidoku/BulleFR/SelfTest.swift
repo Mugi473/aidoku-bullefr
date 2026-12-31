@@ -21,6 +21,11 @@ enum SelfTest {
         UserDefaults.standard.set(false, forKey: TranslationRelay.onKey)
         Task {
             await prepareLibrary()
+            if environment["AIDOKU_FR_VITE"] != nil {
+                await quick()
+                result["fini"] = true
+                return save()
+            }
             await webtoon()
             save()
             await openChapter()
@@ -30,6 +35,46 @@ enum SelfTest {
             save()
         }
     }
+
+    /// Essai court : seulement la version en cours, et l'ouverture de la bande plusieurs fois.
+    private static func quick() async {
+        window?.overrideUserInterfaceStyle = .dark
+        try? FileManager.default.moveItem(
+            at: documents.appendingPathComponent("Confort"), to: documents.appendingPathComponent("Local/Confort")
+        )
+        await LocalFileManager.shared.scanLocalFiles()
+        if let backup = try? TachimangaBackup.load(from: documents.appendingPathComponent("essai.tmb")) {
+            _ = try? await TachimangaImport.run(backup) { _ in }
+        }
+        await pause(2)
+        await versionFour()
+        guard let host = window?.rootViewController, let (manga, _) = await find("Confort"),
+              let source = await SourceManager.shared.source(for: manga.sourceKey),
+              let first = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key).first(where: { $0.chapterNumber == 1 })
+        else { return }
+        UserDefaults.standard.set("horizontal-rtl", forKey: "Reader.readingMode.\(manga.identifier)")
+        var times: [Double] = []
+        for _ in 0..<15 {
+            let reader = ReaderViewController(source: source, manga: manga, chapter: first, startPage: 1)
+            let navigation = ReaderNavigationController(readerViewController: reader)
+            navigation.modalPresentationStyle = .fullScreen
+            let start = Date()
+            host.present(navigation, animated: false)
+            let isOpen = await wait(12) { !reader.pages.isEmpty }
+            times.append((Date().timeIntervalSince(start) * 10).rounded() / 10)
+            if !isOpen {
+                sample()
+                await pause(6)
+            }
+            host.dismiss(animated: false)
+            await pause(0.4)
+        }
+        result["bande-ouvertures"] = times
+        result["bande-ouvre"] = times.allSatisfy { $0 < 12 }
+    }
+
+    /// Demande au script de noter ce que fait l'app en ce moment.
+    private static func sample() { try? Data().write(to: documents.appendingPathComponent("echantillon")) }
 
     private static func save() {
         result["incidents"] = TranslationEngine.shared.incidents
@@ -974,11 +1019,16 @@ enum SelfTest {
         }
         if let library = find(LibraryViewController.self, in: host) {
             let start = Date()
+            sample()
+            await pause(2.5)
             library.openCalendar()
+            result["calendrier-ouverture"] = Date().timeIntervalSince(start)
             await pause(2.5)
             // au-delà de 2,5 s : l'écran a été bloqué
             result["calendrier-secondes"] = Date().timeIntervalSince(start)
             photo("f1-calendrier")
+            await pause(5)
+            photo("f1b-calendrier")
             library.navigationController?.popToRootViewController(animated: false)
             if let info = (library.viewModel.pinnedManga + library.viewModel.manga).first(where: { $0.title == "Sans rangement" }) {
                 library.openInfoView(info: info, zoom: false)

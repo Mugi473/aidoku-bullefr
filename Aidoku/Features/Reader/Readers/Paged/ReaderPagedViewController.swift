@@ -63,6 +63,15 @@ class ReaderPagedViewController: BaseObservingViewController {
     private lazy var pageViewController = makePageViewController()
 
     private var usesCurl = false
+    let bookTurner = BookTurner()
+    private lazy var bookPan: UIPanGestureRecognizer = {
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleBookPan))
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        return pan
+    }()
+    /// Feuille suivie par le doigt : page visée, page quittée, et côté de départ.
+    private var bookDrag: (target: UIViewController, origin: UIViewController, startsRight: Bool)?
     private var chainsChapters = ReaderComfort.isOn(ReaderComfort.chainKey)
 
     func makePageViewController() -> UIPageViewController {
@@ -76,7 +85,10 @@ class ReaderPagedViewController: BaseObservingViewController {
                 options: [.spineLocation: NSNumber(value: spine.rawValue)]
             )
             // toucher la page suit les zones choisies
-            for gesture in controller.gestureRecognizers where gesture is UITapGestureRecognizer { gesture.isEnabled = false }
+            for gesture in controller.gestureRecognizers {
+                // deux pages côte à côte : c'est la feuille du livre qui suit le doigt
+                if gesture is UITapGestureRecognizer { gesture.isEnabled = false } else { gesture.require(toFail: bookPan) }
+            }
             return controller
         }
         return UIPageViewController(
@@ -103,6 +115,7 @@ class ReaderPagedViewController: BaseObservingViewController {
         pageViewController.delegate = self
         pageViewController.dataSource = self
         add(child: pageViewController)
+        if usesCurl, bookPan.view == nil { view.addGestureRecognizer(bookPan) }
 
         updatePageLayout()
     }
@@ -219,6 +232,7 @@ class ReaderPagedViewController: BaseObservingViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        bookTurner.stop()
 
         // fix isTransitioning not getting reset when cancelling a dismiss gesture while also mid page transition
         transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
@@ -230,6 +244,7 @@ class ReaderPagedViewController: BaseObservingViewController {
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
+        bookTurner.stop()
 
         if usesAutoPageLayout {
             usesDoublePages = size.width > size.height
@@ -890,6 +905,10 @@ extension ReaderPagedViewController: ReaderReaderDelegate {
         {
             isTransitioning = true
             let animated = UserDefaults.standard.bool(forKey: "Reader.animatePageTransitions")
+            if animated, turnsLeaf(from: currentViewController, to: targetViewController) {
+                turnLeaf(from: currentViewController, to: targetViewController, startsRight: false)
+                return
+            }
             pageViewController.setViewControllers(
                 [targetViewController],
                 direction: .reverse,
@@ -913,6 +932,10 @@ extension ReaderPagedViewController: ReaderReaderDelegate {
         {
             isTransitioning = true
             let animated = UserDefaults.standard.bool(forKey: "Reader.animatePageTransitions")
+            if animated, turnsLeaf(from: currentViewController, to: targetViewController) {
+                turnLeaf(from: currentViewController, to: targetViewController, startsRight: true)
+                return
+            }
             pageViewController.setViewControllers(
                 [targetViewController],
                 direction: .forward,
@@ -1011,6 +1034,103 @@ extension ReaderPagedViewController: ReaderReaderDelegate {
         delegate?.setChapter(nextChapter)
         setChapter(nextChapter, startPage: 1)
     }
+}
+
+// MARK: - Feuille d'un livre
+extension ReaderPagedViewController: UIGestureRecognizerDelegate {
+    /// Entre deux vraies doubles pages, l'effet garde toute la largeur.
+    private func turnsLeaf(from origin: UIViewController, to target: UIViewController) -> Bool {
+        usesCurl && usesDoublePages && view.window != nil && view.bounds.width > 0
+            && (origin is ReaderDoublePageViewController || target is ReaderDoublePageViewController)
+    }
+
+    private func setWithoutAnimation(_ controller: UIViewController) {
+        pageViewController.setViewControllers([controller], direction: .forward, animated: false)
+    }
+
+    private func turnLeaf(from origin: UIViewController, to target: UIViewController, startsRight: Bool) {
+        _ = bookTurner.prepare(over: pageViewController.view, startsRight: startsRight) { setWithoutAnimation(target) }
+        endLeaf(from: origin, turned: true)
+    }
+
+    private func endLeaf(from origin: UIViewController, turned: Bool) {
+        bookTurner.finish(turned: turned) { [weak self] turned in
+            guard let self else { return }
+            if !turned { setWithoutAnimation(origin) }
+            pageViewController(
+                pageViewController, didFinishAnimating: true, previousViewControllers: [origin], transitionCompleted: turned
+            )
+        }
+    }
+
+    private func neighbor(startsRight: Bool) -> (target: UIViewController, origin: UIViewController)? {
+        guard let origin = pageViewController.viewControllers?.first else { return nil }
+        let target = startsRight
+            ? pageViewController(pageViewController, viewControllerAfter: origin)
+            : pageViewController(pageViewController, viewControllerBefore: origin)
+        return target.map { ($0, origin) }
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === bookPan else { return true }
+        let velocity = bookPan.velocity(in: view)
+        guard !isTransitioning, usesCurl, usesDoublePages, abs(velocity.x) > abs(velocity.y) else { return false }
+        let startsRight = velocity.x < 0
+        guard let (target, origin) = neighbor(startsRight: startsRight), turnsLeaf(from: origin, to: target) else { return false }
+        // une page agrandie se déplace sous le doigt
+        let scale = (origin as? ReaderDoublePageViewController)?.zoomView.zoomScale ?? (origin as? ReaderPageViewController)?.zoomView?.zoomScale
+        guard (scale ?? 1) <= 1.01 else { return false }
+        bookDrag = (target, origin, startsRight)
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === bookPan && other.view is ZoomableScrollView && other is UIPanGestureRecognizer
+    }
+
+    @objc private func handleBookPan() {
+        guard let drag = bookDrag else { return }
+        let sign: CGFloat = drag.startsRight ? -1 : 1
+        let progress = sign * bookPan.translation(in: view).x / (view.bounds.width * 0.75)
+        switch bookPan.state {
+            case .began:
+                beginLeaf()
+                bookTurner.follow(progress)
+            case .changed:
+                bookTurner.follow(progress)
+            case .ended:
+                let speed = sign * bookPan.velocity(in: view).x
+                dropLeaf(turned: speed > 350 || (progress > 0.4 && speed > -150))
+            case .cancelled, .failed:
+                dropLeaf(turned: false)
+            default:
+                break
+        }
+    }
+
+    private func beginLeaf() {
+        guard let drag = bookDrag else { return }
+        pageViewController(pageViewController, willTransitionTo: [drag.target])
+        _ = bookTurner.prepare(over: pageViewController.view, startsRight: drag.startsRight) { setWithoutAnimation(drag.target) }
+    }
+
+    private func dropLeaf(turned: Bool) {
+        guard let drag = bookDrag else { return }
+        bookDrag = nil
+        endLeaf(from: drag.origin, turned: turned)
+    }
+
+    var currentSpread: UIViewController? { pageViewController.viewControllers?.first }
+
+    /// Pour les essais : le même chemin que le doigt.
+    func dragLeaf(startsRight: Bool) -> Bool {
+        guard !isTransitioning, let (target, origin) = neighbor(startsRight: startsRight), turnsLeaf(from: origin, to: target) else { return false }
+        bookDrag = (target, origin, startsRight)
+        beginLeaf()
+        return true
+    }
+
+    func releaseLeaf(turned: Bool) { dropLeaf(turned: turned) }
 }
 
 // MARK: - Page Controller Delegate

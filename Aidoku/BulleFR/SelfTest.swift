@@ -936,6 +936,59 @@ enum SelfTest {
         _ = await wait(8) { reader.chapter == first }
         await pause(1.5)
         result["enchaine-retour"] = reader.chapter == first
+        // deux pages côte à côte : une seule feuille se tourne
+        let layout = defaults.string(forKey: "Reader.pagedPageLayout")
+        set([C.chainKey: false])
+        await pause(1)
+        paged.loadNextChapter()
+        _ = await wait(8) { reader.chapter == second && paged.displayPageCount == 4 }
+        await pause(1)
+        defaults.set("double", forKey: "Reader.pagedPageLayout")
+        NotificationCenter.default.post(name: .init("Reader.pagedPageLayout"), object: nil)
+        await pause(1)
+        if let start = (1...max(paged.displayPageCount, 1)).first(where: { page in
+            paged.move(toPage: page, animated: false)
+            return paged.currentSpread is ReaderDoublePageViewController
+        }) {
+            result["livre-depart"] = start
+            await pause(1.5)
+            photo("db-livre")
+            let origin = paged.currentSpread
+            var steps: [Bool] = []
+            steps.append(paged.dragLeaf(startsRight: false))
+            for (index, progress) in [0.2, 0.5, 0.8].enumerated() {
+                paged.bookTurner.follow(progress)
+                await pause(0.3)
+                photo("db\(index + 1)-livre")
+            }
+            // relâchée trop tôt, la feuille revient
+            paged.releaseLeaf(turned: false)
+            await pause(1.2)
+            steps.append(paged.currentSpread === origin && paged.bookTurner.leaf == nil)
+            photo("db4-livre-revenu")
+            paged.moveLeft()
+            await pause(0.3)
+            steps.append(paged.bookTurner.leaf != nil)
+            await pause(1.5)
+            steps.append(paged.currentSpread !== origin && paged.bookTurner.leaf == nil)
+            photo("db5-livre-tourne")
+            // dans l'autre sens, l'autre feuille
+            steps.append(paged.dragLeaf(startsRight: true))
+            paged.bookTurner.follow(0.5)
+            await pause(0.3)
+            photo("db6-livre-arriere")
+            paged.releaseLeaf(turned: true)
+            await pause(1.2)
+            steps.append(paged.bookTurner.leaf == nil && paged.getIndex(of: paged.currentSpread ?? paged) == origin.flatMap { paged.getIndex(of: $0) })
+            result["livre-etapes"] = steps
+            result["livre"] = steps.count == 6 && !steps.contains(false)
+        }
+        defaults.set(layout, forKey: "Reader.pagedPageLayout")
+        NotificationCenter.default.post(name: .init("Reader.pagedPageLayout"), object: nil)
+        await pause(1)
+        paged.loadPreviousChapter()
+        _ = await wait(8) { reader.chapter == first }
+        await pause(1)
         set([C.curlKey: false, C.chainKey: false])
         await pause(1.5)
         photo("d8-retour")

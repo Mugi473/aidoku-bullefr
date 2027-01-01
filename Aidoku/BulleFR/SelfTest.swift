@@ -21,6 +21,18 @@ enum SelfTest {
         UserDefaults.standard.set(false, forKey: TranslationRelay.onKey)
         Task {
             await prepareLibrary()
+            if environment["AIDOKU_FR_PC"] != nil {
+                result["essai-pc"] = true
+                await openChapter()
+                _ = try? await TranslationEngine.shared.setting("pc-relier", ["v": environment["AIDOKU_FR_CODE"] ?? ""])
+                if let gemma = try? await TranslationEngine.shared.translators().list.first(where: { $0.id.hasPrefix("pc:") }) {
+                    _ = try? await TranslationEngine.shared.select(gemma.id)
+                }
+                TranslationCenter.shared.settingsDidChange()
+                await computerAlone { _ in true }
+                result["fini"] = true
+                return save()
+            }
             if environment["AIDOKU_FR_VITE"] != nil {
                 await quick()
                 result["fini"] = true

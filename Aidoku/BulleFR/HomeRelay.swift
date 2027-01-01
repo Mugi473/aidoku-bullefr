@@ -28,6 +28,7 @@ actor HomeRelay {
 
     /// PC éteint ou hors de portée : inutile de le chercher à chaque fois.
     private var pausedUntil = Date.distantPast
+    private var failures = 0
     /// Dernier échange réussi.
     private(set) var lastContact: Date?
     /// Fichiers des autres appareils, tels que le PC les a donnés.
@@ -46,15 +47,21 @@ actor HomeRelay {
         do {
             let data = try await TranslationEngine.shared.request("api/pc/relais", query, body: body)
             lastContact = Date()
+            failures = 0
             return try JSONDecoder().decode(Answer.self, from: data)
         } catch {
-            pausedUntil = Date().addingTimeInterval(120)
+            // un raté isolé ne coûte que quelques secondes, un PC éteint n'est plus cherché que toutes les deux minutes
+            pausedUntil = Date().addingTimeInterval(min(120, 8 * pow(2, Double(failures))))
+            failures += 1
             throw error
         }
     }
 
     /// L'app revient à l'écran : le PC a pu être allumé entre-temps.
-    func wake() { pausedUntil = .distantPast }
+    func wake() {
+        pausedUntil = .distantPast
+        failures = 0
+    }
 
     /// Envoie ce qui a changé ici et prend ce qui a changé ailleurs. Vrai s'il y a du nouveau.
     func refresh() async -> Bool {

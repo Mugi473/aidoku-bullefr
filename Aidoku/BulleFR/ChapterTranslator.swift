@@ -347,10 +347,12 @@ extension ChapterTranslator {
         guard let current = self.item(item.id), current.total > 0 else { return }
         let left = items.filter { $0.phase == .waiting && !$0.isAutomatic }.count
         let all = Double(delivered.count + 1 + left)
+        // les pages comptent pour neuf dixièmes, la relecture et le résumé pour le reste
+        let arePagesDone = current.done >= current.total
         BackgroundTranslation.update(
-            done: (Double(delivered.count) + current.progress) / all,
-            step: 1 / Double(current.total) / all,
-            title: "\(item.manga.title), \(current.done)/\(current.total)" + (left > 0 ? " · encore \(left) après" : "")
+            done: (Double(delivered.count) + current.progress * 0.9) / all,
+            step: (arePagesDone ? 0.1 : 0.9 / Double(current.total)) / all,
+            title: "\(item.manga.title), " + (current.step ?? "\(current.done)/\(current.total)") + (left > 0 ? " · encore \(left) après" : "")
         )
     }
 
@@ -362,6 +364,7 @@ extension ChapterTranslator {
         let summarizes = QualityMode.remembersAway && StoryMemory.shared.entry(item.manga, item.chapter) == nil
         guard reviews || summarizes, QualityMode.allows(model) else { return }
         update(id) { $0.step = reviews ? "Relecture…" : "Résumé…" }
+        reportProgress(item)
         defer { update(id) { $0.step = nil } }
         do {
             let fixes = try await finish(item.manga, item.chapter, jobs, results, model: model, reviews: reviews, summarizes: summarizes)

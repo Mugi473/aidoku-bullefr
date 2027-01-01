@@ -28,7 +28,9 @@ enum BackgroundTranslation {
     /// Pages finies pendant que l'app était en arrière-plan.
     private static var pages = 0
     private static var leftAt: Date?
-    private static var last: (done: Double, step: Double, title: String, date: Date) = (0, 0, "", Date())
+    private static var last: (done: Double, step: Double, title: String, date: Date) = (0, 0.01, "", Date())
+    /// Avancement montré à iOS, de 0 à 1.
+    private static var shown = 0.0
     private static var ticker: Task<Void, Never>?
     private static var isWatching = false
 
@@ -79,7 +81,7 @@ enum BackgroundTranslation {
             task.expirationHandler = {
                 Task { @MainActor in
                     guard self.task === task else { return }
-                    report("arrêté par iOS")
+                    report("arrêté par iOS" + context)
                     self.task = nil
                 }
                 task.setTaskCompleted(success: false)
@@ -100,26 +102,42 @@ enum BackgroundTranslation {
         showProgress(withTitle: true)
     }
 
-    /// Un groupe de pages peut demander une minute à une IA lourde. iOS arrête une tâche qui a l'air bloquée :
-    /// entre deux pages, l'avancement monte doucement vers la suivante, sans jamais l'atteindre.
+    /// iOS arrête une tâche sans avancée depuis une trentaine de secondes. Or une IA lourde peut garder un groupe de pages,
+    /// une relecture ou un résumé plus longtemps : entre deux étapes, l'avancement monte doucement vers la suivante, sans l'atteindre ni
+    /// jamais reculer. Après quatre minutes sans rien de fini, il s'arrête : la tâche est vraiment bloquée.
     private static func showProgress(withTitle: Bool = false) {
         #if !targetEnvironment(simulator)
         guard #available(iOS 26.0, *), let task = task as? BGContinuedProcessingTask else { return }
-        let part = 0.9 * (1 - exp(last.date.timeIntervalSinceNow / 45))
-        task.progress.totalUnitCount = 100_000
-        task.progress.completedUnitCount = Int64(min(max(last.done + last.step * part, 0), 1) * 100_000)
+        let goal = min(last.done + last.step * 0.95, 0.999)
+        if shown < last.done { shown = min(last.done, 0.999) }
+        if last.date.timeIntervalSinceNow > -240, shown < goal { shown += (goal - shown) * 0.03 }
+        task.progress.totalUnitCount = 10_000_000
+        task.progress.completedUnitCount = max(task.progress.completedUnitCount, Int64(shown * 10_000_000))
         if withTitle { task.updateTitle("Traduction en cours", subtitle: last.title) }
         #endif
     }
 
     private static func keepMoving() {
         ticker?.cancel()
+        shown = 0
+        last.date = Date()
         ticker = Task {
             while !Task.isCancelled, task != nil {
                 showProgress()
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
+    }
+
+    /// Ce qui aide à comprendre un arrêt : iOS n'en donne pas la raison.
+    private static var context: String {
+        let still = Int(-last.date.timeIntervalSinceNow)
+        let heat = switch ProcessInfo.processInfo.thermalState {
+            case .serious, .critical: ", appareil très chaud"
+            case .fair: ", appareil tiède"
+            default: ""
+        }
+        return " (rien de fini depuis \(still) s\(heat))"
     }
 
     /// Prévenu des allers et retours de l'app, une fois pour toutes.

@@ -91,6 +91,11 @@ final class TranslationCenter {
     /// `queue` attend la lecture, `pages` attend le texte.
     private var queue: [Job] = []
     private var pages: [ReadPage] = []
+    /// Loin de l'écran, iOS arrête une app qui occupe trop le processeur : mieux vaut aller moins vite et finir.
+    private var readersAllowed: Int {
+        guard UIApplication.shared.applicationState == .background else { return Self.maxReaders }
+        return min(UIDevice.current.userInterfaceIdiom == .pad ? 2 : 1, Self.maxReaders)
+    }
     private var readers = 0
     /// Deux pages sont lues en même temps : pendant que la puce cherche les bulles de l'une, l'autre se prépare.
     private static let maxReaders = 2
@@ -472,7 +477,7 @@ final class TranslationCenter {
 
     private func start() {
         guard blockingError == nil else { return }
-        while readers < min(Self.maxReaders, queue.count), canRead {
+        while readers < min(readersAllowed, queue.count), canRead {
             TranslationEngine.shared.keepAlive()
             readers += 1
             Task {

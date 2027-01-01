@@ -17,6 +17,8 @@ final class ChapterTranslator: ObservableObject {
     enum Phase: Equatable {
         case waiting
         case running
+        /// Confié au PC, qui finit seul.
+        case away
         case failed(String)
     }
 
@@ -34,6 +36,8 @@ final class ChapterTranslator: ObservableObject {
         var exports = false
         /// Traducteur choisi pour ce chapitre. Rien : celui des réglages.
         var model: String?
+        /// Le PC n'a pas pu tout faire : l'app finit elle-même.
+        var staysHere = false
 
         var id: String { ChapterTranslator.id(manga, chapter) }
         var progress: Double { total == 0 ? 0 : Double(done) / Double(total) }
@@ -77,6 +81,21 @@ final class ChapterTranslator: ObservableObject {
 
     var isRunning: Bool { worker != nil }
 
+    /// Le PC travaille seul : l'écran peut s'éteindre.
+    var needsScreen: Bool { isRunning && items.contains { $0.phase == .waiting || $0.phase == .running } }
+
+    /// Chapitres confiés au PC avant que l'app soit fermée.
+    func resume() {
+        for entry in PCQueue.shared.entries where item(entry.chapterID) == nil {
+            var item = Item(manga: entry.manga, chapter: entry.chapter, exports: entry.exports, model: entry.asked)
+            item.total = entry.total
+            item.done = entry.pages.values.filter { $0.file != nil }.count
+            if entry.isSent { item.phase = .away }
+            items.append(item)
+        }
+        start()
+    }
+
     /// Travail demandé par toi et pas encore fini, pour la tâche d'iOS.
     var requestedTitle: String? {
         let list = items.filter { item in
@@ -86,6 +105,9 @@ final class ChapterTranslator: ObservableObject {
         guard isRunning, let first = list.first else { return nil }
         return list.count == 1 ? first.manga.title : "\(list.count) chapitres"
     }
+
+    /// Essai automatique : comme si l'app avait été fermée, sans rien dire au PC.
+    func forgetItems() { items = [] }
 
     func item(_ id: String) -> Item? { items.first { $0.id == id } }
 
@@ -97,6 +119,7 @@ final class ChapterTranslator: ObservableObject {
             if let index = items.firstIndex(where: { $0.id == id }) {
                 if case .failed = items[index].phase { items[index].phase = .waiting }
                 items[index].exports = items[index].exports || exports
+                if exports { PCQueue.shared.setExports(id) }
                 items[index].isAutomatic = false
                 if items[index].phase == .waiting { items[index].model = model }
             } else {
@@ -148,10 +171,13 @@ final class ChapterTranslator: ObservableObject {
         guard let item = item(id) else { return }
         items.removeAll { $0.id == id }
         if item.phase == .running { TranslationCenter.shared.cancelAhead() }
+        Task { await PCQueue.shared.drop(id) }
     }
 
     func removeAll() {
+        let ids = PCQueue.shared.entries.map(\.chapterID)
         items = []
+        Task { for id in ids { await PCQueue.shared.drop(id) } }
         TranslationCenter.shared.cancelAhead()
     }
 
@@ -207,18 +233,28 @@ final class ChapterTranslator: ObservableObject {
     }
 
     private func start() {
-        guard worker == nil, items.contains(where: { $0.phase == .waiting }) else { return }
-        // un écran qui s'éteint mettrait l'app en pause
-        UIApplication.shared.isIdleTimerDisabled = true
+        guard worker == nil, items.contains(where: { $0.phase == .waiting || $0.phase == .away }) else { return }
         delivered = []
         notice = nil
         worker = Task {
-            while let item = items.first(where: { $0.phase == .waiting }) {
-                await translate(item)
-                if !item.isAutomatic, finished[item.id] != nil, self.item(item.id) == nil {
-                    delivered.append((item.manga.title, item.chapter.formattedTitle()))
+            var silences = 0
+            while true {
+                if let item = items.first(where: { $0.phase == .waiting }) {
+                    // un écran qui s'éteint mettrait l'app en pause
+                    UIApplication.shared.isIdleTimerDisabled = true
+                    await translate(item)
+                    if !item.isAutomatic, finished[item.id] != nil, self.item(item.id) == nil {
+                        delivered.append((item.manga.title, item.chapter.formattedTitle()))
+                    }
+                    dropAutomatic(item.id)
+                    continue
                 }
-                dropAutomatic(item.id)
+                guard items.contains(where: { $0.phase == .away }) else { break }
+                ReaderComfort.updateScreen()
+                // le PC continue de son côté : l'app regardera de nouveau à sa prochaine ouverture
+                silences = await followPC() ? 0 : silences + 1
+                if silences > 4 { break }
+                try? await Task.sleep(nanoseconds: silences == 0 ? 1_500_000_000 : 8_000_000_000)
             }
             worker = nil
             ReaderComfort.updateScreen()
@@ -226,6 +262,134 @@ final class ChapterTranslator: ObservableObject {
             BackgroundTranslation.end()
             shareExports()
             if ReaderTranslationController.active == nil { TranslationCenter.shared.endSession() }
+        }
+    }
+
+    /// Confie le chapitre au PC quand il sait le finir seul. Faux : l'app le fait elle-même.
+    private func entrust(_ item: Item, _ jobs: [TranslationCenter.Job]) async -> Bool {
+        let model = TranslationCenter.shared.aheadModel(item.model)
+        guard !item.isAutomatic, !item.staysHere, model.hasPrefix("pc:"), await PCQueue.shared.isReady() else { return false }
+        update(item.id) { $0.step = "Envoi au PC…" }
+        do {
+            let result = try await PCQueue.shared.send(
+                item.manga, item.chapter, asked: item.model, model: model, exports: item.exports, jobs: jobs,
+                isWanted: { self.item(item.id) != nil },
+                progress: { sent in
+                    self.update(item.id) { $0.step = "Envoi au PC, \(sent)/\(jobs.count)" }
+                    self.reportProgress(item)
+                }
+            )
+            update(item.id) { $0.step = nil }
+            switch result {
+                case .sent:
+                    update(item.id) { $0.phase = .away }
+                    return true
+                case .notNeeded: return false
+                case .stopped: return true
+            }
+        } catch {
+            LogManager.logger.error("Envoi au PC : \(error)")
+            update(item.id) { $0.step = nil }
+            PCQueue.shared.forgetStatus()
+            await PCQueue.shared.drop(item.id)
+            return false
+        }
+    }
+
+    /// Reprend ce que le PC a fini. Faux s'il ne répond pas.
+    private func followPC() async -> Bool {
+        let news: [PCQueue.News]
+        do {
+            news = try await PCQueue.shared.collect { BackgroundTranslation.pageDone() }
+        } catch {
+            for item in items where item.phase == .away { update(item.id) { $0.step = "Le PC continue. Les pages arriveront dès qu'il sera joignable." } }
+            return false
+        }
+        for state in news {
+            let id = state.entry.chapterID
+            guard let item = item(id), item.phase == .away else { continue }
+            let text = state.step?.isEmpty == false ? state.step! : "\(state.done) sur \(state.entry.total)"
+            update(id) {
+                $0.done = state.done
+                $0.total = state.entry.total
+                $0.step = "Sur ton PC, \(text)"
+            }
+            if state.isMissing {
+                await PCQueue.shared.drop(id)
+                update(id) {
+                    $0.step = nil
+                    $0.phase = .failed("Le PC n'a plus ce chapitre.")
+                }
+            } else if state.hasFailures {
+                // les pages déjà faites sont gardées : l'app ne reprend que les autres
+                await PCQueue.shared.drop(id)
+                update(id) {
+                    $0.step = nil
+                    $0.staysHere = true
+                    $0.phase = .waiting
+                }
+            } else if state.isFinished {
+                await complete(item, state)
+            }
+        }
+        reportAway()
+        return true
+    }
+
+    private func complete(_ item: Item, _ state: PCQueue.News) async {
+        let id = item.id, entry = state.entry
+        finished[id] = Set(entry.pages.values.compactMap(\.file))
+        checked.insert(id)
+        save()
+        if let notice = state.notice, !notice.isEmpty { self.notice = notice }
+        // relecture par un autre traducteur que le PC, ou CBZ : il faut les pages d'origine
+        let needsPolish = !entry.reviews && !entry.summarizes && state.notice?.isEmpty ?? true
+        if needsPolish || item.exports {
+            let store = ReaderTemporaryPageStore()
+            defer { Task { await store.removeAll() } }
+            let jobs = await Self.jobs(item.manga, item.chapter, store: store)
+            var results: [Int: TranslationCenter.State] = [:]
+            for index in jobs.indices {
+                guard let file = entry.pages[jobs[index].index]?.file else { continue }
+                results[index] = await TranslationCenter.shared.store.isEmpty(named: file)
+                    ? .empty : .translated(await TranslationCenter.shared.store.url(named: file))
+            }
+            if needsPolish { await polish(item, jobs, results) }
+            guard self.item(id) != nil, await export(id, jobs, results) else { return await PCQueue.shared.drop(id) }
+        }
+        await PCQueue.shared.drop(id)
+        if self.item(id) != nil { delivered.append((item.manga.title, item.chapter.formattedTitle())) }
+        items.removeAll { $0.id == id }
+    }
+
+    private func reportAway() {
+        let list = items.filter { $0.phase == .away }
+        let all = Double(list.count + delivered.count)
+        guard let first = list.first, all > 0 else { return }
+        let done = Double(delivered.count) + list.reduce(0) { $0 + $1.progress * 0.95 }
+        BackgroundTranslation.update(
+            done: done / all, step: 0.9 / Double(max(1, first.total)) / all,
+            title: "\(first.manga.title), \(first.step ?? "sur ton PC")" + (list.count > 1 ? " · encore \(list.count - 1) après" : "")
+        )
+    }
+
+    /// Fabrique le CBZ demandé. Faux en cas d'échec.
+    private func export(_ id: String, _ jobs: [TranslationCenter.Job], _ results: [Int: TranslationCenter.State]) async -> Bool {
+        guard let item = item(id), item.exports else { return true }
+        do {
+            exported.append(try await ChapterExport.write(
+                series: item.manga.title,
+                chapter: item.chapter,
+                pages: jobs.indices.map { index in
+                    if case .translated(let url) = results[index] { return .translated(url) }
+                    return .original(jobs[index].load)
+                }
+            ))
+            return true
+        } catch {
+            LogManager.logger.error("Export CBZ : \(error)")
+            update(id) { $0.phase = .failed("Le CBZ n'a pas pu être créé. Vérifie la place libre.") }
+            return false
         }
     }
 
@@ -244,6 +408,7 @@ final class ChapterTranslator: ObservableObject {
             return update(id) { $0.phase = .failed("Aucune page trouvée. Vérifie la connexion ou télécharge le chapitre.") }
         }
         update(id) { $0.total = jobs.count }
+        if await entrust(item, jobs) { return }
 
         let center = TranslationCenter.shared
         var results: [Int: TranslationCenter.State] = [:]
@@ -316,21 +481,7 @@ final class ChapterTranslator: ObservableObject {
         checked.insert(id)
         save()
         if self.item(id)?.isAutomatic == false { await polish(item, jobs, results) }
-        if self.item(id)?.exports == true {
-            do {
-                exported.append(try await ChapterExport.write(
-                    series: item.manga.title,
-                    chapter: item.chapter,
-                    pages: jobs.indices.map { index in
-                        if case .translated(let url) = results[index] { return .translated(url) }
-                        return .original(jobs[index].load)
-                    }
-                ))
-            } catch {
-                LogManager.logger.error("Export CBZ : \(error)")
-                return update(id) { $0.phase = .failed("Le CBZ n'a pas pu être créé. Vérifie la place libre.") }
-            }
-        }
+        guard await export(id, jobs, results) else { return }
         items.removeAll { $0.id == id }
     }
 }
@@ -453,6 +604,11 @@ struct ChapterTranslationBadge: View {
                 switch item.phase {
                     case .waiting:
                         Image(systemName: "character.bubble").foregroundStyle(.tertiary)
+                    case .away:
+                        if item.total > 0 {
+                            Text("\(item.done)/\(item.total)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        Image(systemName: "desktopcomputer").foregroundStyle(.tint)
                     case .running:
                         if item.total > 0 {
                             Text("\(item.done)/\(item.total)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
@@ -495,7 +651,7 @@ struct ChapterTranslationButton: View {
 
     @ViewBuilder private func buttons(_ id: String) -> some View {
         let item = translator.item(id)
-        if let item, item.phase == .waiting || item.phase == .running {
+        if let item, item.phase == .waiting || item.phase == .running || item.phase == .away {
             Button { translator.remove(id) } label: {
                 Label("Arrêter la traduction", systemImage: "stop.circle")
             }
@@ -536,7 +692,7 @@ struct ChapterTranslationSection: View {
                         Text(item.chapter.formattedTitle()).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                         switch item.phase {
                             case .waiting: Text("En attente").font(.footnote).foregroundStyle(.secondary)
-                            case .running:
+                            case .running, .away:
                                 ProgressView(value: item.progress)
                                 Text(item.step ?? "\(item.done) sur \(item.total)").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                             case .failed(let message):
@@ -552,7 +708,9 @@ struct ChapterTranslationSection: View {
             } header: {
                 Text("Traduction à l'avance")
             } footer: {
-                Text(BackgroundTranslation.isOn
+                Text(translator.items.contains { $0.phase == .away }
+                    ? "Ton PC finit seul, même si tu fermes l'app : laisse Yomibulle ouvert sur le PC. Les pages arrivent ici dès que l'app est ouverte sur le même Wi-Fi."
+                    : BackgroundTranslation.isOn
                     ? "Tu peux quitter l'app : iOS affiche l'avancement. S'il arrête la tâche, la suite reprend à ton retour."
                     : "Garde l'app ouverte à l'écran : iOS met la traduction en pause dès que tu la quittes, et elle reprend à ton retour.")
             }

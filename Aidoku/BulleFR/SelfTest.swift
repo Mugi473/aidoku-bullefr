@@ -468,6 +468,8 @@ enum SelfTest {
         save()
         await separateTranslator(done)
         save()
+        await computerAlone()
+        save()
 
         // 5. PC coupé : le lecteur doit le dire, puis continuer hors ligne
         let flag = documents.appendingPathComponent("couper-le-pc")
@@ -715,6 +717,8 @@ enum SelfTest {
         UserDefaults.standard.set(computer, forKey: TranslationRelay.aheadKey)
         TranslationRelay.didChooseAhead(computer)
         center.settingsDidChange()
+        PCQueue.isOff = true
+        defer { PCQueue.isOff = false }
         translator.add(manga, [chapter])
         var isFromComputer = false
         let isReady = await wait(150) {
@@ -765,6 +769,83 @@ enum SelfTest {
         translator.forgetAll()
         center.settingsDidChange()
         _ = await wait(60) { done(0) }
+    }
+
+    /// 1.5 : le PC finit seul un chapitre, même si l'app est fermée entre-temps, puis il sert de relais.
+    private static func computerAlone() async {
+        let center = TranslationCenter.shared, translator = ChapterTranslator.shared, queue = PCQueue.shared
+        for (name, title) in [("pc-seul", "Essai"), ("pc-seul-webtoon", "Webtoon")] {
+            guard let (manga, chapter) = await find(title) else { continue }
+            let id = ChapterTranslator.id(manga, chapter), computer = TranslationEngine.shared.selected
+            await center.store.removeAll()
+            translator.forgetAll()
+            center.settingsDidChange()
+            queue.forgetStatus()
+            let isReady = await queue.isReady()
+            translator.add(manga, [chapter], model: computer)
+            var steps: [String] = []
+            let isAway = await wait(60) {
+                if let step = translator.item(id)?.step, steps.last != step { steps.append(step) }
+                return translator.item(id)?.phase == .away
+            }
+            // app fermée : plus rien ici, le PC continue
+            translator.forgetItems()
+            let isStopped = await wait(20) { !translator.isRunning }
+            let isKept = queue.entry(id) != nil
+            await pause(5)
+            translator.resume()
+            let isBack = translator.item(id)?.phase == .away
+            if name == "pc-seul" {
+                let host = UIApplication.shared.appDelegate?.topViewController
+                host?.present(form(List { ChapterTranslationSection() }), animated: false)
+                await pause(2)
+                photo("k1-pc-seul")
+                host?.dismiss(animated: false)
+            }
+            let isDone = await wait(240) {
+                if let step = translator.item(id)?.step, steps.last != step { steps.append(step) }
+                return translator.finished[id] != nil && translator.item(id) == nil
+            }
+            let isWhole = ChapterVersions.shared.files(manga.title, chapter.translationName, best: [computer]) != nil
+            let isClean = queue.entries.isEmpty
+            let hasStory = StoryMemory.shared.entry(manga, chapter) != nil && QualityMode.isReviewed(id)
+            result[name] = isReady && isAway && isStopped && isKept && isBack && isDone && isWhole && isClean && hasStory
+            result[name + "-detail"] = [isReady, isAway, isStopped, isKept, isBack, isDone, isWhole, isClean, hasStory]
+            result[name + "-etapes"] = steps + [translator.notice ?? "", translator.item(id).map { "\($0.phase)" } ?? ""]
+        }
+
+        // relais : un autre appareil a écrit sur le PC, et les pages d'ici y arrivent
+        guard let (manga, chapter) = await find("Webtoon") else { return }
+        let folder = documents.appendingPathComponent("Relais", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        await CloudSync.shared.choose(folder)
+        let path = await LocalFileDataManager.shared.fetchChapterArchivePath(mangaId: manga.key, chapterId: chapter.key) ?? ""
+        let record: [String: Any] = [
+            "source": "local", "manga": manga.key, "chapter": path.lastPathComponent(), "page": 2, "total": 6,
+            "date": Date().addingTimeInterval(60).timeIntervalSinceReferenceDate, "completed": false
+        ]
+        let other: [String: Any] = ["version": 1, "device": "maison", "name": "iPad", "records": [record]]
+        let body = (try? JSONSerialization.data(withJSONObject: other)) ?? Data()
+        _ = try? await TranslationEngine.shared.request("api/pc/relais", ["op": "ecrire", "d": "synchro", "n": "avance-maison.json"], body: body)
+        let sent = Date()
+        let isReceived = await wait(30) {
+            CoreDataManager.shared.getProgress(chapterId: .init(sourceKey: "local", mangaKey: manga.key, chapterKey: chapter.key)).progress == 2
+        }
+        result["relais-pc-secondes"] = Date().timeIntervalSince(sent)
+        func list(_ folder: String) async -> String {
+            (try? await TranslationEngine.shared.request("api/pc/relais", ["op": "liste", "d": folder])).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        }
+        await pause(6)
+        let isSent = await list("synchro").contains("avance-\(CloudSync.device).json")
+        await HomeRelay.shared.share("essai-sign-3-\(CloudSync.device)", image: Data([1, 2, 3]), bubbles: "{}")
+        let page = await HomeRelay.shared.page("essai-sign-3-\(CloudSync.device)")
+        result["relais-pc"] = isReceived && isSent && page?.image.count == 3
+        result["relais-pc-detail"] = [isReceived, isSent, page != nil]
+        await CloudSync.shared.forget()
+        try? FileManager.default.removeItem(at: folder)
+        await center.store.removeAll()
+        translator.forgetAll()
+        center.settingsDidChange()
     }
 
     /// Version 5 : mémoire de l'histoire, relecture, fiche en français, rappel et chapitres non lus.

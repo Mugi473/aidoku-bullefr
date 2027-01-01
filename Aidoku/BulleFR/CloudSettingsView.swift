@@ -16,6 +16,7 @@ struct CloudSettingsView: View {
     @AppStorage(CloudOptions.pagesKey) private var sharesPages = true
     @AppStorage(CloudOptions.libraryKey) private var sharesLibrary = true
     @AppStorage(CloudOptions.convertedKey) private var sendsConverted = true
+    @AppStorage(HomeRelay.onKey) private var usesComputer = true
     @State private var isChoosing = false
     @State private var confirmsUpload = false
     @State private var confirmsForget = false
@@ -76,6 +77,14 @@ struct CloudSettingsView: View {
                     }
                 } header: {
                     Text("Appareils reliés")
+                }
+                Section {
+                    Toggle("Passer par le PC à la maison", isOn: $usesComputer)
+                    if usesComputer {
+                        LabeledContent("PC", value: sync.relayDate.map { "échange " + $0.formatted(.relative(presentation: .named)) } ?? "Hors de portée")
+                    }
+                } footer: {
+                    Text("Sur le même Wi-Fi, avec Yomibulle ouvert sur le PC relié, l'avance, la bibliothèque et les pages traduites passent d'un appareil à l'autre en quelques secondes. Ailleurs, iCloud s'en charge.")
                 }
             }
             if CloudFolder.name != nil {

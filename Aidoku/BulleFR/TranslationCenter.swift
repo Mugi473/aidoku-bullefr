@@ -675,6 +675,27 @@ final class TranslationCenter {
         return (url, page.image == nil)
     }
 
+    /// Traducteur d'un chapitre demandé à l'avance.
+    func aheadModel(_ asked: String?) -> String {
+        asked ?? QualityMode.translator ?? TranslationRelay.ahead ?? relay ?? TranslationEngine.shared.selected
+    }
+
+    /// Page finie par le PC pendant que l'app faisait autre chose. Renvoie le nom du fichier gardé.
+    func receive(
+        _ image: Data?, _ bubbles: String?, hash: String, signature: String, model: String,
+        series: String, chapter: String, page: Int, total: Int
+    ) async throws -> String {
+        let url = try await store.save(image, bubbles: bubbles, hash, signature: signature)
+        ChapterVersions.shared.add(url.lastPathComponent, by: model, series: series, chapter: chapter, page: page, total: total, isAgain: false)
+        share(image, bubbles, hash, series: series, signature: signature, model: model)
+        for (id, value) in hashes where value == hash {
+            guard case .translated(url) = states[id] else { continue }
+            revisions[id, default: 0] += 1
+            set(.translated(url), for: id)
+        }
+        return url.lastPathComponent
+    }
+
     /// Met une page finie à disposition des autres appareils, sans ralentir la suite.
     private func share(_ image: Data?, _ bubbles: String?, _ hash: String, series: String, signature: String, model: String? = nil) {
         guard CloudOptions.sharesPages else { return }
@@ -819,6 +840,8 @@ actor TranslationStore {
             signatures.lazy.map { self.file(hash, $0) }.first { FileManager.default.fileExists(atPath: $0.path) }?.lastPathComponent
         }
     }
+
+    func url(named name: String) -> URL { folder.appendingPathComponent(name) }
 
     func bubbles(named name: String) -> String? { bubbles(beside: folder.appendingPathComponent(name)) }
 

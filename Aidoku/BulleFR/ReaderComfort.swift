@@ -78,7 +78,7 @@ enum ReaderComfort {
 
     /// À rappeler après toute tâche qui avait gardé l'écran allumé.
     @MainActor static func updateScreen() {
-        UIApplication.shared.isIdleTimerDisabled = (isReading && isOn(awakeKey)) || ChapterTranslator.shared.isRunning
+        UIApplication.shared.isIdleTimerDisabled = (isReading && isOn(awakeKey)) || ChapterTranslator.shared.needsScreen
     }
 
     // MARK: Double page

@@ -81,7 +81,7 @@ enum BackgroundTranslation {
             task.expirationHandler = {
                 Task { @MainActor in
                     guard self.task === task else { return }
-                    report("arrêté par iOS" + context)
+                    report((ChapterTranslator.shared.needsScreen ? "arrêté par iOS" : "arrêté par iOS, le PC continue seul") + context)
                     self.task = nil
                 }
                 task.setTaskCompleted(success: false)

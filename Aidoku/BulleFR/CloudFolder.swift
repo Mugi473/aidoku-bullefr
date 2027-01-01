@@ -222,7 +222,18 @@ actor CloudFolder {
             }
     }
 
-    func deviceFiles(_ kind: String) throws -> [Data] {
+    /// Ceux d'iCloud, et ceux que le PC de la maison a déjà passés.
+    func deviceFiles(_ kind: String) async throws -> [Data] {
+        let relayed = await HomeRelay.shared.files(kind)
+        do {
+            return try cloudFiles(kind) + relayed
+        } catch where !relayed.isEmpty {
+            LogManager.logger.info("iCloud absent, le PC prend le relais : \(error)")
+            return relayed
+        }
+    }
+
+    private func cloudFiles(_ kind: String) throws -> [Data] {
         let folder = try progressFolderURL()
         guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
         return try freshNames(in: folder)
@@ -237,6 +248,7 @@ actor CloudFolder {
     }
 
     func saveDeviceFile(_ kind: String, _ data: Data) throws {
+        Task { await HomeRelay.shared.save(kind, data) }
         let folder = try progressFolderURL()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent("\(kind)-\(CloudSync.device).json")
@@ -415,6 +427,8 @@ final class CloudSync: ObservableObject {
 
     @Published private(set) var devices: [Device] = []
     @Published private(set) var transfer: Transfer?
+    /// Dernier échange par le PC de la maison. Rien : il ne répond pas.
+    @Published private(set) var relayDate: Date?
     private var isDirty = false
     private var needsAgain = false
     private var asked: Date?
@@ -556,9 +570,16 @@ final class CloudSync: ObservableObject {
                 NSFileCoordinator.addFilePresenter(presenter)
             }
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard !Task.isCancelled else { return }
-                await checkArrivals()
+                if await HomeRelay.shared.refresh() {
+                    relayDate = await HomeRelay.shared.lastContact
+                    await sync()
+                } else {
+                    let date = await HomeRelay.shared.isReachable ? await HomeRelay.shared.lastContact : nil
+                    if (date == nil) != (relayDate == nil) { relayDate = date }
+                    await checkArrivals()
+                }
             }
         }
     }
@@ -603,6 +624,10 @@ final class CloudSync: ObservableObject {
         guard CloudFolder.isChosen else { return }
         startWatching()
         Task { await CloudFolder.pages.resumeSharing() }
+        Task {
+            await HomeRelay.shared.wake()
+            if await HomeRelay.shared.refresh() { await sync() }
+        }
         if let lastDate, lastDate.timeIntervalSinceNow > -20, status == .done { return }
         Task {
             await sync()

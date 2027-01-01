@@ -78,6 +78,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         privacyCover.hide()
         contentHideView.removeFromSuperview()
         CloudSync.shared.appDidOpen()
+        ChapterTranslator.shared.resume()
 
         Task {
             await YearInReviewManager.shared.generateIfAvailable()

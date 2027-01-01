@@ -140,6 +140,9 @@ window.lecteur = {
   // Change des répliques dans une page déjà traduite, sans rien redemander. o.textes : { numéro: français }
   async appliquer(o) { return lkTry(async () => { await this.pret(); await fontsOK; const q = JSON.parse(o.bulles), c = lkChap(o), p = { blob: await lkBlob(o), ch: c, i: o.i, engine: q.engine, bords: q.bords }, b = await createImageBitmap(p.blob); p.w = b.width; p.h = b.height; b.close();
     p.bubbles = await lkUnpack(q.bubbles); for (const k in o.textes) { const b = p.bubbles[k]; if (b) { b.fr = o.textes[k]; if (p.engine) remember(memKey(p.engine, c)(b.en), b.fr); } } return { ...await lkImage(p), bulles: await lkPack(p) }; }); },
+  // Chapitre confié au PC : tout ce que l'appareil sait de la série part avec lui, et l'histoire écrite là-bas revient
+  async contexte(o) { await this.pret(); const s = series[skey(o.serie)] || {}, h = lkHist(o.serie, o.chap); return { serie: { ...s, histoire: h ? { [h.chap]: { tout: h.tout, chapitre: h.chapitre } } : {} }, style: conf.style }; },
+  async retenir(o) { await this.pret(); const S = sget(o.serie), h = S.histoire ??= {}; h[o.chap] = { tout: o.tout, chapitre: o.chapitre }; const k = Object.keys(h).sort(coll.compare); while (k.length > 60) delete h[k.shift()]; saveSeries(); return true; },
   async histoire(o) { return lkTry(async () => { await this.pret(); return lkHist(o.serie, o.chap, true) || {}; }); },
   // Résumé de la série et titres de chapitres
   async textes(o) { return lkTry(async () => { await this.pret(); await reModels(); const m = o.modele ?? conf.model; if (lkIA(m)) return { l: (await lkAide({ serie: o.serie || '', model: m, kind: 'textes', textes: o.l })).textes };

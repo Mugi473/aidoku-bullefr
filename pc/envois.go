@@ -119,7 +119,7 @@ func envois(dev string) []envoi {
 			if e != nil {
 				continue
 			}
-			if time.Since(time.Unix(j.Date, 0)) > 14*24*time.Hour { // jamais repris : la place est rendue
+			if time.Since(time.UnixMilli(j.Date)) > 14*24*time.Hour { // jamais repris : la place est rendue
 				os.RemoveAll(envoiDir(d.Name(), x.Name()))
 				continue
 			}
@@ -149,7 +149,7 @@ func envoisServir(d *device, q envReq) (*envRes, error) {
 			old.Contexte = nil
 			return &envRes{Jobs: []envoi{*old}}, nil
 		}
-		j.Dev, j.Nom, j.Date, j.Pages, j.Fini, j.Erreur, j.Etape, j.Histoire = dev, d.Name, time.Now().Unix(), map[int]pageEnvoi{}, false, "", "", nil
+		j.Dev, j.Nom, j.Date, j.Pages, j.Fini, j.Erreur, j.Etape, j.Histoire = dev, d.Name, time.Now().UnixMilli(), map[int]pageEnvoi{}, false, "", "", nil
 		if e := envoiEcrire(j); e != nil {
 			return nil, errors.New("Le PC n'a plus de place.")
 		}

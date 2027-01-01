@@ -25,6 +25,7 @@ final class TranslationEngine: NSObject {
         .appendingPathComponent("BulleFR", isDirectory: true)
 
     private static var address: URL?
+    private static var starting: Task<URL?, Never>?
 
     private(set) var webView: WKWebView?
     private var loading: Task<WKWebView, Error>?
@@ -127,12 +128,21 @@ extension TranslationEngine {
         }
     }
 
+    func serverAddress() async -> URL? {
+        if let address = Self.address { return address }
+        // un seul démarrage, même si deux demandes arrivent ensemble
+        let task = Self.starting ?? Task.detached(priority: .userInitiated) { [folder = Self.folder] in Self.startServer(folder: folder) }
+        Self.starting = task
+        let address = await task.value
+        Self.starting = nil
+        if Self.address == nil { Self.address = address }
+        return Self.address
+    }
+
+    func bridge(_ script: String, _ options: [String: Any]) async throws -> Any? { try await call(script, ["o": options]) }
+
     private func load() async throws -> WKWebView {
-        if Self.address == nil {
-            let folder = Self.folder
-            Self.address = await Task.detached(priority: .userInitiated) { Self.startServer(folder: folder) }.value
-        }
-        guard let address = Self.address, address.host != nil else {
+        guard let address = await serverAddress(), address.host != nil else {
             throw TranslationError(kind: "moteur", message: "Le moteur de traduction n'a pas démarré.")
         }
         let configuration = WKWebViewConfiguration()

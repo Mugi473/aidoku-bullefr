@@ -1,0 +1,71 @@
+# Yomibulle : guide pour reprendre le code
+
+Lecteur de mangas, comics et webtoons dérivé d'Aidoku, qui traduit les bulles de l'anglais vers le français. Une seule app sur iPad, iPhone, PC Windows, puis Android. Interface, code et commits en français, ton simple, tutoiement dans l'app.
+
+Dépôt **public**, GPL 3 : jamais de clé, de mot de passe ni de donnée personnelle dedans. L'app est livrée vide : aucune source ni sauvegarde fournie.
+
+## Règles du produit
+
+- **Lecture = vitesse d'abord.** Hors lecture = qualité d'abord. Rien de ce qui est rapide aujourd'hui ne doit ralentir.
+- **Même interface et mêmes fonctions partout.** Les tailles s'adaptent à l'écran ; onglets, noms, icônes et place des réglages ne changent pas.
+- Un onglet pas encore prêt n'est pas affiché.
+- Aucune source pirate fournie, cherchée ou réparée. Pas de contournement de DRM.
+- L'app s'appelle « Yomibulle » partout, sans « PC ».
+- Numéros : gauche = très grosse version, milieu = nouvelles fonctions, droite = corrections. Le même sur toutes les plateformes.
+- À chaque version : regarder les nouveautés d'Aidoku (`git fetch https://github.com/Aidoku/Aidoku.git main`) et reprendre l'utile.
+
+## Où est quoi
+
+| Chemin | Rôle |
+| --- | --- |
+| `Aidoku/BulleFR/` | Tout le code iOS propre à Yomibulle. Chaque fichier dit son rôle en tête |
+| `Aidoku/` (reste) | Aidoku, modifié le moins possible |
+| `pc/` | Programme Windows (Go) et moteur commun (`pc/web`) |
+| `pc/web/app.mjs` | Moteur : réglages, traduction, rendu des bulles. Encore mêlé aux écrans hérités de BulleFR |
+| `pc/web/vision.worker.mjs` | Trouver les bulles et lire le texte |
+| `pc/web/ipad.mjs` | Fenêtre du PC à l'allure de l'iPad (1.5) |
+| `moteur/pont.mjs` | `window.lecteur` : l'API du moteur, ajoutée à la fin de `app.mjs` |
+| `pc/web/relais.mjs` | Page cachée : app.mjs + pont.mjs + file des chapitres reçus |
+| `moteur/preparer.sh` | Tire `moteur/bullefr` (ignoré par git) de `pc/` pour iOS |
+| `essais/` | Essai automatique dans les simulateurs |
+
+## Moteur
+
+Petit serveur Go local + page web. Sur iOS, le serveur est une bibliothèque C (`moteur/module`, `moteur/ios.sh`) et la page une WKWebView invisible. Sur PC, une fenêtre Chrome ou Edge (`--app`).
+
+Fonctions de `window.lecteur` : `lire` (image → bulles), `traduireLot` (plusieurs pages en une demande), `rendre` (image finie), `finir` (relecture et résumé), `appliquer` (changer des répliques), `signatures`, `contexte`, `retenir`, `reglage`.
+
+Une **signature** résume traducteur, style, lexique, personnages et mode rapide. Une page gardée porte `hash-signature.jpg` et son `.json` (bulles) ; changer un réglage change la signature, donc la page est refaite. Ne pas la modifier sans raison : toutes les pages déjà faites seraient perdues.
+
+En webtoon (`mode: 'w'`), une bulle peut être à cheval sur deux images : les images voisines sont nécessaires.
+
+## Liaison PC et appareils
+
+- `pc/link.go` : port 8318, AES-256-GCM, appareil relié par QR code. Demandes : `bonjour`, `traduire`, `aide`, `envoi`, `relais`. `bonjour` renvoie `sait` : ce que cette version du PC connaît. Toujours garder la compatibilité avec une app plus ancienne.
+- `pc/envois.go` : file des chapitres envoyés, sur disque, `envois/<appareil>/<chapitre>/`. Côté iOS : `PCQueue.swift`.
+- Relais de synchro : dossiers `relais/synchro` et `relais/pages`. Côté iOS : `HomeRelay.swift`.
+- `pc/nuit.go` : traductions de la nuit depuis le dossier iCloud.
+- Synchro : chaque appareil écrit ses fichiers (`avance-`, `bibliotheque-`, `marques-` + son identifiant) et lit ceux des autres, le plus récent gagne. Pages partagées : `hash-signature-rang-appareil`.
+- Données Windows : `%LOCALAPPDATA%\BulleFR`. Ce nom reste, sinon les données de l'utilisateur seraient perdues. Exports : `Documents\BulleFR`.
+
+## Fabriquer
+
+- PC : `cd pc && bash build.sh` (Go ; sous Windows, Git Bash), puis `cd installer && makensis -DVERSION=x.y.z -DOUT=<fichier> yomibulle.nsi`. `bash dist.sh` d'abord si Go se plaint de `dist`.
+- Icône et version du .exe : `app.rc` → `rsrc_windows_amd64.syso` (windres).
+- iPad et iPhone : flux GitHub « IPA iPad et iPhone » (`.github/workflows/ipa.yml`), il faut un Mac. Environ 65 min en complet. Résultat dans la branche `livraison`. L'IPA n'est pas signé.
+- Un fichier `essais/vite` ou `essais/pc` dans le dépôt raccourcit l'essai (version en cours, ou liaison PC seule).
+- Numéro iOS : `MARKETING_VERSION` du projet Xcode. `YomibulleVersion.aidoku` garde le numéro d'Aidoku, que les sources comparent.
+
+## Essayer
+
+- PC sans vrai Gemma : `essais/faux_ollama.py` (port 9913) et `BULLEFR_TEST_API=http://127.0.0.1:9913`. Aussi : `BULLEFR_TEST_TOKEN`, `BULLEFR_TEST_BROWSER`, `BULLEFR_TEST_LIB` (hors Windows).
+- Jouer l'appareil mobile sur un ordinateur : `BULLEFR_MOBILE=1`, `BULLEFR_DATA`, `BULLEFR_DOCS`, avec le programme de `moteur/bullefr` (pont compris).
+
+## Pièges connus
+
+- Swift 5, iOS 17 minimum, Xcode 27. Pas d'`await` dans `&&` ou `||`. Une expression `switch` ne peut pas être passée en argument.
+- iOS arrête une tâche en arrière-plan sans avancée pendant environ 30 s, ou si l'app chauffe. Ne pas chercher à contourner : c'est le PC qui finit seul.
+- iCloud : un fichier écrit n'est pas un fichier envoyé. Les pages partagées partent par petits lots, après les fichiers de synchro.
+- Juste après un changement de réglage, `TranslationEngine.known` est vide : le relire avant de décider si un traducteur est payant.
+- L'installateur garde la clé de registre et le dossier d'installation « BulleFR ».
+- Sur les machines de GitHub, Chrome rate parfois son premier lancement : ce n'est pas un défaut de l'app.

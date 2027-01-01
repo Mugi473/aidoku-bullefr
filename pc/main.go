@@ -141,6 +141,7 @@ func handler(token, host string) http.Handler {
 	localRoutes(mux, auth)
 	linkRoutes(mux, auth)
 	cbzRoutes(mux, auth)
+	envoisRoutes(mux, auth)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if p == "" {

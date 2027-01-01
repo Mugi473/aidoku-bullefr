@@ -28,7 +28,7 @@ let LP = null, lkN = 0; const LR = new Map();
 const lkLot = m => { return m === 'apple' ? { pages: 3, bulles: 40 } : surPuce(m) ? { pages: 1, bulles: 24 } : !m ? { pages: 1, bulles: 99 } : ['pc', 'local'].includes(models[m]?.provider) ? { pages: 6, bulles: 18 } : models[m]?.provider === 'gemini' ? { pages: 12, bulles: 90, pause: 5 } : { pages: MAXP[m] || 6, bulles: 45 }; };
 const lkChap = o => { const k = o.serie + '\u0001' + o.chap; let c = LK.get(k); if (!c) { LK.set(k, c = { serie: o.serie, chap: o.chap, mode: o.mode, notes: '', pages: [] }); if (LK.size > 4) LK.delete(LK.keys().next().value); } c.mode = o.mode; return c; };
 const lkPut = (c, p) => { c.pages = [...c.pages.filter(q => q.i !== p.i), p].sort((a, b) => a.i - b.i); };
-const lkBlob = async o => (await fetch('data:' + o.type + ';base64,' + o.b64)).blob();
+const lkBlob = async o => o.blob ?? (await fetch('data:' + o.type + ';base64,' + o.b64)).blob();
 const lkPack = async p => JSON.stringify({ engine: p.engine || '', h: p.h, bords: p.bords, bubbles: await Promise.all(p.bubbles.map(async b => ({ ...b, patch: await b64(b.patch) }))) });
 const lkUnpack = l => Promise.all(l.map(async b => ({ ...b, patch: await (await fetch(b.patch)).blob() })));
 const lkImage = async p => { if (p.w * p.h > 7e6) return lkSlices(p);  const cv = document.createElement('canvas'); await render(p, cv, true); const b = await new Promise(r => cv.toBlob(r, 'image/jpeg', .92)); cv.width = cv.height = 0; if (!b) throw Error('image trop grande'); return { b64: (await b64(b)).split(',')[1] }; };

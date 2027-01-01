@@ -29,7 +29,9 @@ import (
 const linkPort = 8318
 
 type linkReq struct {
-	Op   string   `json:"op"` // bonjour, traduire, aide
+	Op   string   `json:"op"` // bonjour, traduire, aide, envoi, relais
+	E    *envReq  `json:"e,omitempty"`
+	R    *relReq  `json:"r,omitempty"`
 	A    *aideReq `json:"a,omitempty"`
 	TS   int64    `json:"ts"`
 	Name string   `json:"name,omitempty"`
@@ -37,6 +39,9 @@ type linkReq struct {
 }
 type linkRes struct {
 	A      *aideRes `json:"a,omitempty"`
+	E      *envRes  `json:"e,omitempty"`
+	R      *relRes  `json:"r,omitempty"`
+	Sait   []string `json:"sait,omitempty"` // ce que cette version du PC sait faire
 	Name   string   `json:"name"`
 	Up     bool     `json:"up"`
 	Models []string `json:"models"`
@@ -133,11 +138,6 @@ func linkServe(w http.ResponseWriter, r *http.Request) {
 		no()
 		return
 	}
-	box, e := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if e != nil {
-		no()
-		return
-	}
 	id := r.Header.Get("X-Appareil")
 	links.Lock()
 	var d *device
@@ -154,6 +154,15 @@ func linkServe(w http.ResponseWriter, r *http.Request) {
 	}
 	links.Unlock()
 	if d == nil {
+		no()
+		return
+	}
+	limit := int64(2 * maxEnvoi) // les images, seulement d'un appareil déjà relié
+	if fresh {
+		limit = 1 << 20
+	}
+	box, e := io.ReadAll(io.LimitReader(r.Body, limit))
+	if e != nil {
 		no()
 		return
 	}
@@ -203,7 +212,29 @@ func linkServe(w http.ResponseWriter, r *http.Request) {
 		if !up && startOllama() {
 			up = localWait(r.Context(), 20*time.Second)
 		}
-		reply(linkRes{Up: up, Models: localModels(r.Context(), up)})
+		reply(linkRes{Up: up, Models: localModels(r.Context(), up), Sait: []string{"envois", "relais"}})
+	case "envoi":
+		if q.E == nil {
+			no()
+			return
+		}
+		x, e := envoisServir(d, *q.E)
+		if e != nil {
+			reply(linkRes{Kind: "local", Msg: e.Error()})
+			return
+		}
+		reply(linkRes{E: x})
+	case "relais":
+		if q.R == nil {
+			no()
+			return
+		}
+		x, e := relServir(*q.R)
+		if e != nil {
+			reply(linkRes{Kind: "local", Msg: e.Error()})
+			return
+		}
+		reply(linkRes{R: x})
 	case "traduire":
 		if q.Q == nil || len(q.Q.Bubbles) == 0 || models()[q.Q.Model].Provider != "local" {
 			reply(linkRes{Kind: "local", Msg: "Ce modèle n'est pas disponible sur le PC."})
@@ -251,6 +282,7 @@ type pcLink struct {
 	Port   int      `json:"port"`
 	Name   string   `json:"name"`
 	Models []string `json:"models"`
+	Sait   []string `json:"sait,omitempty"`
 }
 
 var pcMu sync.Mutex
@@ -317,7 +349,7 @@ func (p *pcLink) ask(ctx context.Context, host string, q linkReq) (*linkRes, err
 		return nil, e
 	}
 	defer res.Body.Close()
-	b, e = io.ReadAll(io.LimitReader(res.Body, 4<<20))
+	b, e = io.ReadAll(io.LimitReader(res.Body, 2*maxEnvoi))
 	if e != nil {
 		return nil, e
 	}
@@ -392,7 +424,7 @@ func (p *pcLink) hello(ctx context.Context, name string) (*linkRes, error) {
 	if r.Msg != "" {
 		return nil, errors.New(r.Msg)
 	}
-	p.Name = r.Name
+	p.Name, p.Sait = r.Name, r.Sait
 	if r.Up {
 		p.Models = r.Models
 	}
@@ -436,11 +468,12 @@ func linkRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc
 	}
 	if mobile {
 		show := func(w http.ResponseWriter, p *pcLink, up, ollama bool) {
-			n := ""
+			n, sait := "", []string{}
 			if p != nil {
 				n = p.Name
+				sait = append(sait, p.Sait...)
 			}
-			js(w, map[string]any{"linked": p != nil, "name": n, "up": up, "ollama": ollama})
+			js(w, map[string]any{"linked": p != nil, "name": n, "sait": sait, "up": up, "ollama": ollama})
 		}
 		mux.HandleFunc("GET /api/pc", auth(func(w http.ResponseWriter, r *http.Request) {
 			pcMu.Lock()

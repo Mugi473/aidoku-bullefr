@@ -730,6 +730,7 @@ enum SelfTest {
         let files = translator.finished[id]
         result["versions-chapitre"] = ChapterVersions.shared.list(manga.title, chapter.translationName).contains { $0.id == computer }
             && ChapterVersions.shared.files(manga.title, chapter.translationName, best: [computer]) != nil
+            && translator.isTranslated(manga, chapter)
         translator.forgetAll()
         for key in ["Yomibulle.traducteursAvancePasses", "Yomibulle.traducteursQualitePasses"] { UserDefaults.standard.removeObject(forKey: key) }
         UserDefaults.standard.set(TranslationRelay.sameAsReading, forKey: TranslationRelay.aheadKey)

@@ -6,6 +6,7 @@
 //
 
 import AidokuRunner
+import Combine
 import SwiftUI
 import UIKit
 
@@ -171,6 +172,11 @@ final class ChapterTranslator: ObservableObject {
         QualityMode.forgetReviews()
         ChapterVersions.shared.forgetAll()
         save()
+    }
+
+    /// Traduit à l'avance ou pendant la lecture, par n'importe quel traducteur.
+    func isTranslated(_ manga: AidokuRunner.Manga, _ chapter: AidokuRunner.Chapter) -> Bool {
+        finished[Self.id(manga, chapter)] != nil || !ChapterVersions.shared.list(manga.title, chapter.translationName).isEmpty
     }
 
     private func save() {
@@ -459,9 +465,21 @@ struct ChapterTranslationButton: View {
     let manga: AidokuRunner.Manga
     let chapter: AidokuRunner.Chapter
     private var translator: ChapterTranslator { .shared }
+    /// Change quand le chapitre commence, finit ou est oublié. Suivre chaque page ferait bouger le menu ouvert.
+    @State private var change = 0
 
     var body: some View {
         let id = ChapterTranslator.id(manga, chapter)
+        let _ = change
+        Group { buttons(id) }
+            .onReceive(
+                translator.$items.map { items in items.first { $0.id == id }?.phase }.removeDuplicates().dropFirst().map { _ in () }
+                    .merge(with: translator.$finished.map { $0[id] != nil }.removeDuplicates().dropFirst().map { _ in () })
+                    .receive(on: DispatchQueue.main)
+            ) { change += 1 }
+    }
+
+    @ViewBuilder private func buttons(_ id: String) -> some View {
         let item = translator.item(id)
         if let item, item.phase == .waiting || item.phase == .running {
             Button { translator.remove(id) } label: {
@@ -474,10 +492,10 @@ struct ChapterTranslationButton: View {
             Button { LaunchTranslationView.present([(manga, [chapter])], exports: true) } label: {
                 Label("Exporter en français (CBZ)", systemImage: "square.and.arrow.up")
             }
-            if translator.finished[id] != nil {
-                Button { ChapterReviewView.present(manga, chapter) } label: {
-                    Label("Relire la traduction", systemImage: "text.magnifyingglass")
-                }
+        }
+        if translator.isTranslated(manga, chapter) {
+            Button { ChapterReviewView.present(manga, chapter) } label: {
+                Label("Relire la traduction", systemImage: "text.magnifyingglass")
             }
         }
     }

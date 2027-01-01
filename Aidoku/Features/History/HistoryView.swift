@@ -64,6 +64,11 @@ struct HistoryView: View {
                 .scrollBackgroundHiddenPlease()
                 .scrollDismissesKeyboardImmediately()
                 .background(Color(uiColor: .systemBackground))
+                .refreshable {
+                    // l'avance lue sur un autre appareil d'abord, puis la liste relue
+                    await CloudSync.shared.refresh()
+                    NotificationCenter.default.post(name: .updateHistory, object: nil)
+                }
             }
         }
         .customSearchable(

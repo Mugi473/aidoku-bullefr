@@ -48,10 +48,16 @@ struct LaunchTranslationView: View {
     var exports = false
 
     @State private var model: String?
-    @State private var limit = Int.max
+    @State var choice = Int.max
+    /// Nombre précis, quand aucun choix tout fait ne convient.
+    @State private var number = ""
+    @FocusState private var isTyping: Bool
+    static let precise = -1
     @Environment(\.dismiss) private var dismiss
 
     private var count: Int { work.reduce(0) { $0 + min($1.chapters.count, limit) } }
+    private var limit: Int { choice == Self.precise ? Int(number.filter(\.isNumber)) ?? 0 : choice }
+    private var longest: Int { work.map(\.chapters.count).max() ?? 0 }
     private var limits: [Int] { [5, 10, 20].filter { limit in work.contains { $0.chapters.count > limit } } }
 
     static func present(_ work: Work, exports: Bool = false) {
@@ -68,10 +74,20 @@ struct LaunchTranslationView: View {
             Form {
                 Section {
                     LaunchModelPicker(model: $model)
-                    if !limits.isEmpty {
-                        Picker(work.count == 1 ? "Chapitres" : "Chapitres par série", selection: $limit) {
+                    if longest > 1 {
+                        Picker(work.count == 1 ? "Chapitres" : "Chapitres par série", selection: $choice) {
                             ForEach(limits, id: \.self) { Text("Les \($0) prochains").tag($0) }
+                            Text("Nombre précis…").tag(Self.precise)
                             Text("Tous").tag(Int.max)
+                        }
+                        if choice == Self.precise {
+                            LabeledContent("Combien, sur \(longest)") {
+                                TextField("Nombre", text: $number)
+                                    .keyboardType(.numberPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .focused($isTyping)
+                            }
+                            .onAppear { isTyping = true }
                         }
                     }
                 } header: {
@@ -81,15 +97,23 @@ struct LaunchTranslationView: View {
                 }
                 Section {
                     Button(action: start) {
-                        Text(count > 1 ? "Traduire \(count) chapitres" : exports ? "Créer le CBZ français" : "Traduire ce chapitre")
+                        Text(count == 0 ? "Choisis un nombre" : count > 1 ? "Traduire \(count) chapitres" : exports ? "Créer le CBZ français" : "Traduire ce chapitre")
                             .fontWeight(.semibold)
                             .frame(maxWidth: .infinity)
                     }
+                    .disabled(count == 0)
                 }
             }
             .navigationTitle(exports ? "Exporter en français" : "Traduire à l'avance")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                // le pavé numérique n'a pas de touche pour se fermer
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("OK") { isTyping = false }
+                }
+            }
         }
     }
 

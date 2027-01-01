@@ -770,7 +770,9 @@ enum SelfTest {
         photo("g1-relecture")
         host?.dismiss(animated: false)
         await pause(1)
-        LaunchTranslationView.present([(manga, Array(repeating: chapter, count: 12))])
+        host?.present(UIHostingController(rootView: LaunchTranslationView(
+            work: [(manga, Array(repeating: chapter, count: 12))], choice: LaunchTranslationView.precise
+        )), animated: false)
         await pause(2)
         photo("g1b-lancer")
         host?.dismiss(animated: false)

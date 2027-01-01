@@ -119,6 +119,7 @@ struct CloudSettingsView: View {
                 }
             }
         }
+        .refreshable { await sync.refresh() }
         .navigationTitle("Synchronisation iCloud")
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder]) { result in
@@ -165,6 +166,14 @@ extension CloudSync.Status {
 }
 
 extension CloudSync {
+    /// Page tirée vers le bas : synchronise, et attend la fin 20 secondes au plus. La synchro continue ensuite seule.
+    func refresh() async {
+        guard CloudFolder.isChosen else { return }
+        Task { await sync() }
+        let end = Date().addingTimeInterval(20)
+        repeat { try? await Task.sleep(nanoseconds: 300_000_000) } while status == .running && Date() < end && !Task.isCancelled
+    }
+
     /// Un appui sur le bouton : synchronise, ou ouvre les réglages s'il manque quelque chose.
     func tap() {
         let host = UIApplication.shared.appDelegate?.topViewController

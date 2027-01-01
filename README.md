@@ -1,55 +1,55 @@
 # Yomibulle
 
-Lecteur de mangas, comics et webtoons pour iPad et iPhone, qui traduit les bulles de l'anglais vers le français.
+Lecteur de mangas, comics et webtoons qui traduit les bulles de l'anglais vers le français, sur iPad, iPhone et PC Windows.
 
-Yomibulle est une version modifiée d'[Aidoku](https://github.com/Aidoku/Aidoku), pour un usage personnel. Projet non officiel, sans lien avec l'équipe d'Aidoku. Même licence : GPL-3.0. La présentation d'origine d'Aidoku suit.
+Projet personnel et non officiel, dérivé d'[Aidoku](https://github.com/Aidoku/Aidoku) de Skittyblock et de ses contributeurs. Il n'est ni fait ni soutenu par l'équipe d'Aidoku.
 
----
+L'app est livrée vide : aucune source, aucun manga, aucune clé.
 
-# Aidoku
+## Ce que fait l'app
 
-A free and open source manga reading application for iOS, iPadOS, and macOS.
+- **Traduction des bulles** sur la page, pendant la lecture ou à l'avance, avec une police de BD et la correction à la main.
+- **Traducteurs au choix** : hors ligne, IA d'Apple, Gemma sur l'appareil ou sur ton PC, DeepL, Gemini, ChatGPT, Claude.
+- **Mode qualité** quand on ne lit pas : mémoire de l'histoire, relecture du chapitre, lexique et personnages.
+- **Lecture** : double page, page qui se tourne, défilement, webtoon, filtres, barre au choix.
+- **Bibliothèque** : catégories, calendrier des sorties, suivi, téléchargements, import d'une sauvegarde Tachimanga.
+- **Synchronisation** entre appareils par un dossier iCloud Drive, ou par le PC à la maison.
 
-<p>
-	<img src="https://raw.githubusercontent.com/Aidoku/Website/refs/heads/main/static/images/library-noframe.png" width="25%" alt="Library">
-	<img src="https://raw.githubusercontent.com/Aidoku/Website/refs/heads/main/static/images/source-noframe.png" width="25%" alt="Source">
-	<img src="https://raw.githubusercontent.com/Aidoku/Website/refs/heads/main/static/images/reader-noframe.png" width="25%" alt="Reader">
-</p>
+## Yomibulle PC
 
-## Features
+Le PC relié à l'iPad ou à l'iPhone :
 
-- No ads
-- Local file reading (CBZ)
-- Built-in reading service providers (Komga, Kavita, Suwayomi)
-- WASM external source system
-- Downloads
-- Tracker integration (AniList, MyAnimeList, etc.)
-- OCR dictionary lookup
+- traduit avec Gemma, sur sa carte graphique ;
+- finit seul les chapitres demandés à l'avance, même quand l'app est fermée ;
+- passe l'avance de lecture, la bibliothèque et les pages traduites d'un appareil à l'autre ;
+- convertit et traduit aussi des fichiers CBZ, CBR, EPUB et PDF.
 
-## Installation
+## Installer
 
-For detailed installation instructions, check out [the website](https://aidoku.app).
+**iPad et iPhone.** Il n'y a pas d'app toute prête sur l'App Store. L'IPA se fabrique avec le flux « IPA iPad et iPhone » de l'onglet Actions, puis se signe avec son propre compte Apple, par exemple avec [Sideloadly](https://sideloadly.io) ou [AltStore](https://altstore.io). iOS 17 au minimum, iOS 26 pour continuer app fermée.
 
-### TestFlight
+**PC Windows.** L'installateur se fabrique depuis le dossier `pc`. Il demande Chrome ou Edge, et [Ollama](https://ollama.com) pour Gemma.
 
-To join the TestFlight, you will need to join the [Aidoku Discord](https://discord.gg/kh2PYT8V8d).
+```sh
+cd pc && bash build.sh
+cd installer && makensis -DVERSION=1.5.0 -DOUT=Yomibulle.exe yomibulle.nsi
+```
 
-### AltStore
+## Où est quoi
 
-We have an AltStore repo that contains the latest releases ipa. You can copy the [direct source URL](https://raw.githubusercontent.com/Aidoku/Aidoku/altstore/apps.json) and paste it into AltStore. Note that AltStore PAL is not supported.
+| Dossier | Contenu |
+| --- | --- |
+| `Aidoku/` | L'app iPad et iPhone. Le code propre à Yomibulle est dans `Aidoku/BulleFR/` |
+| `pc/` | Yomibulle PC, et le moteur de traduction commun à toutes les versions |
+| `moteur/` | Ce qui relie ce moteur à l'app iPad et iPhone |
+| `essais/` | Essais automatiques dans les simulateurs |
 
-### Manual Installation
+## Vie privée
 
-The latest ipa file will always be available from the [releases page](https://github.com/Aidoku/Aidoku/releases). Nightly ipas are also built on each commit, but it's not recommended to use these since they may have in-progress changes that could cause issues when updating later.
+Hors ligne ou avec Gemma, rien ne quitte tes appareils. Avec un service en ligne, seul le texte des bulles est envoyé, jamais les images. Les clés restent chiffrées sur l'appareil.
 
-## Contributing
+## Licence et remerciements
 
-Aidoku is still in a beta phase, and there are a lot of planned features and fixes. If you're interested in contributing, I'd first recommend checking with me on [Discord](https://discord.gg/kh2PYT8V8d) in the app development channel.
+Yomibulle est sous licence [GPL-3.0](LICENSE), comme Aidoku. Les traductions de l'interface d'Aidoku sont sous Apache-2.0.
 
-This repo (excluding translations) is licensed under [GPLv3](https://github.com/Aidoku/Aidoku/blob/main/LICENSE), but contributors must also sign the project [CLA](https://gist.github.com/Skittyblock/893952ff23f0df0e5cd02abbaddc2be9). Essentially, this just gives me (Skittyblock) the ability to distribute Aidoku via TestFlight/the App Store, but others must obtain an exception from me in order to do the same. Otherwise, GPLv3 applies and this code can be used freely as long as the modified source code is made available.
-
-### Translations
-
-Interested in translating Aidoku? We use [Weblate](https://hosted.weblate.org/engage/aidoku/) to crowdsource translations, so anyone can create an account and contribute!
-
-Translations are licensed separately from the app code, under [Apache 2.0](https://spdx.org/licenses/Apache-2.0.html).
+Merci à [Aidoku](https://github.com/Aidoku/Aidoku), et aux projets libres dont le moteur se sert : [comic-text-detector](https://github.com/dmMaze/comic-text-detector), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), [Bergamot](https://github.com/browsermt/bergamot-translator) et les modèles de Mozilla, [llama.cpp](https://github.com/ggml-org/llama.cpp).

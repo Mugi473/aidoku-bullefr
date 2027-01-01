@@ -191,7 +191,7 @@ actor BackupManager {
                 date: Date.now,
                 name: name.isEmpty ? nil : name,
                 automatic: options.automatic,
-                version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "Unknown"
+                version: YomibulleVersion.aidoku
             )
         }
     }

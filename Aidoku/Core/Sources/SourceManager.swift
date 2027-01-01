@@ -396,9 +396,8 @@ extension SourceManager {
 
     func installExternalSources(keys: Set<String>) async -> (AsyncStream<String>, Int)? {
         guard
-            !keys.isEmpty,
-            let appVersionString = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-                else {
+            !keys.isEmpty
+        else {
             return nil
         }
 
@@ -407,7 +406,7 @@ extension SourceManager {
 
         let (stream, continuation) = AsyncStream<String>.makeStream()
 
-        let appVersion = SemanticVersion(appVersionString)
+        let appVersion = SemanticVersion(YomibulleVersion.aidoku)
         var sourcesByKey: [String: ExternalSourceInfo] = [:]
 
         for state in sourceListStates.values {

@@ -570,7 +570,7 @@ extension LibraryViewController {
                     self.navigationController?.toolbar.alpha = 1
                     if #available(iOS 26.0, *) {
                         // hide tab bar on iOS 26 (it covers the toolbar)
-                        self.tabBarController?.isTabBarHidden = true
+                        (self.tabBarController as? TabBarController)?.setTabBarHidden(true)
                     }
                 }
             }
@@ -583,7 +583,7 @@ extension LibraryViewController {
                 self.navigationController?.toolbar.alpha = 0
                 if #available(iOS 26.0, *) {
                     // reshow tab bar on iOS 26
-                    self.tabBarController?.isTabBarHidden = false
+                    (self.tabBarController as? TabBarController)?.setTabBarHidden(false)
                 }
             } completion: { _ in
                 self.navigationController?.isToolbarHidden = true

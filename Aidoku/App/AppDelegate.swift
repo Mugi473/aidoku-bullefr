@@ -304,7 +304,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 extension AppDelegate {
     func performMigration() {
         var settingsVersion = AppSettings.flags.currentVersion.get()
-        let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        let currentVersion: String? = YomibulleVersion.aidoku
 
         if let oldSettingsVersion = UserDefaults.standard.string(forKey: "currentVersion") {
             settingsVersion = settingsVersion ?? oldSettingsVersion

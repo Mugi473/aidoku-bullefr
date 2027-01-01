@@ -9,17 +9,17 @@
 !include Sections.nsh
 
 !define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\BulleFR"
-Name "BulleFR"
+Name "Yomibulle"
 OutFile "${OUT}"
 RequestExecutionLevel user
 ManifestDPIAware true
 SetCompressor /SOLID lzma
-BrandingText "BulleFR ${VERSION}"
+BrandingText "Yomibulle ${VERSION}"
 InstallDir "$LOCALAPPDATA\Programs\BulleFR"
 InstallDirRegKey HKCU "Software\BulleFR" "Dossier"
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=1036 "ProductName" "BulleFR"
-VIAddVersionKey /LANG=1036 "FileDescription" "Installation de BulleFR"
+VIAddVersionKey /LANG=1036 "ProductName" "Yomibulle"
+VIAddVersionKey /LANG=1036 "FileDescription" "Installation de Yomibulle"
 VIAddVersionKey /LANG=1036 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1036 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1036 "LegalCopyright" "Usage personnel"
@@ -42,52 +42,57 @@ Var Texte
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SautSiMaj
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\BulleFR.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Ouvrir BulleFR"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Yomibulle.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Ouvrir Yomibulle"
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "French"
 
 ; Attend que le programme soit fermé avant de le remplacer
-!macro ATTENDRE_FERMETURE
-  ${If} ${FileExists} "$INSTDIR\BulleFR.exe"
-    essai:
+!macro ATTENDRE_FERMETURE NOM ETIQ
+  ${If} ${FileExists} "$INSTDIR\${NOM}.exe"
+    ${ETIQ}:
     ClearErrors
-    FileOpen $0 "$INSTDIR\BulleFR.exe" a
+    FileOpen $0 "$INSTDIR\${NOM}.exe" a
     ${If} ${Errors}
       IfSilent 0 +3
         SetErrorLevel 3
         Quit
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "BulleFR est encore ouvert.$\r$\n$\r$\nFerme toutes ses fenêtres, attends une quinzaine de secondes, puis clique sur Réessayer." IDRETRY essai
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NOM} est encore ouvert.$\r$\n$\r$\nFerme toutes ses fenêtres, attends une quinzaine de secondes, puis clique sur Réessayer." IDRETRY ${ETIQ}
       Quit
     ${EndIf}
     FileClose $0
   ${EndIf}
 !macroend
 
-Section "BulleFR" SecApp
+Section "Yomibulle" SecApp
   SectionIn RO
   SetOverwrite on
-  !insertmacro ATTENDRE_FERMETURE
+  !insertmacro ATTENDRE_FERMETURE "Yomibulle" essai
+  !insertmacro ATTENDRE_FERMETURE "BulleFR" essaiavant
   SetOutPath "$INSTDIR"
   ClearErrors
-  File "/oname=BulleFR.nouveau" "..\BulleFR.exe"
+  File "/oname=Yomibulle.nouveau" "..\Yomibulle.exe"
   ${If} ${Errors}
-    Delete "$INSTDIR\BulleFR.nouveau"
+    Delete "$INSTDIR\Yomibulle.nouveau"
     MessageBox MB_OK|MB_ICONSTOP "Impossible d'écrire dans ce dossier. La version précédente n'a pas été modifiée." /SD IDOK
     SetErrorLevel 2
     Abort
   ${EndIf}
+  Delete "$INSTDIR\Yomibulle.exe"
+  Rename "$INSTDIR\Yomibulle.nouveau" "$INSTDIR\Yomibulle.exe"
+  ; BulleFR devient Yomibulle : ses raccourcis partent, ses données restent à leur place
   Delete "$INSTDIR\BulleFR.exe"
-  Rename "$INSTDIR\BulleFR.nouveau" "$INSTDIR\BulleFR.exe"
+  Delete "$SMPROGRAMS\BulleFR.lnk"
+  Delete "$DESKTOP\BulleFR.lnk"
   WriteUninstaller "$INSTDIR\Desinstaller.exe"
-  CreateShortcut "$SMPROGRAMS\BulleFR.lnk" "$INSTDIR\BulleFR.exe"
+  CreateShortcut "$SMPROGRAMS\Yomibulle.lnk" "$INSTDIR\Yomibulle.exe"
   WriteRegStr HKCU "Software\BulleFR" "Dossier" "$INSTDIR"
-  WriteRegStr HKCU "${UNKEY}" "DisplayName" "BulleFR"
+  WriteRegStr HKCU "${UNKEY}" "DisplayName" "Yomibulle"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNKEY}" "Publisher" "BulleFR"
-  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\BulleFR.exe"
+  WriteRegStr HKCU "${UNKEY}" "Publisher" "Yomibulle"
+  WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\Yomibulle.exe"
   WriteRegStr HKCU "${UNKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNKEY}" "UninstallString" '"$INSTDIR\Desinstaller.exe"'
   WriteRegStr HKCU "${UNKEY}" "QuietUninstallString" '"$INSTDIR\Desinstaller.exe" /S'
@@ -98,35 +103,45 @@ Section "BulleFR" SecApp
 SectionEnd
 
 Section "Raccourci sur le bureau" SecBureau
-  CreateShortcut "$DESKTOP\BulleFR.lnk" "$INSTDIR\BulleFR.exe"
+  CreateShortcut "$DESKTOP\Yomibulle.lnk" "$INSTDIR\Yomibulle.exe"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecApp} "Le programme et son raccourci dans le menu Démarrer."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecBureau} "Ajoute une icône BulleFR sur le bureau."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecBureau} "Ajoute une icône Yomibulle sur le bureau."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function .onInit
-  StrCpy $Titre "Installer BulleFR ${VERSION}"
-  StrCpy $Texte "Cet assistant installe BulleFR, qui traduit tes mangas et comics en français.$\r$\n$\r$\nAucun droit administrateur n'est nécessaire.$\r$\n$\r$\nClique sur Suivant pour continuer."
+  StrCpy $Titre "Installer Yomibulle ${VERSION}"
+  StrCpy $Texte "Cet assistant installe Yomibulle, qui traduit tes mangas et comics en français.$\r$\n$\r$\nAucun droit administrateur n'est nécessaire.$\r$\n$\r$\nClique sur Suivant pour continuer."
   ReadRegStr $Ancienne HKCU "${UNKEY}" "DisplayVersion"
-  ${IfNot} ${FileExists} "$INSTDIR\BulleFR.exe"
+  ${If} ${FileExists} "$INSTDIR\BulleFR.exe"
+    StrCpy $Titre "BulleFR devient Yomibulle"
+    StrCpy $Texte "Yomibulle ${VERSION} remplace BulleFR $Ancienne sur ce PC.$\r$\n$\r$\nTes clés, tes chapitres sauvegardés, tes lexiques, tes sites, tes polices et tes appareils reliés sont repris.$\r$\n$\r$\nFerme BulleFR s'il est ouvert, puis clique sur Suivant."
+    ; les numéros de BulleFR (2.10…) ne se comparent pas à ceux de Yomibulle
+    StrCpy $Ancienne "BulleFR"
+    ${IfNot} ${FileExists} "$DESKTOP\BulleFR.lnk"
+      !insertmacro UnselectSection ${SecBureau}
+    ${EndIf}
+    Return
+  ${EndIf}
+  ${IfNot} ${FileExists} "$INSTDIR\Yomibulle.exe"
     StrCpy $Ancienne ""
   ${EndIf}
   ${If} $Ancienne != ""
-    StrCpy $Titre "Mettre à jour BulleFR"
-    StrCpy $Texte "Version installée : $Ancienne$\r$\nNouvelle version : ${VERSION}$\r$\n$\r$\nTes clés, tes chapitres sauvegardés, tes lexiques, tes sites et tes polices sont conservés.$\r$\n$\r$\nFerme BulleFR s'il est ouvert, puis clique sur Suivant."
+    StrCpy $Titre "Mettre à jour Yomibulle"
+    StrCpy $Texte "Version installée : $Ancienne$\r$\nNouvelle version : ${VERSION}$\r$\n$\r$\nTes clés, tes chapitres sauvegardés, tes lexiques, tes sites et tes polices sont conservés.$\r$\n$\r$\nFerme Yomibulle s'il est ouvert, puis clique sur Suivant."
     ${VersionCompare} "$Ancienne" "${VERSION}" $0
     ${If} $0 == 0
-      StrCpy $Titre "Réinstaller BulleFR"
-      StrCpy $Texte "La version ${VERSION} est déjà installée. Tu peux la réinstaller si elle a un problème.$\r$\n$\r$\nTes clés, tes chapitres sauvegardés, tes lexiques, tes sites et tes polices sont conservés.$\r$\n$\r$\nFerme BulleFR s'il est ouvert, puis clique sur Suivant."
+      StrCpy $Titre "Réinstaller Yomibulle"
+      StrCpy $Texte "La version ${VERSION} est déjà installée. Tu peux la réinstaller si elle a un problème.$\r$\n$\r$\nTes clés, tes chapitres sauvegardés, tes lexiques, tes sites et tes polices sont conservés.$\r$\n$\r$\nFerme Yomibulle s'il est ouvert, puis clique sur Suivant."
     ${EndIf}
     ${If} $0 == 1
-      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "BulleFR $Ancienne est installé, et cet installateur contient la version ${VERSION}, plus ancienne.$\r$\n$\r$\nRevenir à la version ${VERSION} ?" /SD IDNO IDYES +2
+      MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Yomibulle $Ancienne est installé, et cet installateur contient la version ${VERSION}, plus ancienne.$\r$\n$\r$\nRevenir à la version ${VERSION} ?" /SD IDNO IDYES +2
       Quit
     ${EndIf}
     ; mise à jour : on respecte le choix fait pour le bureau
-    ${IfNot} ${FileExists} "$DESKTOP\BulleFR.lnk"
+    ${IfNot} ${FileExists} "$DESKTOP\Yomibulle.lnk"
       !insertmacro UnselectSection ${SecBureau}
     ${EndIf}
   ${EndIf}
@@ -139,19 +154,19 @@ Function SautSiMaj
 FunctionEnd
 
 Function un.onInit
-  !insertmacro ATTENDRE_FERMETURE
+  !insertmacro ATTENDRE_FERMETURE "Yomibulle" essai
 FunctionEnd
 
 Section "Uninstall"
   StrCpy $Garde 1
   MessageBox MB_YESNO|MB_ICONQUESTION "Garder tes données (clés, chapitres sauvegardés, lexiques, sites, polices) pour une prochaine installation ?$\r$\n$\r$\nTes exports dans Documents\BulleFR sont gardés dans tous les cas." /SD IDYES IDYES +2
   StrCpy $Garde 0
-  Delete "$INSTDIR\BulleFR.exe"
-  Delete "$INSTDIR\BulleFR.nouveau"
+  Delete "$INSTDIR\Yomibulle.exe"
+  Delete "$INSTDIR\Yomibulle.nouveau"
   Delete "$INSTDIR\Desinstaller.exe"
   RMDir "$INSTDIR"
-  Delete "$SMPROGRAMS\BulleFR.lnk"
-  Delete "$DESKTOP\BulleFR.lnk"
+  Delete "$SMPROGRAMS\Yomibulle.lnk"
+  Delete "$DESKTOP\Yomibulle.lnk"
   DeleteRegKey HKCU "${UNKEY}"
   DeleteRegKey HKCU "Software\BulleFR"
   ${If} $Garde == 0

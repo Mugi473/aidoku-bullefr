@@ -39,4 +39,15 @@ class NavigationController: UINavigationController {
             .default
         }
     }
+
+    override var isToolbarHidden: Bool {
+        didSet {
+            (tabBarController as? TabBarController)?.updateLibraryRefreshAccessoryPosition()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        (tabBarController as? TabBarController)?.updateLibraryRefreshAccessoryPosition()
+    }
 }

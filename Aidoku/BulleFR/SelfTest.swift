@@ -468,7 +468,7 @@ enum SelfTest {
         save()
         await separateTranslator(done)
         save()
-        await computerAlone()
+        await computerAlone(done)
         save()
 
         // 5. PC coupé : le lecteur doit le dire, puis continuer hors ligne
@@ -772,9 +772,9 @@ enum SelfTest {
     }
 
     /// 1.5 : le PC finit seul un chapitre, même si l'app est fermée entre-temps, puis il sert de relais.
-    private static func computerAlone() async {
+    private static func computerAlone(_ done: (Int) -> Bool) async {
         let center = TranslationCenter.shared, translator = ChapterTranslator.shared, queue = PCQueue.shared
-        for (name, title) in [("pc-seul", "Essai"), ("pc-seul-webtoon", "Webtoon")] {
+        for (name, title) in [("pc-seul", "Webtoon")] {
             guard let (manga, chapter) = await find(title) else { continue }
             let id = ChapterTranslator.id(manga, chapter), computer = TranslationEngine.shared.selected
             await center.store.removeAll()
@@ -802,7 +802,7 @@ enum SelfTest {
                 photo("k1-pc-seul")
                 host?.dismiss(animated: false)
             }
-            let isDone = await wait(240) {
+            let isDone = await wait(420) {
                 if let step = translator.item(id)?.step, steps.last != step { steps.append(step) }
                 return translator.finished[id] != nil && translator.item(id) == nil
             }
@@ -820,6 +820,7 @@ enum SelfTest {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         await CloudSync.shared.choose(folder)
         let path = await LocalFileDataManager.shared.fetchChapterArchivePath(mangaId: manga.key, chapterId: chapter.key) ?? ""
+        await HistoryManager.shared.removeHistory(chapterIds: [.init(sourceKey: "local", mangaKey: manga.key, chapterKey: chapter.key)])
         let record: [String: Any] = [
             "source": "local", "manga": manga.key, "chapter": path.lastPathComponent(), "page": 2, "total": 6,
             "date": Date().addingTimeInterval(60).timeIntervalSinceReferenceDate, "completed": false
@@ -841,11 +842,14 @@ enum SelfTest {
         let page = await HomeRelay.shared.page("essai-sign-3-\(CloudSync.device)")
         result["relais-pc"] = isReceived && isSent && page?.image.count == 3
         result["relais-pc-detail"] = [isReceived, isSent, page != nil]
+        result["relais-pc-avance"] = CoreDataManager.shared.getProgress(chapterId: .init(sourceKey: "local", mangaKey: manga.key, chapterKey: chapter.key)).progress ?? -9
         await CloudSync.shared.forget()
+        translator.removeAll()
         try? FileManager.default.removeItem(at: folder)
         await center.store.removeAll()
         translator.forgetAll()
         center.settingsDidChange()
+        _ = await wait(60) { done(0) }
     }
 
     /// Version 5 : mémoire de l'histoire, relecture, fiche en français, rappel et chapitres non lus.

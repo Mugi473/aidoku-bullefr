@@ -38,6 +38,8 @@ enum SelfTest {
                 result["fini"] = true
                 return save()
             }
+            await chapterOrder()
+            save()
             await webtoon()
             save()
             await openChapter()
@@ -224,6 +226,39 @@ enum SelfTest {
         if let url = URL(string: "aidoku://local/\(path)\(chapter == nil ? "" : "?action=read")") {
             UIApplication.shared.appDelegate?.handleUrl(url: url)
         }
+    }
+
+    /// 1.5.2 : un chapitre demandé, puis un chapitre ouvert, passent devant ce que l'app prépare toute seule.
+    private static func chapterOrder() async {
+        guard let (series, automatic) = await find("Webtoon"), let (manga, chapter) = await find("Essai") else { return }
+        let translator = ChapterTranslator.shared, center = TranslationCenter.shared
+        let first = ChapterTranslator.id(series, automatic), second = ChapterTranslator.id(manga, chapter)
+        ChapterTranslator.isTesting = true
+        PCQueue.isOff = true
+        defer { PCQueue.isOff = false }
+        var detail: [Bool] = []
+        for isOpened in [false, true] {
+            translator.prepare(series, automatic)
+            detail.append(await wait(20) { translator.item(first)?.phase == .running })
+            if isOpened {
+                translator.read(second)
+                translator.prepare(manga, chapter, isCurrent: true)
+            } else {
+                translator.add(manga, [chapter])
+            }
+            detail.append(translator.item(first)?.phase == .waiting)
+            detail.append(await wait(180) { translator.finished[second] != nil })
+            // l'autre a bien attendu, puis il reprend et se termine
+            detail.append(translator.finished[first] == nil)
+            translator.read(nil)
+            detail.append(await wait(180) { translator.finished[first] != nil && !translator.isRunning })
+            translator.removeAll()
+            await center.store.removeAll()
+            translator.forgetAll()
+            center.endSession()
+        }
+        result["ordre"] = detail.count == 10 && !detail.contains(false)
+        result["ordre-detail"] = detail
     }
 
     /// Webtoon : chapitre traduit à l'avance, lu en défilement, avec une bulle à cheval corrigée.

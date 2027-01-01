@@ -50,6 +50,8 @@ final class ChapterTranslator: ObservableObject {
     private var checked: Set<String> = []
     /// Un chapitre préparé tout seul qui échoue n'est pas repris à chaque page tournée.
     private var failures: [String: Date] = [:]
+    /// Chapitre ouvert dans le lecteur : il passe avant tous les autres.
+    private var reading: String?
     private var worker: Task<Void, Never>?
     /// CBZ prêts, proposés ensemble à la fin.
     private(set) var exported: [URL] = []
@@ -126,6 +128,7 @@ final class ChapterTranslator: ObservableObject {
                 items.append(Item(manga: manga, chapter: chapter, exports: exports, model: model))
             }
         }
+        makeWay()
         start()
         if isRunning { BackgroundTranslation.begin(chapters.count == 1 ? manga.title : "\(items.count) chapitres") }
     }
@@ -145,7 +148,30 @@ final class ChapterTranslator: ObservableObject {
         } else {
             items.append(new)
         }
+        makeWay()
         start()
+    }
+
+    /// Chapitre ouvert dans le lecteur. Rien : le lecteur est fermé.
+    func read(_ id: String?) {
+        guard reading != id else { return }
+        reading = id
+        makeWay()
+    }
+
+    /// Le chapitre ouvert, puis ceux que tu demandes, puis ce que l'app prépare toute seule.
+    private func rank(_ item: Item) -> Int { item.id == reading ? 0 : item.isAutomatic ? 2 : 1 }
+
+    private var nextItem: Item? { items.filter { $0.phase == .waiting }.min { rank($0) < rank($1) } }
+
+    /// Un chapitre préparé tout seul laisse sa place, puis reprend plus tard avec ses pages déjà faites.
+    private func makeWay() {
+        guard
+            let index = items.firstIndex(where: { $0.phase == .running && $0.isAutomatic }),
+            let next = nextItem, rank(next) < rank(items[index])
+        else { return }
+        items[index].phase = .waiting
+        TranslationCenter.shared.cancelAhead()
     }
 
     /// Un service payant attend l'accord donné dans les réglages.
@@ -239,7 +265,7 @@ final class ChapterTranslator: ObservableObject {
         worker = Task {
             var silences = 0
             while true {
-                if let item = items.first(where: { $0.phase == .waiting }) {
+                if let item = nextItem {
                     // un écran qui s'éteint mettrait l'app en pause
                     UIApplication.shared.isIdleTimerDisabled = true
                     await translate(item)
@@ -414,6 +440,8 @@ final class ChapterTranslator: ObservableObject {
         var results: [Int: TranslationCenter.State] = [:]
         var attempts = 0
         while results.count < jobs.count {
+            // retiré de la liste, ou place laissée à un autre chapitre
+            guard self.item(id)?.phase == .running else { return }
             var hasChanged = false
             var failure: TranslationError?
             // plusieurs pages demandées en même temps : le traducteur les reçoit par groupes
@@ -425,6 +453,7 @@ final class ChapterTranslator: ObservableObject {
                     group.addTask { @MainActor in
                         // en arrière-plan sans accord d'iOS, le moteur s'arrête : on attend le retour dans l'app
                         await BackgroundTranslation.waitUntilAllowed()
+                        guard self.item(id)?.phase == .running else { return (index, nil) }
                         return (index, await center.prepare(job))
                     }
                 }
@@ -441,10 +470,10 @@ final class ChapterTranslator: ObservableObject {
                     }
                     update(id) { $0.done = results.count }
                     reportProgress(item)
-                    if self.item(id) != nil, failure == nil, !hasChanged { ask() }
+                    if self.item(id)?.phase == .running, failure == nil, !hasChanged { ask() }
                 }
             }
-            guard self.item(id) != nil else { return }
+            guard self.item(id)?.phase == .running else { return }
             if hasChanged {
                 // réglages modifiés : le chapitre repart du début, les pages déjà bonnes sont reprises aussitôt
                 results = [:]

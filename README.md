@@ -32,7 +32,7 @@ Le PC relié à l'iPad ou à l'iPhone :
 
 ```sh
 cd pc && bash build.sh
-cd installer && makensis -DVERSION=1.5.1 -DOUT=Yomibulle.exe yomibulle.nsi
+cd installer && makensis -DVERSION=1.5.2 -DOUT=Yomibulle.exe yomibulle.nsi
 ```
 
 ## Où est quoi

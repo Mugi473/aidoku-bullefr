@@ -113,6 +113,7 @@ extension ReaderTranslationController {
         guard Self.active === self else { return }
         closeDialogues()
         stopFetching()
+        ChapterTranslator.shared.read(nil)
         Self.active = nil
         TranslationCenter.shared.endSession()
     }
@@ -173,6 +174,7 @@ extension ReaderTranslationController {
         let translator = ChapterTranslator.shared
         let next = reader.chapterToPrepare
         let current = ChapterTranslator.id(reader.manga, reader.chapter)
+        translator.read(current)
         translator.keepAutomatic(Set([current] + [next].compactMap { $0.map { ChapterTranslator.id(reader.manga, $0) } }))
         if TranslationRelay.preparesCurrent { translator.prepare(reader.manga, reader.chapter, isCurrent: true) }
         // sans le chapitre entier, le suivant attend la fin de la lecture

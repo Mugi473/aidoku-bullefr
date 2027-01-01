@@ -187,6 +187,8 @@ final class PCQueue {
         }
         guard missing > 3 || missing == jobs.count, missing > 0 else { return .notNeeded }
 
+        // juste après un changement de réglage, la liste est vide : Gemma passerait pour un service payant, sans relecture ni résumé
+        if engine.known.isEmpty { _ = try await engine.translators() }
         let thinker = QualityMode.canThink(model) && QualityMode.allows(model)
         let chapterID = ChapterTranslator.id(manga, chapter)
         let reviews = thinker && QualityMode.reviews && (asked != nil || !QualityMode.isReviewed(chapterID))

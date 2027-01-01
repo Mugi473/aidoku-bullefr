@@ -80,7 +80,7 @@ dialog.wide{max-width:min(900px,94vw);width:900px}.crops{display:grid;grid-templ
 #relais { position: fixed; left: -3000px; top: 0; width: 900px; height: 700px; border: 0; visibility: hidden; pointer-events: none; }
 
 /* Version PC : l'allure de l'iPad */
-.ipad{--bg:#000;--pan:#1c1c1e;--line:#38383a;--tx:#fff;--dim:#98989f;--ac:#ff375f;--sel:#ffd60a;--bulle:#2c2c2e;font:15px/1.4 -apple-system,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;background:var(--bg)}
+.ipad{--bg:#000;--pan:#1c1c1e;--line:#38383a;--tx:#fff;--dim:#98989f;--ac:#ff375f;--sel:#ffd60a;--bulle:#2c2c2e;color-scheme:dark;font:15px/1.4 -apple-system,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;background:var(--bg)}
 .ipad header{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;padding:12px 16px;background:var(--bg);border:0}.ipad .hg,.ipad .hd{display:flex;gap:8px;align-items:center;min-width:0}.ipad .hd{justify-content:flex-end;position:relative}
 .ic{display:inline-flex;flex:none}.ic svg{width:20px;height:20px}.ipad .rd{width:40px;height:40px;padding:0;border-radius:50%;border:0;background:var(--pan);display:inline-flex;align-items:center;justify-content:center;flex:none}.ipad .rd:hover:not(:disabled){background:var(--bulle)}
 .ipad .duo{display:flex;background:var(--pan);border-radius:20px;padding:0 4px}.ipad .duo .rd{background:none}.ipad .duo .rd:hover{background:var(--bulle)}

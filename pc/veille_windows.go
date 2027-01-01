@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 func eveil() {
@@ -22,3 +23,14 @@ func eveil() {
 		time.Sleep(20 * time.Second)
 	}
 }
+
+// inactif : temps depuis la dernière touche ou le dernier mouvement de souris
+func inactif() time.Duration {
+	q := struct{ taille, quand uint32 }{8, 0}
+	if r, _, _ := syscall.NewLazyDLL("user32.dll").NewProc("GetLastInputInfo").Call(uintptr(unsafe.Pointer(&q))); r == 0 {
+		return 0
+	}
+	t, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetTickCount").Call()
+	return time.Duration(uint32(t)-q.quand) * time.Millisecond
+}
+func dormir() { syscall.NewLazyDLL("powrprof.dll").NewProc("SetSuspendState").Call(0, 0, 0) }

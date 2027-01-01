@@ -34,6 +34,7 @@ type config struct {
 	Relais *string   `json:"relais,omitempty"` // traducteur qui prend la suite ; vide = hors ligne
 	Vite   bool      `json:"vite,omitempty"`   // Gemma en une passe sur ce PC
 	Caches []string  `json:"caches"`           // traducteurs retirés de la liste
+	Nuit   nuitConf  `json:"nuit"`             // traductions de la nuit
 	Eveil  *bool     `json:"eveil,omitempty"`  // le PC reste éveillé, oui par défaut
 }
 

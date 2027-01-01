@@ -46,7 +46,9 @@ type envoi struct {
 	Histoire json.RawMessage   `json:"histoire,omitempty"`
 	Date     int64             `json:"date"`
 	Dev      string            `json:"dev,omitempty"`
-	Nom      string            `json:"nom,omitempty"` // nom de l'appareil
+	Nom      string            `json:"nom,omitempty"`     // nom de l'appareil
+	Fichier  string            `json:"fichier,omitempty"` // traductions de la nuit : nom du CBZ, et contenu de chaque page
+	Hash     map[int]string    `json:"hash,omitempty"`
 }
 type envReq struct {
 	Op  string `json:"op"` // ouvrir, page, etat, prendre, retirer
@@ -153,6 +155,7 @@ func envoisServir(d *device, q envReq) (*envRes, error) {
 		if e := envoiEcrire(j); e != nil {
 			return nil, errors.New("Le PC n'a plus de place.")
 		}
+		savoirEcrire(j.Serie, savoir{j.Mode, j.Contexte}) // servira aux traductions de la nuit
 		return &envRes{Jobs: []envoi{{ID: j.ID, Pages: j.Pages}}}, nil
 	case "page":
 		if !envoiOK(dev, q.ID) || q.I < 1 || len(q.B) == 0 {
@@ -243,7 +246,7 @@ func envoisRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFu
 	mux.HandleFunc("GET /api/envois", auth(func(w http.ResponseWriter, r *http.Request) {
 		l := envois("")
 		for i := range l {
-			l[i].Contexte, l[i].Histoire = nil, nil
+			l[i].Contexte, l[i].Histoire, l[i].Hash = nil, nil, nil
 		}
 		js(w, l)
 	}))

@@ -146,6 +146,7 @@ struct TranslationSettingsView: View {
 
     private var storageSection: some View {
         Section {
+            NavigationLink { TranslatedWorksView() } label: { Label("Œuvres traduites", systemImage: "books.vertical") }
             LabeledContent("Place occupée", value: ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
             Picker("Limite", selection: $limit) {
                 Text("500 Mo").tag(500)

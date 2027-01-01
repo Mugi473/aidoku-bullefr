@@ -738,6 +738,28 @@ enum SelfTest {
         translator.add(manga, [chapter])
         _ = await wait(60) { translator.finished[id] != nil }
         result["avance-gardee"] = files != nil && translator.finished[id] == files
+        // gestion des traductions : écrans, puis suppression de la version du PC
+        let host = UIApplication.shared.appDelegate?.topViewController
+        let target = TranslationEraser.Target(series: manga.title, chapter: chapter.translationName, id: id)
+        for (name, view) in [
+            ("h1-oeuvres", AnyView(TranslatedWorksView())), ("h2-chapitres", AnyView(TranslatedChaptersView(series: target.series))),
+            ("h3-versions", AnyView(TranslatedVersionsView(series: target.series, chapter: target.chapter))),
+            ("h4-synchro", AnyView(CloudSettingsView()))
+        ] {
+            host?.present(UIHostingController(rootView: NavigationStack { view }), animated: false)
+            await pause(3)
+            photo(name)
+            host?.dismiss(animated: false)
+            await pause(1)
+        }
+        let names = ChapterVersions.shared.names(target.series, target.chapter, model: computer)
+        let isHere = await center.store.size(of: names) > 0
+        await TranslationEraser.erase([target], model: computer)
+        let isGone = await center.store.size(of: names) == 0
+        let isForgotten = !ChapterVersions.shared.list(target.series, target.chapter).contains { $0.id == computer }
+        await TranslationEraser.erase([target])
+        result["effacer"] = isHere && isGone && isForgotten && !translator.isTranslated(manga, chapter)
+        result["effacer-detail"] = [isHere, isGone, isForgotten, translator.isTranslated(manga, chapter)]
         _ = try? await engine.select(computer)
         await center.store.removeAll()
         translator.forgetAll()

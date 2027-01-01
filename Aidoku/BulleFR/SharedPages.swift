@@ -110,7 +110,84 @@ extension CloudFolder {
         }
     }
 
+    /// iCloud envoie tout par la même file. Des centaines de pages d'un coup y retarderaient l'avance et la bibliothèque :
+    /// les pages attendent donc ici, et partent par petits lots, après elles.
     func share(_ image: Data?, bubbles: String?, hash: String, series: String, signature: String, rank: Int) {
+        var name: String?
+        if let image {
+            let new = UUID().uuidString + ".jpg"
+            try? FileManager.default.createDirectory(at: Self.waitingFolder, withIntermediateDirectories: true)
+            guard (try? image.write(to: Self.waitingFolder.appendingPathComponent(new))) != nil else { return }
+            name = new
+        }
+        loadWaiting()
+        waitingPages.append(.init(image: name, bubbles: bubbles, hash: hash, series: series, signature: signature, rank: rank))
+        saveWaiting()
+        sendWaiting()
+    }
+
+    /// À l'ouverture : les pages qui n'avaient pas eu le temps de partir.
+    func resumeSharing() {
+        loadWaiting()
+        sendWaiting()
+    }
+
+    private func loadWaiting() {
+        guard !hasLoadedWaiting else { return }
+        hasLoadedWaiting = true
+        guard let data = try? Data(contentsOf: Self.waitingFolder.appendingPathComponent("liste.json")) else { return }
+        waitingPages = ((try? JSONDecoder().decode([WaitingPage].self, from: data)) ?? []) + waitingPages
+    }
+
+    private func sendWaiting() {
+        guard sending == nil, !waitingPages.isEmpty else { return }
+        sending = Task {
+            while !waitingPages.isEmpty, CloudOptions.sharesPages {
+                sentPages.removeAll { Self.isUploaded($0) }
+                if sentPages.count < Self.pagesAtOnce, ownFilesAreUploaded {
+                    let page = waitingPages.removeFirst()
+                    let file = page.image.map { Self.waitingFolder.appendingPathComponent($0) }
+                    let image = file.flatMap { try? Data(contentsOf: $0) }
+                    // l'image gardée a disparu : rien à envoyer
+                    if file == nil || image != nil { send(image, bubbles: page.bubbles, hash: page.hash, series: page.series, signature: page.signature, rank: page.rank) }
+                    if let file { try? FileManager.default.removeItem(at: file) }
+                    saveWaiting()
+                } else {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                }
+                await Task.yield()
+            }
+            sending = nil
+        }
+    }
+
+    private static var pagesAtOnce: Int { 6 }
+    private static let waitingFolder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Partage", isDirectory: true)
+
+    private func saveWaiting() {
+        try? FileManager.default.createDirectory(at: Self.waitingFolder, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(waitingPages).write(to: Self.waitingFolder.appendingPathComponent("liste.json"), options: .atomic)
+    }
+
+    /// Retire de la file les pages qui conviennent, avec leur image.
+    private func dropWaiting(_ isGone: (WaitingPage) -> Bool) {
+        loadWaiting()
+        for page in waitingPages where isGone(page) {
+            if let image = page.image { try? FileManager.default.removeItem(at: Self.waitingFolder.appendingPathComponent(image)) }
+        }
+        waitingPages.removeAll(where: isGone)
+        saveWaiting()
+    }
+
+    /// Un dossier qui n'est pas dans iCloud n'a rien à envoyer.
+    static func isUploaded(_ url: URL) -> Bool {
+        // une adresse neuve : l'ancienne garde en mémoire sa première réponse
+        let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemIsUploadedKey])
+        return values?.isUbiquitousItem != true || values?.ubiquitousItemIsUploaded != false
+    }
+
+    private func send(_ image: Data?, bubbles: String?, hash: String, series: String, signature: String, rank: Int) {
         let name = SharedName(hash: hash, signature: signature, rank: rank, device: CloudSync.device)
         do {
             // la même page, déjà partagée avec les mêmes réglages
@@ -121,6 +198,7 @@ extension CloudFolder {
             if let bubbles { try write(base.appendingPathExtension("json")) { try Data(bubbles.utf8).write(to: $0, options: .atomic) } }
             try write(base.appendingPathExtension("jpg")) { try (image ?? Data()).write(to: $0, options: .atomic) }
             if sharedLists[series]?.names.contains(name.text) == false { sharedLists[series]?.names.append(name.text) }
+            sentPages.append(base.appendingPathExtension("jpg"))
         } catch {
             LogManager.logger.error("Partage d'une page : \(error)")
         }
@@ -130,6 +208,20 @@ extension CloudFolder {
     func removeCorrection(_ hash: String, series: String) {
         guard let folder = try? sharedFolder(series) else { return }
         for name in sharedNames(series) where name.hash == hash && name.isCorrection { remove(name.text, in: folder) }
+        sharedLists[series] = nil
+    }
+
+    /// Traductions supprimées à la main. `hashes` : pages dont plus aucune version ne reste, toutes leurs copies partent.
+    /// `corrections` : pages dont la version corrigée part, même si une autre version reste.
+    func removeShared(_ files: Set<String>, hashes: Set<String>, corrections: Set<String>, series: String) {
+        let names = Set(files.map { $0.removingExtension() })
+        func isGone(_ hash: String, _ signature: String) -> Bool {
+            hashes.contains(hash) || (signature == TranslationStore.correction && corrections.contains(hash)) || names.contains("\(hash)-\(SharedName.clean(signature))")
+        }
+        dropWaiting { isGone($0.hash, $0.signature) }
+        sharedLists[series] = nil
+        guard let folder = try? sharedFolder(series) else { return }
+        for name in sharedNames(series) where isGone(name.hash, name.signature) { remove(name.text, in: folder) }
         sharedLists[series] = nil
     }
 
@@ -143,6 +235,7 @@ extension CloudFolder {
 
     /// Efface toutes les pages partagées, de tous les appareils.
     func removeSharedPages() {
+        dropWaiting { _ in true }
         sharedLists = [:]
         guard let folder = try? progressFolderURL().appendingPathComponent(Self.sharedFolder, isDirectory: true) else { return }
         var coordination: NSError?

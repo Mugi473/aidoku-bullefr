@@ -30,6 +30,8 @@ final class ChapterVersions: ObservableObject {
         var entries: [String: Entry] = [:]
         var series: [String: String] = [:]
         var used: [String] = []
+        /// Page corrigée à la main : traducteur dont elle part. Absent des anciennes versions.
+        var corrections: [String: String]?
     }
 
     private var saved = Saved()
@@ -84,6 +86,20 @@ final class ChapterVersions: ObservableObject {
 
     func choice(_ series: String, _ chapter: String) -> String? { saved.entries[Self.key(series, chapter)]?.choice }
 
+    func correctionOwner(_ hash: String) -> String? { saved.corrections?[hash] }
+
+    /// Une page déjà corrigée garde son traducteur.
+    func didCorrect(_ hash: String, from model: String) {
+        guard saved.corrections?[hash] == nil else { return }
+        saved.corrections = (saved.corrections ?? [:]).merging([hash: model]) { $1 }
+        save()
+    }
+
+    func forgetCorrections(_ hashes: Set<String>) {
+        saved.corrections = saved.corrections?.filter { !hashes.contains($0.key) }
+        save()
+    }
+
     /// Traducteurs à prendre d'abord pour une page.
     func picked(_ series: String, _ chapter: String, page: Int) -> [String] {
         let entry = saved.entries[Self.key(series, chapter)]
@@ -113,6 +129,53 @@ final class ChapterVersions: ObservableObject {
         return pages
     }
 
+    struct Work: Identifiable {
+        let series: String
+        let chapters: [String]
+        var id: String { series }
+    }
+
+    /// Séries et chapitres qui ont au moins une page traduite.
+    var works: [Work] {
+        var result: [String: [String]] = [:]
+        for (key, entry) in saved.entries where !entry.files.isEmpty {
+            let parts = key.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2 else { continue }
+            result[parts[0], default: []].append(parts[1])
+        }
+        return result.map { Work(series: $0.key, chapters: $0.value.sorted { $0.localizedStandardCompare($1) == .orderedAscending }) }
+            .sorted { $0.series.localizedStandardCompare($1.series) == .orderedAscending }
+    }
+
+    /// Fichiers d'un chapitre, d'un traducteur ou de tous.
+    func names(_ series: String, _ chapter: String, model: String? = nil) -> Set<String> {
+        let files = saved.entries[Self.key(series, chapter)]?.files ?? [:]
+        return Set(files.filter { model == nil || $0.key == model }.values.flatMap(\.values))
+    }
+
+    /// Parmi ces fichiers, ceux dont plus aucun chapitre ne se sert.
+    func unused(_ names: Set<String>) -> Set<String> {
+        var left = names
+        for entry in saved.entries.values where !left.isEmpty {
+            for files in entry.files.values { left.subtract(files.values) }
+        }
+        return left
+    }
+
+    func remove(_ series: String, _ chapter: String, model: String?) {
+        let key = Self.key(series, chapter)
+        guard var entry = saved.entries[key] else { return }
+        if let model {
+            entry.files[model] = nil
+            entry.again = entry.again.filter { $0.value != model }
+            if entry.choice == model { entry.choice = nil }
+        } else {
+            entry.files = [:]
+        }
+        saved.entries[key] = entry.files.isEmpty ? nil : entry
+        save()
+    }
+
     /// Pages effacées pour faire de la place.
     func forget(_ names: Set<String>) {
         for (key, entry) in saved.entries {
@@ -126,6 +189,7 @@ final class ChapterVersions: ObservableObject {
     func forgetAll() {
         saved.entries = [:]
         saved.series = [:]
+        saved.corrections = nil
         save()
     }
 

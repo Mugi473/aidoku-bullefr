@@ -620,6 +620,9 @@ extension MangaView {
             translateUnread: {
                 UnreadTranslation.ask([viewModel.manga])
             },
+            eraseTranslations: {
+                TranslationEraser.confirm(viewModel.manga, viewModel.manga.chapters ?? viewModel.chapters)
+            },
             recap: {
                 StoryRecap.present(viewModel.manga, viewModel.manga.chapters ?? viewModel.chapters, viewModel.readingHistory)
             },
@@ -984,6 +987,7 @@ private struct RightNavbarButton: View, Equatable {
     let downloadAll: () -> Void
     let downloadUnread: (Int?) -> Void
     let translateUnread: () -> Void
+    let eraseTranslations: () -> Void
     let recap: () -> Void
     let editCategories: () -> Void
     let migrate: () -> Void
@@ -1000,6 +1004,7 @@ private struct RightNavbarButton: View, Equatable {
         downloadAll: @escaping () -> Void,
         downloadUnread: @escaping (Int?) -> Void,
         translateUnread: @escaping () -> Void,
+        eraseTranslations: @escaping () -> Void,
         recap: @escaping () -> Void,
         editCategories: @escaping () -> Void,
         migrate: @escaping () -> Void,
@@ -1021,6 +1026,7 @@ private struct RightNavbarButton: View, Equatable {
         self.downloadAll = downloadAll
         self.downloadUnread = downloadUnread
         self.translateUnread = translateUnread
+        self.eraseTranslations = eraseTranslations
         self.recap = recap
         self.editCategories = editCategories
         self.migrate = migrate
@@ -1114,6 +1120,14 @@ private struct RightNavbarButton: View, Equatable {
                                 Label(NSLocalizedString("REFRESH_DETAILS"), systemImage: "arrow.clockwise")
                             }
                         }
+                    }
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        eraseTranslations()
+                    } label: {
+                        Label("Supprimer les traductions", systemImage: "trash")
                     }
                 }
 

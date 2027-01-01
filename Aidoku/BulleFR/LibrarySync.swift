@@ -37,7 +37,9 @@ final class LibrarySync: ObservableObject {
 
     /// Séries d'un autre appareil dont la source n'est pas installée ici.
     @Published private(set) var missing: [String] = []
-    private var isApplying = false
+    /// Une source muette ne doit pas bloquer la bibliothèque pour de bon : au bout de deux minutes, on n'attend plus.
+    private var applyingSince: Date?
+    private var isApplying: Bool { applyingSince.map { $0.timeIntervalSinceNow > -120 } ?? false }
 
     /// État connu à la dernière synchronisation : ce qui a changé depuis vient de cet appareil.
     private static let journal = FileManager.default
@@ -154,10 +156,11 @@ final class LibrarySync: ObservableObject {
             missing = []
             return
         }
-        isApplying = true
+        let start = Date()
+        applyingSince = start
         Task {
             await apply(changes, to: own, current: current)
-            isApplying = false
+            if applyingSince == start { applyingSince = nil }
         }
     }
 

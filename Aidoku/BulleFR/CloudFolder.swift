@@ -26,6 +26,20 @@ actor CloudFolder {
     private var root: URL?
     /// Pages partagées déjà listées, par série. Voir SharedPages.swift.
     var sharedLists: [String: (names: [String], date: Date)] = [:]
+    struct WaitingPage: Codable {
+        /// Image gardée à côté de la liste. Rien : page sans dialogue.
+        let image: String?
+        let bubbles: String?
+        let hash: String
+        let series: String
+        let signature: String
+        let rank: Int
+    }
+    /// Pages à partager, et celles écrites mais pas encore envoyées.
+    var waitingPages: [WaitingPage] = []
+    var hasLoadedWaiting = false
+    var sentPages: [URL] = []
+    var sending: Task<Void, Never>?
     /// iCloud ne répond pas : inutile de réessayer avant cette date.
     var pausedUntil = Date.distantPast
 
@@ -161,6 +175,26 @@ actor CloudFolder {
         return ["avance-", "bibliotheque-"].contains { name.hasPrefix($0) } && name.hasSuffix(".json") && !name.contains(CloudSync.device)
     }
 
+    private func ownURLs() -> [URL] {
+        guard let folder = try? progressFolderURL() else { return [] }
+        return ["avance", "bibliotheque"].map { folder.appendingPathComponent("\($0)-\(CloudSync.device).json") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    var ownFilesAreUploaded: Bool { ownURLs().allSatisfy(Self.isUploaded) }
+
+    /// Où en est l'envoi réel vers iCloud. Écrire dans le dossier ne suffit pas : iOS envoie quand il veut.
+    func transfer() -> CloudSync.Transfer {
+        for url in ownURLs() {
+            let values = try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.ubiquitousItemUploadingErrorKey])
+            guard let error = values?.ubiquitousItemUploadingError else { continue }
+            if error.code == CocoaError.Code.ubiquitousFileNotUploadedDueToQuota.rawValue { return .blocked("Ton iCloud est plein : rien ne part de cet appareil.") }
+            return .blocked("iCloud n'arrive pas à envoyer : \(error.localizedDescription)")
+        }
+        sentPages.removeAll { Self.isUploaded($0) }
+        return ownFilesAreUploaded ? .sent(pagesLeft: waitingPages.count + sentPages.count) : .waiting
+    }
+
     /// Autres appareils qui utilisent ce dossier, et leur dernier envoi.
     func otherDevices() -> [CloudSync.Device] {
         struct Header: Decodable { let device: String; let name: String? }
@@ -170,7 +204,8 @@ actor CloudFolder {
             guard let data = try? read(url, timeout: 5, { try Data(contentsOf: $0) }) else { return nil }
             let header = try? JSONDecoder().decode(Header.self, from: data)
             let date = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-            return .init(id: name, name: header?.name ?? "Autre appareil", date: date)
+            let state = (try? URL(fileURLWithPath: url.path).resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?.ubiquitousItemDownloadingStatus
+            return .init(id: name, name: header?.name ?? "Autre appareil", date: date, isLate: state != nil && state != .current)
         }
     }
 
@@ -351,6 +386,14 @@ final class CloudSync: ObservableObject {
         let id: String
         let name: String
         let date: Date?
+        /// Une version plus récente existe dans iCloud, pas encore descendue.
+        var isLate = false
+    }
+
+    enum Transfer: Equatable {
+        case sent(pagesLeft: Int)
+        case waiting
+        case blocked(String)
     }
 
     private struct File: Codable {
@@ -358,6 +401,8 @@ final class CloudSync: ObservableObject {
         var device: String
         /// iPhone ou iPad. Absent des anciennes versions.
         var name: String?
+        /// Dernière synchro demandée à la main : même sans lecture nouvelle, l'autre appareil voit que l'envoi passe.
+        var asked: Date?
         var records: [Record]
     }
 
@@ -369,8 +414,10 @@ final class CloudSync: ObservableObject {
     @Published private(set) var uploadMessage: String?
 
     @Published private(set) var devices: [Device] = []
+    @Published private(set) var transfer: Transfer?
     private var isDirty = false
     private var needsAgain = false
+    private var asked: Date?
     private var watch: Task<Void, Never>?
     private var presenter: Presenter?
     private var lastStamp = ""
@@ -555,6 +602,7 @@ final class CloudSync: ObservableObject {
     func appDidOpen() {
         guard CloudFolder.isChosen else { return }
         startWatching()
+        Task { await CloudFolder.pages.resumeSharing() }
         if let lastDate, lastDate.timeIntervalSinceNow > -20, status == .done { return }
         Task {
             await sync()
@@ -579,8 +627,18 @@ final class CloudSync: ObservableObject {
         }
     }
 
-    func sync() async {
+    /// Suit l'envoi réel tant que la page de synchronisation est ouverte.
+    func followTransfer() async {
+        while !Task.isCancelled {
+            transfer = CloudFolder.isChosen ? await CloudFolder.pages.transfer() : nil
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+    }
+
+    /// `isAsked` : demandée à la main. Une synchro automatique ne change jamais cette date, sinon les appareils se répondraient sans fin.
+    func sync(isAsked: Bool = false) async {
         guard CloudFolder.isChosen else { return status = .off }
+        if isAsked { asked = Date() }
         guard status != .running else { return needsAgain = true }
         delayed?.cancel()
         status = .running
@@ -594,6 +652,7 @@ final class CloudSync: ObservableObject {
             var records = others.compactMap { try? decoder.decode(File.self, from: $0) }.flatMap(\.records)
             // un CBZ retiré puis remis change d'identifiant : son avance se retrouve par son nom
             if let data = await CloudFolder.pages.ownFile("avance"), let own = try? decoder.decode(File.self, from: data) {
+                asked = [asked, own.asked].compactMap { $0 }.max()
                 records += own.records.filter { $0.source == LocalSourceRunner.sourceKey && $0.removed != true }
             }
             let removed = Self.removed
@@ -603,7 +662,7 @@ final class CloudSync: ObservableObject {
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
-            let own = File(device: Self.device, name: UIDevice.current.model, records: result.own + removed)
+            let own = File(device: Self.device, name: UIDevice.current.model, asked: asked, records: result.own + removed)
             try await CloudFolder.pages.saveDeviceFile("avance", encoder.encode(own))
             try await TachimangaImport.receive()
             try await LibrarySync.shared.sync()

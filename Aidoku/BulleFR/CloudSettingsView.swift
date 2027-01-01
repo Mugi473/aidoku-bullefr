@@ -35,10 +35,24 @@ struct CloudSettingsView: View {
                             Text(sync.status.title)
                         }
                     }
+                    switch sync.transfer {
+                        case .sent(let left):
+                            LabeledContent("Envoi vers iCloud", value: left == 0 ? "Terminé" : "Terminé, encore \(left) page\(left > 1 ? "s" : "")")
+                        case .waiting:
+                            LabeledContent("Envoi vers iCloud") {
+                                HStack(spacing: 8) {
+                                    ProgressView()
+                                    Text("En attente")
+                                }
+                            }
+                        case .blocked(let reason):
+                            Label(reason, systemImage: "exclamationmark.icloud").foregroundStyle(.orange)
+                        case nil: EmptyView()
+                    }
                     if let date = sync.lastDate {
                         LabeledContent("Dernière synchro", value: date.formatted(date: .abbreviated, time: .shortened))
                     }
-                    Button("Synchroniser maintenant", systemImage: "arrow.triangle.2.circlepath") { Task { await sync.sync() } }
+                    Button("Synchroniser maintenant", systemImage: "arrow.triangle.2.circlepath") { Task { await sync.sync(isAsked: true) } }
                         .disabled(sync.status == .running)
                     Button("Changer de dossier", systemImage: "folder") { isChoosing = true }
                 } else {
@@ -51,7 +65,10 @@ struct CloudSettingsView: View {
                 Section {
                     LabeledContent("Cet appareil", value: UIDevice.current.model)
                     ForEach(sync.devices) { device in
-                        LabeledContent(device.name, value: device.date.map { "envoi " + $0.formatted(.relative(presentation: .named)) } ?? "")
+                        VStack(alignment: .leading, spacing: 2) {
+                            LabeledContent(device.name, value: device.date.map { "envoi " + $0.formatted(.relative(presentation: .named)) } ?? "")
+                            if device.isLate { Text("Une version plus récente arrive d'iCloud…").font(.footnote).foregroundStyle(.secondary) }
+                        }
                     }
                     if sync.devices.isEmpty, sync.status == .done {
                         Label("Aucun autre appareil dans ce dossier. Vérifie que l'emplacement affiché est le même sur les deux.", systemImage: "exclamationmark.triangle")
@@ -120,6 +137,7 @@ struct CloudSettingsView: View {
             }
         }
         .refreshable { await sync.refresh() }
+        .task { await sync.followTransfer() }
         .navigationTitle("Synchronisation iCloud")
         .navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.folder]) { result in
@@ -169,7 +187,7 @@ extension CloudSync {
     /// Page tirée vers le bas : synchronise, et attend la fin 20 secondes au plus. La synchro continue ensuite seule.
     func refresh() async {
         guard CloudFolder.isChosen else { return }
-        Task { await sync() }
+        Task { await sync(isAsked: true) }
         let end = Date().addingTimeInterval(20)
         repeat { try? await Task.sleep(nanoseconds: 300_000_000) } while status == .running && Date() < end && !Task.isCancelled
     }

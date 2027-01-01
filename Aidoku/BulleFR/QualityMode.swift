@@ -66,6 +66,11 @@ enum QualityMode {
         UserDefaults.standard.set(Array((list + [id]).suffix(1500)), forKey: reviewedKey)
     }
 
+    static func forgetReview(_ id: String) {
+        guard let list = UserDefaults.standard.stringArray(forKey: reviewedKey), list.contains(id) else { return }
+        UserDefaults.standard.set(list.filter { $0 != id }, forKey: reviewedKey)
+    }
+
     static func forgetReviews() { UserDefaults.standard.removeObject(forKey: reviewedKey) }
 }
 

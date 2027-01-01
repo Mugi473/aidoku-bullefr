@@ -166,6 +166,17 @@ final class ChapterTranslator: ObservableObject {
         save()
     }
 
+    /// Traductions supprimées à la main. Un chapitre reste prêt si un autre traducteur l'a fait en entier.
+    func didErase(_ names: Set<String>, _ target: TranslationEraser.Target) {
+        let whole = ChapterVersions.shared.files(target.series, target.chapter, best: [])
+        for (id, files) in finished where id == target.id || !files.isDisjoint(with: names) {
+            checked.remove(id)
+            if id == target.id || target.id == nil { QualityMode.forgetReview(id) }
+            finished[id] = whole.map { Set($0.map(\.file)) }
+        }
+        save()
+    }
+
     func forgetAll() {
         checked = []
         finished = [:]
@@ -500,6 +511,7 @@ struct ChapterTranslationButton: View {
             Button { ChapterReviewView.present(manga, chapter) } label: {
                 Label("Relire la traduction", systemImage: "text.magnifyingglass")
             }
+            EraseTranslationMenu(manga: manga, chapter: chapter)
         }
     }
 }

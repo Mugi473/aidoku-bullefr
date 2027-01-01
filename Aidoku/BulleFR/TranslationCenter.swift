@@ -409,6 +409,7 @@ final class TranslationCenter {
     func saveCorrection(_ change: TranslationEngine.Change, for id: String, series: String) async throws {
         guard let hash = hashes[id], let image = change.image else { return }
         let url = try await store.save(image, bubbles: change.bubbles, hash, signature: TranslationStore.correction)
+        if let model = served[id] { ChapterVersions.shared.didCorrect(hash, from: model) }
         share(image, change.bubbles, hash, series: series, signature: TranslationStore.correction)
         revisions[id, default: 0] += 1
         set(.translated(url), for: id)
@@ -554,6 +555,7 @@ final class TranslationCenter {
             if job.mode == "w" { webtoonJobs[job.id] = job }
             if job.again {
                 await store.removeCorrection(hash)
+                ChapterVersions.shared.forgetCorrections([hash])
                 if CloudOptions.sharesPages { await CloudFolder.pages.removeCorrection(hash, series: job.series) }
             } else {
                 let known = try await signatures(for: job.series, mode: job.mode)
@@ -561,9 +563,13 @@ final class TranslationCenter {
                 let made = await store.made(hash, known.lists)
                 ChapterVersions.shared.note(made, series: job.series, chapter: job.chapter, page: job.index, total: job.total)
                 let accepted = self.accepted(job, known)
+                let owner = ChapterVersions.shared.correctionOwner(hash)
+                let picked = ChapterVersions.shared.picked(job.series, job.chapter, page: job.index)
                 for model in accepted {
+                    // version choisie exprès : la correction d'une autre ne la remplace pas
+                    let takesCorrection = owner == nil || owner == model || !picked.contains(model)
                     for signature in known.lists[model] ?? [] where saved == nil {
-                        saved = await store.find(hash, signature: signature)
+                        saved = await store.find(hash, signature: signature, takesCorrection: takesCorrection)
                         if saved != nil { served[job.id] = model }
                     }
                 }
@@ -690,7 +696,9 @@ final class TranslationCenter {
         let isUrgent = first.job.priority == 0
         let limit = isUrgent ? first.reading.maxBubbles / 2 : first.reading.maxBubbles
         // en manga, elle part même seule : c'est elle que l'on attend
-        let maxPages = isUrgent && first.job.mode != "w" && first.reading.interval == 0 ? 1 : first.reading.maxPages
+        // app fermée : des groupes courts, pour ne rien perdre de long si iOS arrête tout
+        let isAway = UIApplication.shared.applicationState == .background
+        let maxPages = isAway ? min(4, first.reading.maxPages) : isUrgent && first.job.mode != "w" && first.reading.interval == 0 ? 1 : first.reading.maxPages
         var count = first.reading.count
         if !first.job.again {
             for page in sorted where page.key != first.key && group.count < maxPages {
@@ -796,9 +804,9 @@ actor TranslationStore {
         return folder.appendingPathComponent("\(hash)-\(name).jpg")
     }
 
-    func find(_ hash: String, signature: String) -> (url: URL, isEmpty: Bool)? {
+    func find(_ hash: String, signature: String, takesCorrection: Bool = true) -> (url: URL, isEmpty: Bool)? {
         let corrected = file(hash, Self.correction)
-        let url = FileManager.default.fileExists(atPath: corrected.path) ? corrected : file(hash, signature)
+        let url = takesCorrection && FileManager.default.fileExists(atPath: corrected.path) ? corrected : file(hash, signature)
         guard let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int else { return nil }
         // la date sert à savoir ce qui a été lu récemment
         try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
@@ -852,6 +860,20 @@ actor TranslationStore {
             guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
             return (url, values.fileSize ?? 0, values.contentModificationDate ?? .distantPast)
         }
+    }
+
+    func size(of names: Set<String>) -> Int {
+        names.reduce(0) { $0 + ((try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent($1).path)[.size] as? Int) ?? 0) }
+    }
+
+    /// `corrections` : pages dont la version corrigée à la main part aussi.
+    func remove(_ names: Set<String>, corrections hashes: Set<String>) {
+        for name in names {
+            let url = folder.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: url)
+            try? FileManager.default.removeItem(at: url.deletingPathExtension().appendingPathExtension("json"))
+        }
+        for hash in hashes { removeCorrection(hash) }
     }
 
     func size() -> Int { files().reduce(0) { $0 + $1.size } }

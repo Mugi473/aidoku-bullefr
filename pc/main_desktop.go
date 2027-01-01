@@ -27,7 +27,6 @@ func main() {
 	srv := &http.Server{Handler: handler(token, host)}
 	linkStart()
 	go eveil()
-	go nuitBoucle()
 	go srv.Serve(l)
 	open("http://" + host + "/?t=" + token)
 	for { // s'arrête quelques secondes après la fermeture de la fenêtre

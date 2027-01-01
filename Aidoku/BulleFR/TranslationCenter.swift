@@ -87,6 +87,8 @@ final class TranslationCenter {
     private var hashes: [String: String] = [:]
     /// Traducteur de la version montrée, par page.
     private(set) var served: [String: String] = [:]
+    /// Pages déjà traduites ailleurs, en train d'arriver du PC.
+    private(set) var arriving: Set<String> = []
     /// Le travail se fait à la chaîne : une page est lue pendant que d'autres se traduisent.
     /// `queue` attend la lecture, `pages` attend le texte.
     private var queue: [Job] = []
@@ -660,6 +662,11 @@ final class TranslationCenter {
         guard CloudOptions.sharesPages else { return nil }
         // une IA demandée exprès : seule sa version compte
         let rank = required(for: job) == nil ? TranslationRelay.rank(relay ?? TranslationEngine.shared.selected) : .max
+        if !onlyCorrection, await HomeRelay.shared.has(hash) {
+            arriving.insert(job.id)
+            NotificationCenter.default.post(name: .translationDidChange, object: job.id)
+        }
+        defer { arriving.remove(job.id) }
         guard let page = await CloudFolder.pages.sharedPage(
             hash, series: job.series, signatures: models.flatMap { known.lists[$0] ?? [] }, rank: rank, onlyCorrection: onlyCorrection
         ) else { return nil }
@@ -673,6 +680,57 @@ final class TranslationCenter {
             )
         }
         return (url, page.image == nil)
+    }
+
+    /// Chapitre déjà traduit sur un autre appareil : ses pages arrivent du PC avant que tu les lises.
+    /// Si les premières n'y sont pas, le chapitre n'a pas été fait ailleurs, et on s'arrête là.
+    func fetchShared(_ jobs: [Job]) async {
+        guard CloudOptions.sharesPages, HomeRelay.isOn else { return }
+        var waiting = jobs[...]
+        var found = 0, missing = 0
+        await withTaskGroup(of: Bool?.self) { group in
+            func ask() {
+                guard !Task.isCancelled, found > 0 || missing < 4, let job = waiting.popFirst() else { return }
+                group.addTask { @MainActor in await self.fetchShared(job) }
+            }
+            for _ in 0..<3 { ask() }
+            for await isThere in group {
+                if isThere == true { found += 1 }
+                if isThere == false { missing += 1 }
+                ask()
+            }
+        }
+    }
+
+    /// Vrai si la page est ici, faux si le PC ne l'a pas. Rien si elle n'a pas pu être regardée, ou si elle est déjà prise en charge.
+    private func fetchShared(_ job: Job) async -> Bool? {
+        guard isFree(job.id) else { return nil }
+        let generation = generation
+        guard let data = await job.load() else { return nil }
+        let hash = await Task.detached { SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined() }.value
+        guard await HomeRelay.shared.has(hash) else { return false }
+        guard let known = try? await signatures(for: job.series, mode: job.mode) else { return nil }
+        let models = accepted(job, known)
+        let made = await store.made(hash, known.lists)
+        if models.contains(where: { made[$0] != nil }) { return true }
+        guard generation == self.generation, isFree(job.id) else { return nil }
+        guard let page = await sharedPage(hash, job, known, models, onlyCorrection: false) else { return false }
+        // commencée entre-temps par le lecteur : il finit lui-même
+        guard generation == self.generation, isFree(job.id) else { return true }
+        hashes[job.id] = hash
+        if job.mode == "w" { webtoonJobs[job.id] = job }
+        queue.removeAll { $0.id == job.id }
+        set(page.isEmpty ? .empty : .translated(page.url), for: job.id)
+        return true
+    }
+
+    /// Ni faite, ni en cours, ni à refaire.
+    private func isFree(_ id: String) -> Bool {
+        guard !queue.contains(where: { $0.id == id && $0.again }) else { return false }
+        switch states[id] {
+            case nil, .waiting: return true
+            default: return false
+        }
     }
 
     /// Traducteur d'un chapitre demandé à l'avance.

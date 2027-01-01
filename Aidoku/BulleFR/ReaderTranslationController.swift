@@ -34,6 +34,8 @@ final class ReaderTranslationController: NSObject {
     /// Chapitre ouvert, depuis quand, et s'il est encore temps de proposer une version.
     private var opened: (chapter: String, date: Date, isFirst: Bool)?
     private var progressObserver: AnyCancellable?
+    /// Pages déjà traduites ailleurs, prises d'avance sur le PC. Une fois par chapitre.
+    private var fetching: (chapter: String, task: Task<Void, Never>)?
     private var panel: UIHostingController<PageDialoguesView>?
     private weak var sheet: UIViewController?
 
@@ -110,6 +112,7 @@ extension ReaderTranslationController {
     func close() {
         guard Self.active === self else { return }
         closeDialogues()
+        stopFetching()
         Self.active = nil
         TranslationCenter.shared.endSession()
     }
@@ -138,6 +141,7 @@ extension ReaderTranslationController {
             }
             let last = min(currentPages.upperBound + pagesAhead, pages.count)
             prepareChapters(pages.count)
+            fetchShared(pages)
             if currentPages.lowerBound >= 1, currentPages.lowerBound <= last {
                 TranslationCenter.shared.enqueue((currentPages.lowerBound...last).compactMap { position in
                     job(in: pages, at: position, priority: priority(position) ?? 5)
@@ -146,6 +150,21 @@ extension ReaderTranslationController {
             offerVersions()
         }
         updateStatus()
+    }
+
+    /// Les pages affichées d'abord, puis la suite, puis le début du chapitre.
+    private func fetchShared(_ pages: [Page]) {
+        guard let chapter = reader?.chapter.key, fetching?.chapter != chapter, pages.contains(where: { $0.chapterId == chapter }) else { return }
+        fetching?.task.cancel()
+        let first = min(max(currentPages.lowerBound, 1), pages.count)
+        let order = Array(first...pages.count) + Array(1..<first)
+        let jobs = order.compactMap { job(in: pages, at: $0, priority: 5) }
+        fetching = (chapter, Task { await TranslationCenter.shared.fetchShared(jobs) })
+    }
+
+    private func stopFetching() {
+        fetching?.task.cancel()
+        fetching = nil
     }
 
     /// Le chapitre en cours se traduit en entier, puis le suivant.
@@ -286,6 +305,7 @@ extension ReaderTranslationController {
     func toggle() {
         isOn.toggle()
         if !isOn {
+            stopFetching()
             ChapterTranslator.shared.keepAutomatic([])
             TranslationCenter.shared.stop()
         }
@@ -457,7 +477,21 @@ extension ReaderTranslationController {
 
     var statusText: String? { status.isHidden ? nil : status.configuration?.title }
 
-    /// « Chapitre 12/45 », puis l'avancement du suivant.
+    private func shortName(_ chapter: AidokuRunner.Chapter) -> String {
+        if let number = chapter.chapterNumber { return "chapitre " + String(format: "%g", number) }
+        if let number = chapter.volumeNumber { return "tome " + String(format: "%g", number) }
+        return "« " + chapter.formattedTitle() + " »"
+    }
+
+    /// Une page affichée arrive du PC, déjà traduite.
+    private var isArriving: Bool {
+        guard let pages = reader?.pages else { return false }
+        return currentPages.contains { position in
+            pages[safe: position - 1].map { TranslationCenter.shared.arriving.contains($0.translationID) } ?? false
+        }
+    }
+
+    /// « Traduction du chapitre 5 : 12/45 », puis l'avancement du suivant.
     private var progressText: String? {
         guard isTranslating, let reader else { return nil }
         let pages = reader.pages.filter { $0.type == .imagePage && !$0.isTextPage }
@@ -472,12 +506,15 @@ extension ReaderTranslationController {
         }.count
         let total = max(translator.item(id)?.total ?? 0, pages.count)
         let done = min(max(seen, translator.item(id)?.done ?? 0), total)
-        guard translator.isReady(id) || done == total else { return "Chapitre traduit : \(done)/\(total)" }
-        guard let next = reader.chapterToPrepare.map({ ChapterTranslator.id(reader.manga, $0) }) else { return "Chapitre traduit" }
+        guard translator.isReady(id) || done == total else { return "Traduction, \(shortName(reader.chapter)) : \(done)/\(total)" }
+        let name = shortName(reader.chapter)
+        let ready: String = name.prefix(1).uppercased() + name.dropFirst() + " traduit"
+        guard let nextChapter = reader.chapterToPrepare else { return ready }
+        let next = ChapterTranslator.id(reader.manga, nextChapter)
         if let item = translator.item(next) {
-            return item.total == 0 ? "Chapitre traduit, le suivant commence" : "Chapitre traduit · suivant : \(item.done)/\(item.total)"
+            return ready + " · \(shortName(nextChapter)) : " + (item.total == 0 ? "début" : "\(item.done)/\(item.total)")
         }
-        return translator.finished[next] == nil ? "Chapitre traduit" : "Chapitre traduit · suivant prêt"
+        return translator.finished[next] == nil ? ready : ready + " · \(shortName(nextChapter)) prêt"
     }
 
     func updateStatus() {
@@ -494,7 +531,7 @@ extension ReaderTranslationController {
             status.isHidden = true
             return
         }
-        let text = currentError == nil ? notice ?? (showsProgress ? progress : nil) ?? "Traduction…" : "Traduction interrompue, touche ici"
+        let text = currentError == nil ? notice ?? (isArriving ? "Récupération depuis ton PC…" : showsProgress ? progress : nil) ?? "Traduction…" : "Traduction interrompue, touche ici"
         status.configuration?.showsActivityIndicator = currentError == nil && isBusy
         status.configuration?.image = currentError == nil ? nil : UIImage(systemName: "exclamationmark.triangle.fill")
         status.configuration?.attributedTitle = AttributedString(

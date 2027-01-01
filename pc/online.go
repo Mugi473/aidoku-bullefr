@@ -34,8 +34,7 @@ type config struct {
 	Relais *string   `json:"relais,omitempty"` // traducteur qui prend la suite ; vide = hors ligne
 	Vite   bool      `json:"vite,omitempty"`   // Gemma en une passe sur ce PC
 	Caches []string  `json:"caches"`           // traducteurs retirés de la liste
-	Nuit   nuitConf  `json:"nuit"`             // traductions de la nuit
-	Eveil  *bool     `json:"eveil,omitempty"`  // le PC reste éveillé, oui par défaut
+	Eveil  *bool     `json:"eveil,omitempty"`  // le PC reste éveillé pendant une traduction, oui par défaut
 }
 
 type model struct {
@@ -494,7 +493,9 @@ func deepl(ctx context.Context, key string, q trReq) (*trRes, *apiErr) {
 	}
 	return out, nil
 }
-func translate(ctx context.Context, key string, q trReq) (*trRes, *apiErr) {
+func translate(ctx context.Context, key string, q trReq) (rendu *trRes, rate *apiErr) {
+	fin := demande(ctx)
+	defer func() { fin(rate == nil) }()
 	m, ok := models()[q.Model]
 	if !ok {
 		return nil, &apiErr{Kind: "autre", Msg: "Modèle inconnu."}

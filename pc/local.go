@@ -9,10 +9,12 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 var localClient = &http.Client{Timeout: 20 * time.Minute, Transport: &http.Transport{Proxy: nil}}
@@ -179,11 +181,28 @@ const polish = `Tu es l'adaptateur final d'un manga pour son édition française
 Réécris chaque bulle pour qu'elle sonne comme une vraie réplique française, dite à voix haute. Lis toutes les bulles d'abord : elles forment un dialogue et doivent s'enchaîner.
 Si une bulle sonne déjà bien, garde-la telle quelle. Corrige les contresens en revenant à l'anglais. Garde le tutoiement ou le vouvoiement cohérent, le lexique et la fiche des personnages.`
 
+const maxReponse = 4096
+
+// placeReponse : jetons largement suffisants pour ces bulles. Gemma tourne parfois en rond : il est alors coupé bien avant la limite, et le second essai a deux fois plus de place.
+func placeReponse(q trReq, ids []int) int {
+	lettres := 0
+	for _, b := range q.Bubbles {
+		if slices.Contains(ids, b.ID) {
+			lettres += utf8.RuneCountInString(b.EN)
+		}
+	}
+	if q.Vary { // trois versions de la même bulle
+		lettres *= 3
+	}
+	return min(maxReponse, 600+25*len(ids)+lettres)
+}
+
 func localAsk(ctx context.Context, q trReq, sys, user string, schema map[string]any, ids []int, again bool) (*trRes, *apiErr) {
 	last := &apiErr{Kind: "refus", Msg: "Réponse de l'IA locale inutilisable pour cette page."}
+	place := placeReponse(q, ids)
 	for try := 0; try < 2; try++ {
 		res, e := localDo(ctx, "POST", "/api/chat", map[string]any{"model": q.Model, "stream": false, "think": false, "format": schema, "keep_alive": "10m", "truncate": false, "shift": false,
-			"options":  map[string]any{"num_ctx": 8192, "num_predict": 4096, "temperature": 0.3 + 0.4*float64(try)},
+			"options":  map[string]any{"num_ctx": 8192, "num_predict": min(maxReponse, place*(try+1)), "temperature": 0.3 + 0.4*float64(try)},
 			"messages": []any{map[string]any{"role": "system", "content": sys}, map[string]any{"role": "user", "content": user}}})
 		if e != nil {
 			if ctx.Err() == nil && try == 0 && startOllama() && localWait(ctx, 20*time.Second) {

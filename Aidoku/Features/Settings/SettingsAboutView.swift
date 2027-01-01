@@ -12,8 +12,6 @@ struct SettingsAboutView: View {
         List {
             Section {
                 LabeledContent(NSLocalizedString("VERSION"), value: YomibulleVersion.name)
-            } footer: {
-                Text("Le même numéro sur iPad, iPhone et PC.")
             }
 
             Section {

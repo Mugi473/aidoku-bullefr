@@ -44,7 +44,7 @@ En webtoon (`mode: 'w'`), une bulle peut être à cheval sur deux images : les i
 - `pc/link.go` : port 8318, AES-256-GCM, appareil relié par QR code. Demandes : `bonjour`, `traduire`, `aide`, `envoi`, `relais`. `bonjour` renvoie `sait` : ce que cette version du PC connaît. Toujours garder la compatibilité avec une app plus ancienne.
 - `pc/envois.go` : file des chapitres envoyés, sur disque, `envois/<appareil>/<chapitre>/`. Côté iOS : `PCQueue.swift`.
 - Relais de synchro : dossiers `relais/synchro` et `relais/pages`. Côté iOS : `HomeRelay.swift`.
-- `pc/nuit.go` : traductions de la nuit depuis le dossier iCloud.
+- `pc/travail.go` : le PC ne reste éveillé que pendant une traduction.
 - Synchro : chaque appareil écrit ses fichiers (`avance-`, `bibliotheque-`, `marques-` + son identifiant) et lit ceux des autres, le plus récent gagne. Pages partagées : `hash-signature-rang-appareil`.
 - Données Windows : `%LOCALAPPDATA%\BulleFR`. Ce nom reste, sinon les données de l'utilisateur seraient perdues. Exports : `Documents\BulleFR`.
 

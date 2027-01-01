@@ -134,11 +134,17 @@ actor HomeRelay {
         return names
     }
 
+    /// Le PC a-t-il une version de cette page ?
+    func has(_ hash: String) async -> Bool { await pageNames().contains { $0.hasPrefix(hash + "-") } }
+
     /// Rien si la page n'est plus là. Une image vide : page sans dialogue.
     func page(_ name: String) async -> (image: Data, bubbles: String?)? {
-        guard let image = try? await ask("lire", "pages", name + ".jpg").b ?? Data() else { return nil }
-        if image.isEmpty { return (image, nil) }
-        guard let data = try? await ask("lire", "pages", name + ".json").b, let bubbles = String(data: data, encoding: .utf8) else { return nil }
+        // demandés ensemble, et attendus tous les deux : une demande abandonnée passerait pour un PC éteint
+        async let picture = ask("lire", "pages", name + ".jpg")
+        async let text = ask("lire", "pages", name + ".json")
+        guard let answers = try? await (picture, text) else { return nil }
+        guard let image = answers.0.b, !image.isEmpty else { return (Data(), nil) }
+        guard let data = answers.1.b, let bubbles = String(data: data, encoding: .utf8) else { return nil }
         return (image, bubbles)
     }
 

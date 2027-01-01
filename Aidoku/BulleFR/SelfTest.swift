@@ -852,7 +852,8 @@ enum SelfTest {
         let isSent = await list("synchro").contains("avance-\(CloudSync.device).json")
         await HomeRelay.shared.share("essai-sign-3-\(CloudSync.device)", image: Data([1, 2, 3]), bubbles: "{}")
         let page = await HomeRelay.shared.page("essai-sign-3-\(CloudSync.device)")
-        result["relais-pc"] = isReceived && isSent && page?.image.count == 3
+        let isKnown = await HomeRelay.shared.has("essai"), isUnknown = await HomeRelay.shared.has("ess")
+        result["relais-pc"] = isReceived && isSent && page?.image.count == 3 && isKnown && !isUnknown
         result["relais-pc-detail"] = [isReceived, isSent, page != nil]
         result["relais-pc-avance"] = CoreDataManager.shared.getProgress(chapterId: .init(sourceKey: "local", mangaKey: manga.key, chapterKey: chapter.key)).progress ?? -9
         await CloudSync.shared.forget()
@@ -1885,7 +1886,7 @@ enum SelfTest {
         await pause(1)
         if let text = controller.statusText { texts.append(text) }
         result["suivi-textes"] = texts
-        result["suivi"] = texts.contains { $0.contains("/") } && texts.last?.hasPrefix("Chapitre traduit") == true
+        result["suivi"] = texts.contains { $0.contains("/") } && texts.last?.hasPrefix("Chapitre") == true && texts.last?.contains("traduit") == true
         photo("w8-suivi")
         let next = await LocalFileDataManager.shared.fetchChapters(mangaId: manga.key).first { $0.chapterNumber == 8 }
         if let next { result["suivant"] = await wait(120) { ChapterTranslator.shared.finished[ChapterTranslator.id(manga, next)] != nil } }

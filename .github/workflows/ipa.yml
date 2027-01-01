@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version-file: moteur/bullefr/go.mod, cache: false }
+        with: { go-version-file: pc/go.mod, cache: false }
       - run: |
           mkdir -p out
           X=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -vi -E 'beta|candidate' | sort -V | tail -1); [ -n "$X" ] && sudo xcode-select -s "$X"
@@ -29,8 +29,8 @@ jobs:
       - name: Convertit les modèles de lecture pour la puce IA
         run: |
           pip install -q coremltools==9.0 onnx onnxruntime pillow
-          cd moteur/vision; python3 convertir.py ../bullefr/web/models "$GITHUB_WORKSPACE/Aidoku/BulleFR/Modeles" 2>&1 | grep -E " ko$|Error|rror:"
-          unzip -qo "$GITHUB_WORKSPACE/essais/Essai 001.cbz" -d /tmp/page; python3 verifier.py ../bullefr/web/models "$GITHUB_WORKSPACE/Aidoku/BulleFR/Modeles" "$(find /tmp/page -type f \( -name '*.jpg' -o -name '*.png' \) | sort | head -1)" 2>&1 | grep -E "detecteur|lecteur|rror"
+          cd moteur/vision; python3 convertir.py ../../pc/web/models "$GITHUB_WORKSPACE/Aidoku/BulleFR/Modeles" 2>&1 | grep -E " ko$|Error|rror:"
+          unzip -qo "$GITHUB_WORKSPACE/essais/Essai 001.cbz" -d /tmp/page; python3 verifier.py ../../pc/web/models "$GITHUB_WORKSPACE/Aidoku/BulleFR/Modeles" "$(find /tmp/page -type f \( -name '*.jpg' -o -name '*.png' \) | sort | head -1)" 2>&1 | grep -E "detecteur|lecteur|rror"
       # l'essai passe en premier : une erreur arrête tout avant la longue fabrication de l'IPA
       - name: Essai dans les simulateurs
         if: inputs.essai

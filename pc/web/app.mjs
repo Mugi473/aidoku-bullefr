@@ -43,7 +43,7 @@ const saveConf = () => fetch('api/conf', { method: 'PUT', headers: H, body: JSON
 async function puce(q) { const r = await NATIF.postMessage(JSON.stringify(q)).then(JSON.parse, () => ({ kind: 'moteur', msg: 'L\'app n\'a pas répondu.' })); if (r.msg) throw r; return r; }
 async function api(path, method, body) { if (NATIF && path === 'api/translate') { const q = JSON.parse(body); if (surPuce(q.model)) return puce({ cmd: 'traduire', ...q }); }
   if (NATIF && path === 'api/conf' && method === 'GET') { const r = await (await fetch(path, { headers: H })).json(), l = await puce({ cmd: 'liste' }); for (const m of l.modeles) r.models[m] = { provider: m.startsWith('ia:') ? 'ia' : 'apple', in: 0, out: 0 }; r.keys.apple = r.keys.ia = true; return r; }
-  let r; try { r = await fetch(path, { method, headers: H, body }); } catch { throw { kind: 'reseau', msg: 'BulleFR ne répond plus.' }; } if (r.ok) return r.json(); let e; try { e = await r.json(); } catch { e = { kind: 'autre', msg: 'Erreur ' + r.status }; } throw e; }
+  let r; try { r = await fetch(path, { method, headers: H, body, signal: path === 'api/translate' ? window.bulleArret?.signal : undefined }); } catch { throw { kind: 'reseau', msg: 'BulleFR ne répond plus.' }; } if (r.ok) return r.json(); let e; try { e = await r.json(); } catch { e = { kind: 'autre', msg: 'Erreur ' + r.status }; } throw e; }
 // --- Réglages par série : lexique et sens de lecture
 let series = {}; const skey = s => clean(s || '').toLowerCase(), sget = s => series[skey(s)] ??= { terms: [] };
 let sk; const saveSeries = () => { clearTimeout(sk); sk = setTimeout(() => fetch('api/series', { method: 'PUT', headers: H, body: JSON.stringify(series) }).catch(() => toast('Le lexique n\'a pas pu être enregistré.')), 400); };

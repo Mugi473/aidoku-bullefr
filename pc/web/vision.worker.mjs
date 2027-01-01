@@ -255,7 +255,7 @@ function chooseFonts(res) { // même lettrage sur toute la page, sauf si une bul
   const tot = new Float32Array(STY.length); for (const r of res) if (r.sty) r.sty.s.forEach((v, i) => tot[i] += v * r.sty.k); const top = a => a.reduce((m, v, i) => v > a[m] ? i : m, 0), pg = top(tot);
   for (const r of res) { let i = pg; if (r.sty) { const j = top(r.sty.s); if (r.sty.s[j] - r.sty.s[pg] > .18 && r.sty.s[j] > (r.sty.k > 14 ? .2 : .5)) i = j; } if (res.some(x => x.sty)) { r.font = STY[i][0]; r.ital = STY[i][1]; } } }
 
-async function analyse({ bitmap, region, serie }) {
+async function analyse({ bitmap, region, serie, haut }) {
   const T0 = performance.now(), D0 = { puce: 0 }; mesure = D0;
   const W = bitmap.width, H = bitmap.height, cv = new OffscreenCanvas(W, H), G = cv.getContext('2d', { willReadFrequently: true });
   G.fillStyle = '#fff'; G.fillRect(0, 0, W, H); G.drawImage(bitmap, 0, 0); bitmap.close();
@@ -275,7 +275,8 @@ async function analyse({ bitmap, region, serie }) {
     let bs = [], segs = [];
     for (const t of tiles) { const { boxes, seg } = await detectTile(cv, ...t); bs.push(...boxes.map(b => ({ ...b, seg }))); segs.push(seg); }
     bs = nms(bs); const strong = bs.filter(b => b.s > .35 || b.w * b.h < W * H * .06); bs = strong.slice(); for (const s of segs) for (const x of leftovers(s, bs)) if (!strong.some(b => inter(x, b) > 0)) { bs.push(x); strong.push(x); }
-    for (const b of bs) jobs.push({ box: b, seg: b.seg });
+    // au-delà de « haut » commence l'image suivante : elle sera lue à son tour
+    for (const b of bs) if (!haut || b.y < haut - 3) jobs.push({ box: b, seg: b.seg });
   }
   const res = [], all = [];
   for (const { box, seg } of jobs) {

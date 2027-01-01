@@ -23,10 +23,9 @@ buildServer.json
 
 # Moteur BulleFR
 moteur/lib/
-moteur/bullefr/vision_ios.go
 Aidoku/BulleFR/Modeles/
 __pycache__/
-moteur/bullefr/dist/
 out/
 Payload/
 depot/
+moteur/bullefr/

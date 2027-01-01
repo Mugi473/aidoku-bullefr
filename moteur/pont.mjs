@@ -7,8 +7,8 @@ const seriesReady = () => serieOK ??= api('api/series', 'GET').then(r => { if (!
 let lkVrai = null, lkGarde = false; const lkMod = o => o.modele ?? lkVrai ?? conf.model;
 const lkSign = (serie, m, mode) => { const c = { serie }, v = m && viteOn(m) ? ['v'] : []; return hash(JSON.stringify(['forme2', ...(mode === 'w' ? ['w'] : []), ...v, m, m ? conf.style ?? 'libre' : '', termsOf(c), m ? sheet(c) : 0, series[skey(serie)]?.font || ''])); };
 // Règles de style envoyées à DeepL avec le texte, si l'app le demande. Les pages déjà faites restent bonnes : les refaire coûterait du crédit
-let lkRegles = false, lkPlus = null; const lkApi = api, lkIA = m => !!m && !brute(m), REGLES = ['Français parlé et naturel, comme les dialogues d\'un manga publié en France.', 'Rends les expressions et les jeux de mots par un équivalent français, jamais mot à mot.', 'Phrases courtes : la traduction doit tenir dans une bulle, sans rien ajouter.', 'Garde les cris, les hésitations et la ponctuation expressive.'];
-api = (path, method, body) => { if (lkRegles && path === 'api/translate') { const q = JSON.parse(body); if (q.model === 'deepl') body = JSON.stringify({ ...q, consignes: REGLES }); }
+let lkRegles = false, lkPlus = null; const lkApi = api, lkIA = m => !!m && !brute(m);
+api = (path, method, body) => { if (path === 'api/translate') { const q = JSON.parse(body); if (q.model === 'deepl') body = JSON.stringify({ ...q, consignes: lkRegles ? REGLES : undefined }); }
   // hors lecture : résumé des chapitres d'avant et corrections faites à la main
   if (lkPlus && path === 'api/translate') { const q = JSON.parse(body); if (lkIA(q.model)) body = JSON.stringify({ ...q, ...lkPlus }); } return lkApi(path, method, body); };
 // --- Mémoire de l'histoire, relecture et textes de la fiche

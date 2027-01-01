@@ -192,6 +192,11 @@ extension TabBarController {
         searchController.search(for: query)
     }
 
+    /// Appelé par les écrans d'Aidoku. Yomibulle montre l'avancée de la bibliothèque ailleurs : il n'y a pas de bandeau à déplacer.
+    func setTabBarHidden(_ hidden: Bool) {
+        if #available(iOS 18.0, *) { isTabBarHidden = hidden }
+    }
+
     override func viewDidLayoutSubviews() {
         updateFrame()
     }

@@ -6,9 +6,11 @@ CHROME=${CHROME:-$(ls -d "/Applications/Google Chrome.app/Contents/MacOS/Google 
 # la fenêtre du PC : sans elle, personne ne traduit les chapitres envoyés
 [ -n "$CHROME" ] || { (cd /tmp && npx -y playwright@latest install chromium >/tmp/pc/playwright.log 2>&1); CHROME=$(find ~/Library/Caches/ms-playwright -type f \( -name 'Google Chrome for Testing' -o -name Chromium -o -name 'headless_shell' -o -name chrome-headless-shell \) | head -1); }
 echo "navigateur du PC : ${CHROME:-aucun}"
-pc() { rm -f out/pc.url; HOME=/tmp/pc BULLEFR_TEST_API=http://127.0.0.1:9913 out/pc > out/pc.url & P=$!; for _ in $(seq 1 30); do [ -s out/pc.url ] && break; sleep 1; done; sleep 2; U=$(head -1 out/pc.url); curl -sN "${U%%/\?*}/api/alive?t=${U##*=}" >/dev/null & A=$!; "$CHROME" --headless=new --no-first-run --disable-gpu --use-mock-keychain --enable-logging=stderr --user-data-dir=/tmp/pc/chrome --remote-debugging-port=9222 "$U" >/tmp/pc/chrome.log 2>&1 & G=$!
+pc() { rm -f out/pc.url; HOME=/tmp/pc BULLEFR_TEST_API=http://127.0.0.1:9913 out/pc > out/pc.url & P=$!; for _ in $(seq 1 30); do [ -s out/pc.url ] && break; sleep 1; done; sleep 2; U=$(head -1 out/pc.url); curl -sN "${U%%/\?*}/api/alive?t=${U##*=}" >/dev/null & A=$!; navigateur; }
+lance() { "$CHROME" --headless=new --no-first-run --disable-gpu --use-mock-keychain --enable-logging=stderr --user-data-dir=/tmp/pc/chrome --remote-debugging-port=9222 "$U" >/tmp/pc/chrome.log 2>&1 & G=$!; }
+navigateur() { lance
   # au premier lancement, le réseau de Chrome tombe parfois juste avant d'ouvrir la page : on la rouvre
-  for n in 1 2 3 4; do sleep 15; curl -s "http://127.0.0.1:9222/json" > /tmp/pc/onglets.log; grep -q '"title": "Yomibulle"' /tmp/pc/onglets.log && { echo "page du PC ouverte"; return; }; echo "page du PC rouverte"; curl -s -X PUT "http://127.0.0.1:9222/json/new?$U" >/dev/null; done; }
+  for n in 1 2 3 4; do sleep 15; curl -s "http://127.0.0.1:9222/json" > /tmp/pc/onglets.log; grep -q '"title": "Yomibulle"' /tmp/pc/onglets.log && { echo "page du PC ouverte"; return; }; echo "navigateur du PC relancé"; kill $G; sleep 3; rm -rf /tmp/pc/chrome; lance; done; }
 code() { curl -s -X POST -H "X-Token: ${U##*=}" "${U%%/\?*}/api/link" | python3 -c "import json,sys;print(json.load(sys.stdin).get('code',''))"; }
 one() { local nom=$1 T RT D C; shift
   read -r T RT < <(python3 essais/choix.py "$@"); [ -n "${T:-}" ] && D=$(xcrun simctl create "essai-$nom" "$T" "$RT")

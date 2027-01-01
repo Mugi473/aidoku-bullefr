@@ -37,7 +37,9 @@ actor HomeRelay {
     private var own: [String: Data] = [:]
     private var pushed: [String: Data] = [:]
     private var pages: (names: Set<String>, date: Date)?
-    private var refreshing: Task<Bool, Never>?
+    private var refreshing: Task<Void, Never>?
+    /// Du nouveau est arrivé, et la synchronisation ne l'a pas encore pris.
+    private var hasNews = false
 
     var isReachable: Bool { Self.isOn && Date() > pausedUntil }
 
@@ -65,37 +67,42 @@ actor HomeRelay {
 
     /// Envoie ce qui a changé ici et prend ce qui a changé ailleurs. Vrai s'il y a du nouveau.
     func refresh() async -> Bool {
-        if let refreshing { return await refreshing.value }
-        guard isReachable, Reachability.getConnectionType() == .wifi else { return false }
-        let task = Task { await exchange() }
-        refreshing = task
-        defer { refreshing = nil }
-        return await task.value
+        await run()
+        defer { hasNews = false }
+        return hasNews
     }
 
-    private func exchange() async -> Bool {
+    private func run() async {
+        if let refreshing { return await refreshing.value }
+        guard isReachable, Reachability.getConnectionType() == .wifi else { return }
+        let task = Task { await exchange() }
+        refreshing = task
+        await task.value
+        refreshing = nil
+    }
+
+    private func exchange() async {
         do {
             for (name, data) in own where pushed[name] != data {
                 _ = try await ask("ecrire", "synchro", name, body: data)
                 pushed[name] = data
             }
-            var hasNews = false
             for file in try await ask("liste", "synchro").l ?? [] where !file.n.contains(CloudSync.device) && file.n.hasSuffix(".json") {
                 guard received[file.n]?.stamp != file.t, let data = try await ask("lire", "synchro", file.n).b else { continue }
                 // le même contenu, réécrit : rien de nouveau
                 if received[file.n]?.data != data { hasNews = true }
                 received[file.n] = (file.t, data)
             }
-            return hasNews
         } catch {
-            return false
+            LogManager.logger.info("Relais du PC : \(error)")
         }
     }
 
     func save(_ kind: String, _ data: Data) async {
         guard Self.isOn, Self.kinds.contains(kind) else { return }
         own["\(kind)-\(CloudSync.device).json"] = data
-        _ = await refresh()
+        // ce qui arrive en même temps reste signalé pour la prochaine synchronisation
+        await run()
     }
 
     /// Fichiers des autres appareils. Ils s'ajoutent à ceux d'iCloud : le changement le plus récent gagne de toute façon.

@@ -22,7 +22,7 @@ export function setupLive({ $, el, toast, translateLive, H, site }) {
   const put = o => { cv.width = o.width; cv.height = o.height; cv.getContext('2d').drawImage(o, 0, 0); };
   async function preview() { try { put(await grab(crop)); } catch (e) { msg.textContent = 'Capture impossible : ' + e.message + '.'; } }
   async function shot() { if (busy || !stream || framing) return; busy = true; ui(); msg.textContent = 'Lecture et traduction…';
-    try { const o = await grab(crop); if (flat(o)) { msg.textContent = 'L\'image reçue est vide. La fenêtre est peut-être réduite, ou ce site bloque la capture d\'écran : dans ce cas, BulleFR ne peut pas le traduire.'; return; }
+    try { const o = await grab(crop); if (flat(o)) { msg.textContent = 'L\'image reçue est vide. La fenêtre est peut-être réduite, ou ce site bloque la capture d\'écran : dans ce cas, Yomibulle ne peut pas le traduire.'; return; }
       put(o); const p = { blob: await o.convertToBlob({ type: 'image/png' }), st: '', bubbles: [], ch }; ch.pages.push(p); const r = await translateLive(p); for (const q of ch.pages.slice(0, -1)) q.blob = null; ch.pages = ch.pages.slice(-2); page = p; fr = true; orig.textContent = 'Voir l\'original'; await paint(); msg.textContent = r;
     } catch (e) { msg.textContent = 'Échec : ' + e.message; } finally { busy = false; ui(); } }
   async function paint() { if (!page) return; const c = document.createElement('canvas'); await paint.render(page, c, fr); put(c); }

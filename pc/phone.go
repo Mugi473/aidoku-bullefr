@@ -102,11 +102,11 @@ func phoneSeries(root *os.Root) []phoneSerie {
 	return out
 }
 
-var phonePage = template.Must(template.New("p").Parse(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BulleFR</title><style>
+var phonePage = template.Must(template.New("p").Parse(`<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Yomibulle</title><style>
 :root{color-scheme:dark}body{margin:0;padding:20px 16px 60px;background:#202124;color:#f1efe9;font:17px/1.45 -apple-system,system-ui,sans-serif}h1{font-size:26px;margin:0 0 4px}h1 b{color:#e5533d}p{margin:6px 0;color:#b9b7b1}
 details{background:#2a2b2f;border-radius:12px;padding:4px 14px;margin:14px 0}summary{padding:12px 0;font-weight:600;overflow-wrap:anywhere}summary small{display:block;font-weight:400;color:#b9b7b1}
 a{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:48px;color:#f1efe9;text-decoration:none;border-top:1px solid #3d3f45;overflow-wrap:anywhere}a small{color:#b9b7b1;flex:none}a.all{background:#c9412c;border:0;border-radius:10px;padding:0 14px;margin:8px 0 12px;font-weight:600}a.all small{color:#fff}.ok small{color:#7fd0a0}ol{padding-left:22px;color:#d8d6d0}li{margin:8px 0}code{color:#ffd166}</style></head><body>
-<h1>Bulle<b>FR</b></h1><p>Tes chapitres traduits. Garde BulleFR ouvert sur le PC pendant le téléchargement.</p>
+<h1>Yomi<b>bulle</b></h1><p>Tes chapitres traduits. Garde Yomibulle ouvert sur le PC pendant le téléchargement.</p>
 <details><summary>Comment les ajouter à Tachimanga</summary><ol>
 <li><b>Nouvelle série :</b> touche « Toute la série ». Dans l'app Fichiers, ouvre Téléchargements et touche le .zip : un dossier apparaît. Déplace ce dossier dans <code>Sur mon iPhone › Tachimanga › local</code>.</li>
 <li><b>Série déjà présente :</b> touche seulement le nouveau chapitre, puis déplace le fichier .cbz dans le dossier de cette série.</li>

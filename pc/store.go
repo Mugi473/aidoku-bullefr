@@ -90,7 +90,7 @@ func scanLib(root *os.Root) []libItem {
 			return nil
 		}
 		if d.IsDir() {
-			// les exports de BulleFR ne sont pas des chapitres à traduire
+			// les exports de Yomibulle ne sont pas des chapitres à traduire
 			if a, e := filepath.Abs(filepath.Join(root.Name(), filepath.FromSlash(p))); p != "." && e == nil && strings.EqualFold(a, exp) {
 				return fs.SkipDir
 			}

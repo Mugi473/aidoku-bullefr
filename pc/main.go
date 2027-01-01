@@ -1,4 +1,4 @@
-// BulleFR : petit serveur local + fenêtre Edge/Chrome. Rien ne sort du PC.
+// Yomibulle : petit serveur local + fenêtre Edge/Chrome. Rien ne sort du PC.
 package main
 
 import (
@@ -107,7 +107,7 @@ func handler(token, host string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(502)
-		io.WriteString(w, `{"kind":"autre","msg":"ferme toutes les fenêtres de BulleFR, y compris les sites ouverts, puis relance l'app"}`)
+		io.WriteString(w, `{"kind":"autre","msg":"ferme toutes les fenêtres de Yomibulle, y compris les sites ouverts, puis relance l'app"}`)
 	}))
 	mux.HandleFunc("POST /api/engine", auth(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 16384))
@@ -201,7 +201,7 @@ func open(url string) {
 	o := url[:strings.Index(url[8:], "/")+8]
 	os.Remove(filepath.Join(profile(), "DevToolsActivePort"))
 	args := []string{"--app=" + url, "--user-data-dir=" + profile(), "--no-first-run", "--no-default-browser-check", "--window-size=1400,900",
-		// pilotage local de la fenêtre de lecture, réservé à la page de BulleFR
+		// pilotage local de la fenêtre de lecture, réservé à la page de Yomibulle
 		"--remote-debugging-port=0", "--remote-allow-origins=" + o,
 		"--disable-features=Translate,msEdgeTranslate", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"}
 	if runtime.GOOS != "windows" {
@@ -217,7 +217,7 @@ func open(url string) {
 	exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
 
-// adresse de pilotage écrite par Edge/Chrome dans le profil de BulleFR
+// adresse de pilotage écrite par Edge/Chrome dans le profil de Yomibulle
 func cdpURL() string {
 	b, e := os.ReadFile(filepath.Join(profile(), "DevToolsActivePort"))
 	l := strings.Fields(string(b))

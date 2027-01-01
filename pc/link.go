@@ -311,7 +311,7 @@ func savePC(p *pcLink) error {
 var hostOK = regexp.MustCompile(`^[A-Za-z0-9.-]{1,120}$`)
 
 func parseLink(s string) (*pcLink, error) {
-	bad := errors.New("Ce code n'est pas un code de liaison BulleFR.")
+	bad := errors.New("Ce code n'est pas un code de liaison Yomibulle.")
 	u, e := url.Parse(strings.TrimSpace(s))
 	if e != nil || u.Scheme != "bullefr" || u.Host != "lier" {
 		return nil, bad
@@ -333,7 +333,7 @@ func parseLink(s string) (*pcLink, error) {
 
 var pcClient = &http.Client{Timeout: 20 * time.Minute, Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-var errPC = errors.New("Ton PC ne répond pas. Vérifie qu'il est allumé, que BulleFR y est ouvert et que vous êtes sur le même Wi-Fi.")
+var errPC = errors.New("Ton PC ne répond pas. Vérifie qu'il est allumé, que Yomibulle y est ouvert et que vous êtes sur le même Wi-Fi.")
 
 func (p *pcLink) ask(ctx context.Context, host string, q linkReq) (*linkRes, error) {
 	q.TS = time.Now().Unix()
@@ -498,7 +498,7 @@ func linkRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc
 			x, e := p.hello(r.Context(), r.URL.Query().Get("name"))
 			if e != nil {
 				if e == errPC {
-					e = errors.New("Le PC ne répond pas. Vérifie le Wi-Fi, laisse le QR code affiché sur le PC, et autorise « Réseau local » pour BulleFR dans Réglages.")
+					e = errors.New("Le PC ne répond pas. Vérifie le Wi-Fi, laisse le QR code affiché sur le PC, et autorise « Réseau local » pour Yomibulle dans Réglages.")
 				}
 				bad(w, e.Error())
 				return
@@ -526,7 +526,7 @@ func linkRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc
 			return
 		}
 		if e := linkListen(); e != nil {
-			bad(w, "Windows refuse d'ouvrir la liaison. Ferme les autres fenêtres de BulleFR puis réessaie.")
+			bad(w, "Windows refuse d'ouvrir la liaison. Ferme les autres fenêtres de Yomibulle puis réessaie.")
 			return
 		}
 		id, key := make([]byte, 8), make([]byte, 32)

@@ -1,6 +1,6 @@
 package main
 
-// Page « moteur » invisible : elle lit et traduit pendant que la fenêtre de BulleFR affiche un site.
+// Page « moteur » invisible : elle lit et traduit pendant que la fenêtre de Yomibulle affiche un site.
 // Edge/Chrome la garde en vie tant que cette connexion locale reste ouverte.
 import (
 	"bufio"

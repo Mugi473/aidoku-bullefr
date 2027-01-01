@@ -157,7 +157,7 @@ window.lecteur = {
   async reglage(o) { return lkTry(async () => { await this.pret(); const S = o.serie ? sget(o.serie) : null, prix = m => { const x = 20 * guessCost(m); return (x < .1 ? x.toFixed(2) : x.toFixed(1) + '0').replace('.', ',') + ' $'; };
     const pc = async r => { await reModels(); return { relie: !!r.linked, pret: !!r.up, ollama: !!r.ollama, nom: r.name || '', modeles: Object.keys(LABEL).filter(m => models[m]?.provider === 'pc').map(m => LABEL[m]) }; };
     switch (o.q) {
-      case 'cles': return { style: conf.style ?? 'libre', plafond: conf.cap, memoire: mem.size, services: Object.keys(WHERE).map(p => ({ id: p, nom: NAME[p], cle: !!keys[p], site: WHERE[p][0], info: WHERE[p][1].replace(/ BulleFR groupe .*$/, ''), modeles: Object.keys(LABEL).filter(m => models[m]?.provider === p).map(m => ({ nom: LABEL[m], prix: prix(m) })) })) };
+      case 'cles': return { style: conf.style ?? 'libre', plafond: conf.cap, memoire: mem.size, services: Object.keys(WHERE).map(p => ({ id: p, nom: NAME[p], cle: !!keys[p], site: WHERE[p][0], info: WHERE[p][1].replace(/ Yomibulle groupe .*$/, ''), modeles: Object.keys(LABEL).filter(m => models[m]?.provider === p).map(m => ({ nom: LABEL[m], prix: prix(m) })) })) };
       case 'style': conf.style = o.v; await saveConf(); return {};
       case 'plafond': if (!(o.v > 0)) throw { msg: 'Indique un plafond supérieur à 0.' }; conf.cap = o.v; await saveConf(); return {};
       case 'cle': await api('api/key?p=' + o.service, 'PUT', o.v.trim()); keys[o.service] = true; return {};

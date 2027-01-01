@@ -7,8 +7,8 @@ BLOCK "StringFileInfo"
 BEGIN
 BLOCK "040C04B0"
 BEGIN
-VALUE "FileDescription", "BulleFR"
-VALUE "ProductName", "BulleFR"
+VALUE "FileDescription", "Yomibulle"
+VALUE "ProductName", "Yomibulle"
 VALUE "FileVersion", "2.10.0"
 END
 END

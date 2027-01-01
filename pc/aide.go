@@ -177,7 +177,7 @@ func pcAide(ctx context.Context, q aideReq) (*aideRes, *apiErr) {
 		}
 		if r, e = p.ask(ctx, p.Hosts[0], linkReq{Op: "aide", A: &q}); e != nil {
 			// le PC répond, mais ne connaît pas cette demande
-			return nil, &apiErr{Kind: "version", Msg: "Mets BulleFR à jour sur ton PC pour la mémoire de l'histoire et la relecture."}
+			return nil, &apiErr{Kind: "version", Msg: "Mets Yomibulle à jour sur ton PC pour la mémoire de l'histoire et la relecture."}
 		}
 	}
 	if r.A == nil {

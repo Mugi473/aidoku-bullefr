@@ -300,6 +300,19 @@ enum SelfTest {
         await pause(2)
         photo("s3-reglages-fiche")
         host?.dismiss(animated: false)
+        await pause(1)
+        // la fiche déjà ouverte doit changer de couleur sans être rouverte
+        ThemeColor.choose("bleu")
+        await pause(1)
+        photo("s4-fiche-bleue")
+        host?.present(form(ThemeColorSettingsView()), animated: false)
+        await pause(2)
+        photo("s5-couleur")
+        host?.dismiss(animated: false)
+        let isReadable = ThemeColor.text(ThemeColor.color("#FFFFFF")) != "#FFFFFF" && ThemeColor.text(ThemeColor.color("#2F7FF0")) == "#2F7FF0"
+        result["couleur"] = isReadable && ThemeColor.text(ThemeColor.current) == "#2F7FF0" && ThemeColor.color("abîmé") == .systemPink
+        ThemeColor.choose(ThemeColor.start)
+        await pause(1)
         SeriesTranslation.set(wasOn, manga)
         _ = await wait(60) { !translator.isRunning }
         await TranslationCenter.shared.store.removeAll()

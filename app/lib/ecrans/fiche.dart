@@ -33,9 +33,9 @@ class _Fiche extends State<Fiche> {
             padding: EdgeInsets.zero,
             minimumSize: const Size(40, 32),
             borderRadius: BorderRadius.circular(6),
-            color: plein ? accent : context.rempli,
+            color: plein ? context.accent : context.rempli,
             onPressed: a,
-            child: Icon(i, size: 17, color: plein ? CupertinoColors.white : accent),
+            child: Icon(i, size: 17, color: plein ? CupertinoColors.white : context.accent),
           ),
         ),
       );
@@ -81,7 +81,7 @@ class _Fiche extends State<Fiche> {
                 const SizedBox(height: 16),
                 if (s.locale)
                   CupertinoButton(
-                    color: accent,
+                    color: context.accent,
                     disabledColor: context.rempli,
                     borderRadius: BorderRadius.circular(25),
                     onPressed: p == null ? null : lire,
@@ -100,7 +100,7 @@ class _Fiche extends State<Fiche> {
                 const SizedBox(height: 18),
                 Row(children: [
                   Expanded(child: Text(s.locale ? nChapitres(l.length) : '${nChapitres(l.length)} ${l.length > 1 ? 'connus' : 'connu'}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
-                  Rond(recents ? CupertinoIcons.sort_down : CupertinoIcons.sort_up, recents ? 'Les derniers d’abord' : 'Les premiers d’abord', (_) => d.regler('recents', !recents), couleur: accent),
+                  Rond(recents ? CupertinoIcons.sort_down : CupertinoIcons.sort_up, recents ? 'Les derniers d’abord' : 'Les premiers d’abord', (_) => d.regler('recents', !recents), couleur: context.accent),
                 ]),
               ]),
             ),
@@ -147,7 +147,7 @@ class _Fiche extends State<Fiche> {
             ]),
           ),
           if (s.locale && !c.surPC) Semantics(label: 'Dans iCloud, pas encore sur ce PC', child: Icon(CupertinoIcons.cloud_download, size: 18, color: context.gris)),
-          if (c.marque) const Padding(padding: EdgeInsets.only(left: 10), child: Icon(CupertinoIcons.bookmark_fill, size: 16, color: accent)),
+          if (c.marque) Padding(padding: const EdgeInsets.only(left: 10), child: Icon(CupertinoIcons.bookmark_fill, size: 16, color: context.accent)),
         ]),
       ),
     );

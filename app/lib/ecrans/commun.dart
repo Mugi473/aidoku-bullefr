@@ -115,7 +115,7 @@ Future<void> categories(BuildContext context, Serie s) {
                 action: () => maj(() => prises.contains(n) ? prises.remove(n) : prises.add(n)),
                 child: SizedBox(
                   height: 38,
-                  child: Row(children: [Expanded(child: Text(n, textAlign: TextAlign.left)), if (prises.contains(n)) const Icon(CupertinoIcons.checkmark, size: 18, color: accent)]),
+                  child: Row(children: [Expanded(child: Text(n, textAlign: TextAlign.left)), if (prises.contains(n)) Icon(CupertinoIcons.checkmark, size: 18, color: context.accent)]),
                 ),
               ),
             const SizedBox(height: 6),

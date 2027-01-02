@@ -188,6 +188,7 @@ struct YomibullePage: View {
         switch key {
             case "Yomibulle.traduction": TranslationSettingsView(isComplete: true)
             case "Yomibulle.onglets.page": TabsSettingsView()
+            case "Yomibulle.couleur.page": ThemeColorSettingsView()
             case "Yomibulle.icone.page": AppIconSettingsView()
             case "Yomibulle.fiche.page": SeriesPageSettingsView()
             case "Yomibulle.confort.page": ReaderComfortView()

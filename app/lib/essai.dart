@@ -63,6 +63,8 @@ class Essai {
     await photo('4-historique');
     a.aller(Onglet.reglages);
     await photo('5-parametres');
+    await a.depot.regler('couleur', 'bleu');
+    await photo('5b-couleur');
     a.aller(Onglet.recherche);
     a.recherche.text = 'so';
     await photo('6-recherche');

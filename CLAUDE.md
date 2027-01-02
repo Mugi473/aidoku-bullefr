@@ -41,6 +41,8 @@ Une **signature** résume traducteur, style, lexique, personnages et mode rapide
 
 En webtoon (`mode: 'w'`), une bulle peut être à cheval sur deux images : les images voisines sont nécessaires.
 
+Couleur du thème : `ThemeColor.swift` (iOS, remplace `Color.accentColor` dans toute l'app) et `app/lib/ecrans/couleur.dart` (PC). Garder la même palette et la même règle de lisibilité des deux côtés ; jamais de rose écrit en dur.
+
 ## Liaison PC et appareils
 
 - `pc/link.go` : port 8318, AES-256-GCM, appareil relié par QR code. Demandes : `bonjour`, `traduire`, `aide`, `envoi`, `relais`. `bonjour` renvoie `sait` : ce que cette version du PC connaît. Toujours garder la compatibilité avec une app plus ancienne.

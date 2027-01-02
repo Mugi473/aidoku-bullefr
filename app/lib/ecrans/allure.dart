@@ -6,10 +6,10 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 
-const accent = Color(0xFFEC445A);
-
 extension Teintes on BuildContext {
   bool get sombre => CupertinoTheme.brightnessOf(this) == Brightness.dark;
+  /// Couleur choisie dans les Paramètres.
+  Color get accent => CupertinoTheme.of(this).primaryColor;
   Color get fond => sombre ? const Color(0xFF000000) : const Color(0xFFFFFFFF);
   Color get carte => sombre ? const Color(0xFF1C1C1E) : const Color(0xFFF2F2F7);
   Color get texte => sombre ? const Color(0xFFFFFFFF) : const Color(0xFF000000);

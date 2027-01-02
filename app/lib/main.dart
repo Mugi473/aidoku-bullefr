@@ -11,6 +11,7 @@ import 'coeur/depot.dart';
 import 'ecrans/allure.dart';
 import 'ecrans/bibliotheque.dart';
 import 'ecrans/commun.dart';
+import 'ecrans/couleur.dart';
 import 'ecrans/fiche.dart';
 import 'ecrans/historique.dart';
 import 'ecrans/reglages.dart';
@@ -36,7 +37,7 @@ class App extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: CupertinoThemeData(
         brightness: b,
-        primaryColor: accent,
+        primaryColor: couleurTheme(Chez.de(context).reglage('couleur', 'rose')),
         scaffoldBackgroundColor: b == Brightness.dark ? CupertinoColors.black : CupertinoColors.white,
         textTheme: CupertinoTextThemeData(textStyle: TextStyle(fontFamily: 'Segoe UI Variable Text', fontSize: 15, color: texte)),
       ),
@@ -247,8 +248,8 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
                     padding: EdgeInsets.symmetric(horizontal: o == Onglet.recherche ? 11 : 16),
                     decoration: BoxDecoration(color: o == onglet ? context.rempli : context.rempli.withValues(alpha: 0), borderRadius: BorderRadius.circular(18)),
                     child: o == Onglet.recherche
-                        ? Icon(o.icone, size: 19, color: o == onglet ? accent : context.texte)
-                        : Text(o.nom, style: TextStyle(fontWeight: FontWeight.w600, color: o == onglet ? accent : context.texte)),
+                        ? Icon(o.icone, size: 19, color: o == onglet ? context.accent : context.texte)
+                        : Text(o.nom, style: TextStyle(fontWeight: FontWeight.w600, color: o == onglet ? context.accent : context.texte)),
                   ),
                 ),
               ),

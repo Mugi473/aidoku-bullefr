@@ -41,7 +41,7 @@ class BibliothequeState extends State<Bibliotheque> {
     final noms = ({for (final s in d.series) ...s.categories}).toList()..sort();
     final c = noms.contains(categorie) ? categorie : null;
     final l = q == null ? trier([for (final s in d.series) if (c == null || s.categories.contains(c)) s], d.reglage('tri', 'titre')) : trier([for (final s in d.toutes) if (q.isNotEmpty && s.titre.toLowerCase().contains(q) && (s.gardee || s.locale)) s], 'titre');
-    final ajout = CupertinoButton(color: accent, borderRadius: BorderRadius.circular(22), onPressed: widget.ajouter, child: const Text('Ajouter des CBZ', style: TextStyle(color: CupertinoColors.white)));
+    final ajout = CupertinoButton(color: context.accent, borderRadius: BorderRadius.circular(22), onPressed: widget.ajouter, child: const Text('Ajouter des CBZ', style: TextStyle(color: CupertinoColors.white)));
     if (l.isEmpty) {
       return q == null
           ? Vide(CupertinoIcons.book, 'Bibliothèque vide', 'Ajoute des CBZ, ou relie ton iPad : ses séries arriveront ici.', bouton: ajout)
@@ -77,7 +77,7 @@ class BibliothequeState extends State<Bibliotheque> {
         padding: const EdgeInsets.symmetric(horizontal: 14),
         minimumSize: const Size(0, 32),
         borderRadius: BorderRadius.circular(16),
-        color: choisie ? accent : context.rempli,
+        color: choisie ? context.accent : context.rempli,
         onPressed: () => setState(() => categorie = n),
         child: Text(n ?? 'Tout', style: TextStyle(fontSize: 14, color: choisie ? CupertinoColors.white : context.texte)),
       );
@@ -117,7 +117,7 @@ class _Case extends State<Case> {
                     top: 6,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(color: accent, borderRadius: BorderRadius.circular(6)),
+                      decoration: BoxDecoration(color: context.accent, borderRadius: BorderRadius.circular(6)),
                       child: Text('${widget.serie.nonLus}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: CupertinoColors.white)),
                     ),
                   ),

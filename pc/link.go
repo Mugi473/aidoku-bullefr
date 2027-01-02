@@ -87,6 +87,7 @@ var links struct {
 	srv    *http.Server
 	seen   map[string]time.Time // demandes déjà reçues, contre la répétition
 	loaded bool
+	vus    map[string]time.Time // dernière demande de chaque appareil
 }
 var linkBusy = make(chan struct{}, 1) // une traduction à la fois sur la carte graphique
 
@@ -114,7 +115,11 @@ func linkListen() error {
 	if links.srv != nil {
 		return nil
 	}
-	l, e := net.Listen("tcp4", ":"+strconv.Itoa(linkPort))
+	ou := ":" + strconv.Itoa(linkPort)
+	if p := os.Getenv("BULLEFR_TEST_PORT"); p != "" { // essais : ce PC seulement
+		ou = "127.0.0.1:" + p
+	}
+	l, e := net.Listen("tcp4", ou)
 	if e != nil {
 		return e
 	}
@@ -189,6 +194,12 @@ func linkServe(w http.ResponseWriter, r *http.Request) {
 			delete(links.seen, k)
 		}
 	}
+	if links.vus == nil {
+		links.vus = map[string]time.Time{}
+	}
+	if !fresh {
+		links.vus[id] = time.Now()
+	}
 	_, again := links.seen[nonce]
 	links.seen[nonce] = time.Now()
 	if !again && fresh && q.Op == "bonjour" && links.wait != nil && links.wait.ID == id {
@@ -200,6 +211,7 @@ func linkServe(w http.ResponseWriter, r *http.Request) {
 		links.wait = nil
 		e = linkSave()
 		fresh = false
+		links.vus[id] = time.Now()
 	}
 	links.Unlock()
 	if again || fresh || e != nil {
@@ -212,7 +224,7 @@ func linkServe(w http.ResponseWriter, r *http.Request) {
 		if !up && startOllama() {
 			up = localWait(r.Context(), 20*time.Second)
 		}
-		reply(linkRes{Up: up, Models: localModels(r.Context(), up), Sait: []string{"envois", "relais"}})
+		reply(linkRes{Up: up, Models: localModels(r.Context(), up), Sait: []string{"envois", "relais", "reserve"}})
 	case "envoi":
 		if q.E == nil {
 			no()

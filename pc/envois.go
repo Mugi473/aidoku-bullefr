@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -205,6 +206,71 @@ func envoisServir(d *device, q envReq) (*envRes, error) {
 	return nil, errors.New("demande inconnue")
 }
 
+// --- Les chapitres reçus laissent passer la lecture
+var (
+	envoiAvance    atomic.Int64 // dernière page finie, en millisecondes
+	lectureOccupee = func() bool { return false }
+	second         struct {
+		sync.Mutex
+		n       int
+		arreter map[int]context.CancelFunc
+	}
+)
+
+// cederEnvois arrête les traductions de chapitres reçus : elles seront redemandées plus tard
+func cederEnvois() {
+	second.Lock()
+	defer second.Unlock()
+	for _, f := range second.arreter {
+		f()
+	}
+}
+
+// enSecond : une demande venue de la page des chapitres reçus peut être arrêtée, et le dit
+func enSecond(f http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Envois") == "" {
+			f(w, r)
+			return
+		}
+		ctx, fin := context.WithCancel(r.Context())
+		defer fin()
+		second.Lock()
+		if second.arreter == nil {
+			second.arreter = map[int]context.CancelFunc{}
+		}
+		second.n++
+		n := second.n
+		second.arreter[n] = fin
+		second.Unlock()
+		defer func() { second.Lock(); delete(second.arreter, n); second.Unlock() }()
+		t := &tampon{code: 200, tete: http.Header{}}
+		f(t, r.WithContext(ctx))
+		if ctx.Err() != nil && r.Context().Err() == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(502)
+			json.NewEncoder(w).Encode(map[string]string{"kind": "interrompu", "msg": "La lecture passe devant."})
+			return
+		}
+		for k, v := range t.tete {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(t.code)
+		w.Write(t.b.Bytes())
+	}
+}
+
+// tampon retient une réponse, le temps de savoir si elle vaut
+type tampon struct {
+	code int
+	tete http.Header
+	b    bytes.Buffer
+}
+
+func (t *tampon) Header() http.Header         { return t.tete }
+func (t *tampon) WriteHeader(c int)           { t.code = c }
+func (t *tampon) Write(b []byte) (int, error) { return t.b.Write(b) }
+
 // recoller assemble les tranches d'une très longue image
 func recoller(tranches [][]byte, w, h int) ([]byte, error) {
 	if w < 1 || h < 1 || w > 20000 || h > 65500 {
@@ -320,6 +386,7 @@ func envoisRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFu
 		e := envoiChanger(d, j, func(x *envoi) error {
 			x.Pages[i] = pageEnvoi{St: q.St, V: x.Pages[i].V + 1, Msg: q.Msg}
 			travaille()
+			envoiAvance.Store(time.Now().UnixMilli())
 			return nil
 		})
 		if e != nil {
@@ -364,6 +431,13 @@ func envoisRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFu
 	}))
 	// une page lue en direct sur l'iPad passe avant la file
 	mux.HandleFunc("GET /api/envois/tour", auth(func(w http.ResponseWriter, r *http.Request) {
+		for lectureOccupee() { // ce qui est lu sur ce PC aussi
+			select {
+			case <-time.After(300 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
 		select {
 		case linkBusy <- struct{}{}:
 			<-linkBusy
@@ -380,6 +454,11 @@ type relReq struct {
 	D  string `json:"d"`  // dossier
 	N  string `json:"n,omitempty"`
 	B  []byte `json:"b,omitempty"`
+	// pages seulement
+	J   bool   `json:"j,omitempty"`   // liste : les images, sans leurs bulles
+	Dep int64  `json:"dep,omitempty"` // liste : ce qui a changé depuis, en millisecondes
+	S   string `json:"s,omitempty"`   // écriture : série et chapitre
+	C   string `json:"c,omitempty"`
 }
 type relFichier struct {
 	N string `json:"n"`
@@ -389,17 +468,21 @@ type relFichier struct {
 type relRes struct {
 	L []relFichier `json:"l,omitempty"`
 	B []byte       `json:"b,omitempty"`
+	G int64        `json:"g,omitempty"` // change quand des pages ont été retirées : la liste est à redemander en entier
 }
 
 var relNom = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$`)
 
 func relDossier(d string) (string, error) {
-	if d != "synchro" && d != "pages" {
+	if d != "synchro" {
 		return "", errors.New("dossier inconnu")
 	}
 	return filepath.Join(confDir(), "relais", d), nil
 }
 func relServir(q relReq) (*relRes, error) {
+	if q.D == "pages" {
+		return laReserve().servir(q)
+	}
 	d, e := relDossier(q.D)
 	if e != nil || (q.Op != "liste" && !relNom.MatchString(q.N)) {
 		return nil, errors.New("nom refusé")
@@ -411,10 +494,6 @@ func relServir(q relReq) (*relRes, error) {
 		for _, x := range l {
 			i, e := x.Info()
 			if e != nil || !i.Mode().IsRegular() || !relNom.MatchString(x.Name()) || !strings.HasPrefix(x.Name(), q.N) {
-				continue
-			}
-			if q.D == "pages" && time.Since(i.ModTime()) > 31*24*time.Hour {
-				os.Remove(filepath.Join(d, x.Name()))
 				continue
 			}
 			out.L = append(out.L, relFichier{x.Name(), i.ModTime().UnixMilli(), i.Size()})
@@ -488,7 +567,8 @@ func envoisMobile(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFu
 	}))
 	mux.HandleFunc("POST /api/pc/relais", auth(func(w http.ResponseWriter, r *http.Request) {
 		u := r.URL.Query()
-		q := relReq{Op: u.Get("op"), D: u.Get("d"), N: u.Get("n")}
+		q := relReq{Op: u.Get("op"), D: u.Get("d"), N: u.Get("n"), J: u.Get("j") != "", S: u.Get("s"), C: u.Get("c")}
+		q.Dep, _ = strconv.ParseInt(u.Get("dep"), 10, 64)
 		var e error
 		if q.Op == "ecrire" {
 			q.B, e = io.ReadAll(io.LimitReader(r.Body, maxEnvoi))

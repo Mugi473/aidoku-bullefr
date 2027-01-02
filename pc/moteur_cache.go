@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -73,31 +74,47 @@ func lancerMoteur(adresse string) func(context.Context) error {
 	}
 }
 
-// options de la page : seulement la lecture, sans les chapitres de l'iPad et de l'iPhone ; bulles cherchées par le processeur
+// options de la page : bulles cherchées par le processeur
 func options() (o string) {
-	if seul {
-		o += "&seul=1"
-	}
 	if os.Getenv("YOMIBULLE_CPU") != "" {
 		o += "&cpu=1"
 	}
 	return
 }
 
-var seul = os.Getenv("YOMIBULLE_SEUL") != ""
+var seul = os.Getenv("YOMIBULLE_SEUL") != "" // sans liaison ni chapitres reçus
 
-// service : sans fenêtre, jusqu'à ce que l'application ferme l'entrée
+// La page du lecteur ne démarre qu'à la première demande : ouvrir l'application pour la liaison ne coûte presque rien
+var lecteurDemande = make(chan struct{})
+var reveilleMoteur = sync.OnceFunc(func() { close(lecteurDemande) })
+
+// service : sans fenêtre, jusqu'à ce que l'application ferme l'entrée. Un chapitre reçu en cours se termine d'abord.
 func service(srv *http.Server, host, token string) {
-	ctx, fin := context.WithCancel(context.Background())
+	page := "http://" + host + "/relais.html?t=" + token + options()
+	lect, finLect := context.WithCancel(context.Background())
+	tout, finTout := context.WithCancel(context.Background())
+	var partis sync.WaitGroup
+	partis.Go(func() {
+		select {
+		case <-lecteurDemande:
+			surveiller(lect, lancerMoteur(page+"&seul=1"), attenteMoteur)
+		case <-lect.Done():
+		}
+	})
+	if !seul {
+		partis.Go(func() { garderLiaison(tout, 5*time.Second) })
+		partis.Go(func() { garderEnvois(tout, lancerMoteur(page), 3*time.Second, 2*time.Minute) })
+	}
 	json.NewEncoder(os.Stdout).Encode(map[string]string{"adresse": "http://" + host, "jeton": token})
-	arrete := make(chan struct{})
-	go func() {
-		surveiller(ctx, lancerMoteur("http://"+host+"/relais.html?t="+token+options()), attenteMoteur)
-		close(arrete)
-	}()
 	io.Copy(io.Discard, os.Stdin)
-	fin()
-	<-arrete
+	finLect()
+	lise().vouloir(lecture{})
+	if !seul {
+		envoiAvance.CompareAndSwap(0, time.Now().UnixMilli())
+		finirEnvois(envoisEnCours, func() time.Time { return time.UnixMilli(envoiAvance.Load()) }, resteEveille, time.Second)
+	}
+	finTout()
+	partis.Wait()
 	srv.Close()
 	localFree()
 }

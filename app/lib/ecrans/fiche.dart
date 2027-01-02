@@ -7,11 +7,14 @@ import '../coeur/depot.dart';
 import 'allure.dart';
 import 'commun.dart';
 import 'lecteur.dart';
+import 'liaison.dart';
 import 'traducteur.dart';
 
 class Fiche extends StatefulWidget {
-  const Fiche(this.source, this.id, {super.key});
+  const Fiche(this.source, this.id, {super.key, this.liaison});
   final String source, id;
+  /// Ouvre les réglages de la liaison.
+  final VoidCallback? liaison;
   @override
   State<Fiche> createState() => _Fiche();
 }
@@ -87,6 +90,7 @@ class _Fiche extends State<Fiche> {
                         petit(s.gardee ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark, 'Bibliothèque', s.gardee, () => s.gardee ? retirer(context, s) : d.garder(s, true)),
                         if (s.locale && Chez.moteur(context) != null && d.reglage('traduction.bouton', true))
                           petit(traduite(d, s) ? CupertinoIcons.captions_bubble_fill : CupertinoIcons.captions_bubble, traduite(d, s) ? 'Ne plus traduire cette série' : 'Traduire cette série', traduite(d, s), () => traduire(context, s)),
+                        if (Chez.moteur(context) != null && d.reglage('liaison.bouton', true)) BoutonLiaison(widget.liaison ?? () {}),
                       ]),
                     ]),
                   ),

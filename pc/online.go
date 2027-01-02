@@ -642,7 +642,7 @@ func onlineRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFu
 		}
 		js(w, json.RawMessage(b))
 	}))
-	mux.HandleFunc("POST /api/translate", auth(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/translate", auth(enSecond(func(w http.ResponseWriter, r *http.Request) {
 		var q trReq
 		if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&q) != nil || len(q.Bubbles) == 0 {
 			http.Error(w, "demande illisible", 400)
@@ -660,5 +660,5 @@ func onlineRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFu
 			return
 		}
 		js(w, out)
-	}))
+	})))
 }

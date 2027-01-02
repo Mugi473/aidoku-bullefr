@@ -37,6 +37,7 @@ dependencies:
   cupertino_icons: ^2.0.0
   cupertino_ui: ^1.1.8
   ffi: ^2.2.0
+  qr: ^4.0.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

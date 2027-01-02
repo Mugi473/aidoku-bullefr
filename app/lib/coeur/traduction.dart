@@ -25,9 +25,36 @@ class PageTraduite {
 
 typedef Traducteur = ({String id, String nom, String service, bool payant, bool pret});
 
+typedef AppareilRelie = ({String id, String nom, DateTime? vu});
+typedef ChapitreRecu = ({String id, String dev, String nom, String serie, String chap, int faites, int total, bool fini, String etape});
+typedef ChapitreGarde = ({String chap, int pages, int octets});
+typedef SerieGardee = ({String serie, int pages, int octets, List<ChapitreGarde> chaps});
+
+/// Où en est la liaison avec l'iPad et l'iPhone.
+class Liaison {
+  const Liaison({required this.ecoute, this.appareils = const [], this.recus = const []});
+  /// Faux : un autre Yomibulle ouvert sur ce PC la tient.
+  final bool ecoute;
+  final List<AppareilRelie> appareils;
+  final List<ChapitreRecu> recus;
+
+  /// Un appareil ouvert demande du nouveau toutes les cinq secondes.
+  static bool present(AppareilRelie a, [DateTime? maintenant]) => a.vu != null && (maintenant ?? DateTime.now()).difference(a.vu!).inSeconds < 30;
+  bool get active => appareils.any(present);
+
+  factory Liaison.lire(Map<Object?, Object?> j) => Liaison(
+        ecoute: j['ecoute'] as bool,
+        appareils: [for (final a in j['appareils'] as List) (id: a['id'] as String, nom: a['nom'] as String, vu: a['vu'] == 0 ? null : DateTime.fromMillisecondsSinceEpoch(a['vu'] as int))],
+        recus: [
+          for (final e in j['envois'] as List)
+            (id: e['id'] as String, dev: e['dev'] as String, nom: e['nom'] as String, serie: e['serie'] as String, chap: e['chap'] as String, faites: e['faites'] as int, total: e['total'] as int, fini: e['fini'] as bool, etape: e['etape'] as String),
+        ],
+      );
+}
+
 /// Lance le programme. Il s'arrête de lui-même quand l'app se ferme, car son entrée se ferme aussi.
-Future<Lien> lancerMoteur(String programme, String donnees, {required bool cpu}) async {
-  final p = await Process.start(programme, ['--service'], environment: {'BULLEFR_DATA': donnees, 'YOMIBULLE_SEUL': '1', if (cpu) 'YOMIBULLE_CPU': '1'});
+Future<Lien> lancerMoteur(String programme, String donnees, {required bool cpu, required int place}) async {
+  final p = await Process.start(programme, ['--service'], environment: {'BULLEFR_DATA': donnees, 'YOMIBULLE_PLACE': '${place << 30}', if (cpu) 'YOMIBULLE_CPU': '1'});
   unawaited(p.stderr.drain<void>());
   final l = Completer<String>();
   p.stdout.transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter()).listen((x) => l.isCompleted ? null : l.complete(x), onDone: () => l.isCompleted ? null : l.completeError(const FormatException('arrêté')));
@@ -41,6 +68,7 @@ class Traduction extends ChangeNotifier {
   final Duration pause;
   final _http = HttpClient()..findProxy = (_) => 'DIRECT';
   Future<Lien>? _lien;
+  bool _garde = false;
   bool _ferme = false;
 
   /// Prévenu pour chaque page dont l'image a changé.
@@ -57,7 +85,8 @@ class Traduction extends ChangeNotifier {
   Future<Lien> _moteur() => _lien ??= () async {
         try {
           final l = await _ouvrir();
-          unawaited(l.mort.then((_) => _mort()));
+          unawaited(l.mort.then((_) => _mort(l)));
+          _actuel = l;
           if (_ferme) l.fermer();
           return l;
         } catch (_) {
@@ -66,10 +95,27 @@ class Traduction extends ChangeNotifier {
         }
       }();
 
-  void _mort() {
+  Lien? _actuel;
+
+  /// Un moteur remplacé peut finir un chapitre reçu, puis s'arrêter plus tard : cela ne regarde plus l'app.
+  void _mort(Lien l) {
+    if (!identical(l, _actuel)) return;
+    _oublier();
+  }
+
+  void _oublier() {
+    _actuel = null;
     _lien = null;
     _envoyee = null;
     if (!_ferme && _voulue != null) Timer(pause, _envoyer);
+    if (_garde) Timer(pause, garder);
+  }
+
+  /// Un appareil est relié : le moteur reste lancé tant que l'app est ouverte, pour lui répondre.
+  void garder() {
+    _garde = true;
+    if (_ferme || _lien != null) return;
+    unawaited(_moteur().then<void>((_) {}, onError: (_) => Timer(const Duration(seconds: 30), garder)));
   }
 
   Future<Object?> _demande(String methode, String chemin, [Object? corps]) async {
@@ -219,15 +265,81 @@ class Traduction extends ChangeNotifier {
     }
   }
 
-  /// Ne garde que ce nombre d'octets de pages traduites, en commençant par effacer les plus anciennes.
-  Future<void> rogner(int octets) => _ordre('POST', 'lecture/rogner?n=$octets');
+  Future<void> toutEffacer() => _ordre('POST', 'lecture/rogner?n=0');
+
+  /// Place maximum des pages gardées, zéro : sans limite. Les plus anciennes partent si elle est dépassée.
+  Future<void> limiter(int octets) => _ordre('PUT', 'lecture/place?n=$octets');
+
+  Future<List<SerieGardee>> gardees() async {
+    try {
+      return [
+        for (final s in await _demande('GET', 'reserve') as List)
+          (serie: s['serie'] as String, pages: s['pages'] as int, octets: s['octets'] as int, chaps: [for (final c in s['chaps'] as List) (chap: c['chap'] as String, pages: c['pages'] as int, octets: c['octets'] as int)]),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Sans chapitre : toute la série.
+  Future<void> effacer(String serie, [String? chap]) async {
+    try {
+      await _demande('POST', 'reserve/effacer', {'Serie': serie, 'Chap': ?chap});
+    } catch (_) {}
+  }
+
+  /// Phrases déjà traduites, resservies sans rien redemander.
+  Future<int?> textes() async {
+    try {
+      return (await _appel('reglage', {'q': 'cles'}) as Map)['memoire'] as int?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> oublierTextes() async {
+    try {
+      await _appel('reglage', {'q': 'memoire'});
+    } catch (_) {}
+  }
+
+  // --- Liaison avec l'iPad et l'iPhone
+
+  Future<Liaison?> liaison() async {
+    try {
+      return Liaison.lire(await _demande('GET', 'liaison') as Map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Le contenu du QR code. Il vaut dix minutes, ou jusqu'à [finirCode].
+  Future<({String id, String code})?> nouveauCode() async {
+    garder();
+    try {
+      final j = await _demande('POST', 'link') as Map;
+      return (id: j['id'] as String, code: j['code'] as String);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> finirCode() => _ordre('DELETE', 'link');
+  Future<void> delier(String id) => _ordre('DELETE', 'link?i=$id');
+  Future<void> rendre(ChapitreRecu c) => _ordre('DELETE', 'envois?d=${c.dev}&j=${c.id}');
 
   /// Un réglage du moteur a changé : il repart avec.
-  void relancer() => _lien?.then((l) => l.fermer()).ignore();
+  void relancer() {
+    final l = _lien;
+    if (l == null) return;
+    l.then((l) => l.fermer()).ignore();
+    _oublier();
+  }
 
   @override
   void dispose() {
     _ferme = true;
+    _garde = false;
     relancer();
     _http.close(force: true);
     super.dispose();

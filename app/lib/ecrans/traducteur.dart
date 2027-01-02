@@ -7,6 +7,7 @@ import '../coeur/depot.dart';
 import '../coeur/traduction.dart';
 import 'allure.dart';
 import 'commun.dart';
+import 'gardees.dart';
 
 String _cle(Serie s) => 'traduire.${s.source}.${s.id}';
 
@@ -92,6 +93,8 @@ class ReglagesTraduction extends StatefulWidget {
 class _ReglagesTraduction extends State<ReglagesTraduction> {
   late final Traduction m = Chez.moteur(context)!;
   ({int octets, int pages})? place;
+  int? textes;
+  int tour = 0;
 
   @override
   void initState() {
@@ -101,13 +104,24 @@ class _ReglagesTraduction extends State<ReglagesTraduction> {
 
   Future<void> _lire() async {
     await m.charger();
-    final p = await m.place();
-    if (mounted) setState(() => place = p);
+    final p = await m.place(), t = await m.textes();
+    if (!mounted) return;
+    setState(() {
+      place = p;
+      textes = t;
+      tour++;
+    });
   }
 
   Future<void> _effacer() async {
-    if (!await confirmer(context, 'Effacer les pages traduites ?', 'Les pages gardées sur ce PC seront à retraduire si tu les relis. Tes CBZ et ton avancée ne changent pas.', 'Effacer')) return;
-    await m.rogner(0);
+    if (!await confirmer(context, 'Effacer les pages traduites ?', 'Elles partent de ce PC, y compris celles envoyées par ton iPad et ton iPhone. Celles que tu as corrigées à la main restent, ainsi que tes CBZ et ton avancée.', 'Effacer')) return;
+    await m.toutEffacer();
+    await _lire();
+  }
+
+  Future<void> _oublier() async {
+    if (!await confirmer(context, 'Effacer les textes gardés ?', 'Une phrase déjà traduite sera redemandée au traducteur. Les pages déjà faites ne changent pas.', 'Effacer')) return;
+    await m.oublierTextes();
     await _lire();
   }
 
@@ -148,12 +162,17 @@ class _ReglagesTraduction extends State<ReglagesTraduction> {
               for (final e in _places.entries)
                 choix(e.value, () async {
                   await d.regler('traduction.place', e.key);
-                  if (e.key > 0) await m.rogner(e.key << 30);
+                  await m.limiter(e.key << 30);
                   await _lire();
                 }, icone: e.key == limite ? CupertinoIcons.checkmark : null),
             ]),
         if (p != null && p.pages > 0) Survol(action: _effacer, child: rang('Effacer les pages traduites', const Icon(CupertinoIcons.trash, size: 18, color: CupertinoColors.systemRed))),
-      ], 'Un chapitre déjà traduit s’ouvre tout de suite. Quand la place est pleine, les pages lues il y a le plus longtemps partent d’abord.'),
+      ], 'Celles de ce PC, et celles que ton iPad et ton iPhone lui envoient. Un chapitre déjà traduit s’ouvre tout de suite. Quand la place est pleine, les pages lues il y a le plus longtemps partent d’abord.'),
+      if (p != null && p.pages > 0) PagesGardees(m, key: ValueKey(tour), change: _lire),
+      groupe(context, 'Textes gardés', [
+        rang('Phrases déjà traduites', Text(textes == null ? '…' : '$textes', style: TextStyle(color: context.gris))),
+        if ((textes ?? 0) > 0) Survol(action: _oublier, child: rang('Effacer les textes gardés', const Icon(CupertinoIcons.trash, size: 18, color: CupertinoColors.systemRed))),
+      ], 'Une phrase déjà traduite dans une série est reprise sans rien redemander.'),
     ]);
   }
 }

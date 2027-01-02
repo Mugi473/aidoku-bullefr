@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -108,13 +107,12 @@ const (
 	avecAffichee = 2   // pages lues en plus de celle affichée, tant qu'elle n'est pas finie
 	loin         = 100 // à partir d'ici, personne n'attend la page
 	feuillette   = time.Second
-	partiel      = "partiel"
-	corrigee     = "-corrige."
 )
 
 type liseuse struct {
 	mu      sync.Mutex
 	dir     string
+	res     *reserve
 	l       lecture
 	v       int
 	change  chan struct{}
@@ -134,7 +132,7 @@ type liseuse struct {
 
 func nouvelleLiseuse(dir string) *liseuse {
 	os.MkdirAll(dir, 0o755)
-	return &liseuse{dir: dir, v: 1, change: make(chan struct{}), pages: map[refPage]*lectEtat{}, sigs: map[string][]string{}, appels: map[int]chan []byte{}}
+	return &liseuse{dir: dir, res: nouvelleReserve(dir, filepath.Join(dir, "relais"), filepath.Join(dir, "pages.jsonl")), v: 1, change: make(chan struct{}), pages: map[refPage]*lectEtat{}, sigs: map[string][]string{}, appels: map[int]chan []byte{}}
 }
 
 // bouge réveille tous ceux qui attendent. Verrou tenu.
@@ -255,7 +253,35 @@ func (l *liseuse) vouloir(w lecture) {
 		}
 	}
 	l.ceder()
+	if l.attendue() {
+		cederEnvois()
+	}
 	l.bouge()
+}
+
+// attendue : une page à l'écran n'est pas prête. Verrou tenu.
+func (l *liseuse) attendue() bool {
+	for x, k := range l.rangs() {
+		if s := l.page(x).St; k == 0 && (s == "" || s == "cours") {
+			return l.erreur == nil
+		}
+	}
+	return false
+}
+
+// occupee : la page affichée ou l'une des suivantes attend. Le reste du chapitre se partage le temps avec les chapitres reçus.
+func (l *liseuse) occupee() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.erreur != nil {
+		return false
+	}
+	for x, k := range l.rangs() {
+		if s := l.page(x).St; k < loin && (s == "" || s == "cours") {
+			return true
+		}
+	}
+	return false
 }
 
 // ceder abandonne la traduction en cours si une page affichée, qui n'en fait pas partie, attend la sienne, ou si le lecteur est fermé
@@ -317,23 +343,36 @@ func (l *liseuse) bonjour() {
 	l.bouge()
 }
 
-var propre = regexp.MustCompile(`[^A-Za-z0-9]`)
-
 func (l *liseuse) fichier(hash, sig string) string {
 	return filepath.Join(l.dir, hash+"-"+propre.ReplaceAllString(sig, "")+".jpg")
 }
 
-// trouver cherche une page déjà faite : celle corrigée à la main d'abord
+// trouver cherche une page déjà faite, ici ou sur un appareil : celle corrigée à la main d'abord
 func (l *liseuse) trouver(hash string, sigs []string) (string, bool) {
-	for _, s := range append([]string{"corrige"}, sigs...) {
-		f := l.fichier(hash, s)
-		if st, e := os.Stat(f); e == nil {
-			n := time.Now()
-			os.Chtimes(f, n, n) // la date dit ce qui a été lu récemment
-			return f, st.Size() == 0
+	autre := l.res.cherche(hash, sigs)
+	voir := func(f string) bool { _, e := os.Stat(f); return e == nil }
+	f := l.fichier(hash, corrige)
+	if !voir(f) {
+		f = ""
+		if p, _ := lireNom(strings.TrimSuffix(filepath.Base(autre), ".jpg")); p.sig != corrige {
+			for _, s := range sigs {
+				if x := l.fichier(hash, s); voir(x) {
+					f = x
+					break
+				}
+			}
+		}
+		if f == "" {
+			f = autre
 		}
 	}
-	return "", false
+	if f == "" {
+		return "", false
+	}
+	st, e := os.Stat(f)
+	n := time.Now()
+	os.Chtimes(f, n, n) // la date dit ce qui a été lu récemment
+	return f, e == nil && st.Size() == 0
 }
 
 // image lit une page dans son CBZ
@@ -515,6 +554,9 @@ func (l *liseuse) finir(x refPage, sig, st string, image []byte, bulles, msg str
 		return nil
 	}
 	h := p.hash
+	if c := l.chap(x.C); c != nil {
+		defer l.res.noter(h, c.Serie, c.Chap)
+	}
 	l.mu.Unlock()
 	f := l.fichier(h, sig)
 	if st == "ok" || st == "vide" {
@@ -549,7 +591,7 @@ func (l *liseuse) finir(x refPage, sig, st string, image []byte, bulles, msg str
 		l.erreur = nil
 	}
 	if l.gardees++; l.gardees%200 == 0 && l.l.Limite > 0 {
-		go l.rogner(l.l.Limite)
+		go l.res.rogner(l.l.Limite)
 	}
 	l.bouge()
 	return nil
@@ -654,56 +696,18 @@ func (l *liseuse) repondre(id int, b []byte) {
 	}
 }
 
-// --- Place
-
-type gardee struct {
-	f string
-	n int64
-	t time.Time
-}
-
-func (l *liseuse) toutes() (r []gardee, total int64) {
-	d, _ := os.ReadDir(l.dir)
-	tailles := map[string]int64{}
-	for _, x := range d {
-		if i, e := x.Info(); e == nil && !x.IsDir() {
-			tailles[x.Name()] = i.Size()
-			if strings.HasSuffix(x.Name(), ".jpg") {
-				r = append(r, gardee{f: x.Name(), t: i.ModTime()})
-			}
-		}
-	}
-	for i, x := range r {
-		r[i].n = tailles[x.f] + tailles[strings.TrimSuffix(x.f, ".jpg")+".json"]
-		total += r[i].n
-	}
-	return
-}
-func (l *liseuse) place() (octets int64, pages int) {
-	r, t := l.toutes()
-	return t, len(r)
-}
-
-// rogner efface les pages lues il y a le plus longtemps. Celles corrigées à la main restent.
-func (l *liseuse) rogner(limite int64) {
-	r, t := l.toutes()
-	slices.SortFunc(r, func(a, b gardee) int { return a.t.Compare(b.t) })
-	for _, x := range r {
-		if t <= limite {
-			return
-		}
-		if !strings.Contains(x.f, corrigee) && os.Remove(filepath.Join(l.dir, x.f)) == nil {
-			os.Remove(filepath.Join(l.dir, strings.TrimSuffix(x.f, ".jpg")+".json"))
-			t -= x.n
-		}
-	}
-}
-
 // --- Routes
 
-var lise = sync.OnceValue(func() *liseuse { return nouvelleLiseuse(filepath.Join(confDir(), "pages")) })
+var lise = sync.OnceValue(func() *liseuse {
+	l := nouvelleLiseuse(filepath.Join(confDir(), "pages"))
+	l.res = laReserve()
+	return l
+})
 
-func init() { routesEnPlus = append(routesEnPlus, lectureRoutes) }
+func init() {
+	routesEnPlus = append(routesEnPlus, lectureRoutes, liaisonRoutes)
+	lectureOccupee = func() bool { return lise().occupee() }
+}
 
 func lectureRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
 	lit := func(r *http.Request, v any) error {
@@ -733,6 +737,7 @@ func lectureRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerF
 		}
 		lise().vouloir(w)
 		if len(w.Chaps) > 0 {
+			reveilleMoteur()
 			go localChauffe()
 		}
 		return true, nil
@@ -746,7 +751,7 @@ func lectureRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerF
 	route("POST /api/lecture/refaire", func(r *http.Request) (any, error) { lise().refaire(ref(r)); return true, nil })
 	route("POST /api/lecture/reessayer", func(r *http.Request) (any, error) { lise().reessayer(); return true, nil })
 	route("POST /api/lecture/regler", func(r *http.Request) (any, error) { lise().regler(); return true, nil })
-	route("POST /api/lecture/chauffe", func(r *http.Request) (any, error) { go localChauffe(); return true, nil })
+	route("POST /api/lecture/chauffe", func(r *http.Request) (any, error) { reveilleMoteur(); go localChauffe(); return true, nil })
 	route("POST /api/lecture/appel", func(r *http.Request) (any, error) {
 		var q struct {
 			F string
@@ -755,11 +760,12 @@ func lectureRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerF
 		if e := lit(r, &q); e != nil {
 			return nil, e
 		}
+		reveilleMoteur()
 		b, e := lise().appeler(q.F, q.O, 40*time.Second)
 		return json.RawMessage(b), e
 	})
 	route("GET /api/lecture/place", func(r *http.Request) (any, error) {
-		o, n := lise().place()
+		o, n := laReserve().place()
 		return map[string]any{"octets": o, "pages": n}, nil
 	})
 	route("POST /api/lecture/rogner", func(r *http.Request) (any, error) {
@@ -767,10 +773,34 @@ func lectureRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerF
 		if e != nil || n < 0 {
 			return nil, errors.New("limite illisible")
 		}
-		lise().rogner(n)
+		laReserve().rogner(n)
 		if n == 0 {
 			lise().regler()
 		}
+		return true, nil
+	})
+	route("PUT /api/lecture/place", func(r *http.Request) (any, error) { // 0 : sans limite
+		n, e := strconv.ParseInt(r.URL.Query().Get("n"), 10, 64)
+		if e != nil || n < 0 {
+			return nil, errors.New("limite illisible")
+		}
+		laReserve().regler(n)
+		if n > 0 {
+			laReserve().rogner(n)
+		}
+		return true, nil
+	})
+	route("GET /api/reserve", func(r *http.Request) (any, error) { return laReserve().series(), nil })
+	route("POST /api/reserve/effacer", func(r *http.Request) (any, error) {
+		var q struct {
+			Serie string
+			Chap  *string
+		}
+		if e := lit(r, &q); e != nil {
+			return nil, e
+		}
+		laReserve().effacer(q.Serie, q.Chap)
+		lise().regler()
 		return true, nil
 	})
 	// côté moteur

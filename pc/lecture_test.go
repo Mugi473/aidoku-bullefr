@@ -333,13 +333,13 @@ func TestLesPlusVieillesPagesPartentDAbord(t *testing.T) {
 		q := time.Now().Add(time.Duration(i-10) * time.Hour)
 		os.Chtimes(f, q, q)
 	}
-	l.rogner(3400)
+	l.res.rogner(3400)
 	r, _ := filepath.Glob(filepath.Join(l.dir, "*.jpg"))
 	for i := range r {
 		r[i] = filepath.Base(r[i])
 	}
 	egal(t, r, "[b-corrige.jpg c-s.jpg d-s.jpg]")
-	o, n := l.place()
+	o, n := l.res.place()
 	egal(t, fmt.Sprint(o, n), "3300 3")
 }
 func TestAppelerLeMoteur(t *testing.T) {

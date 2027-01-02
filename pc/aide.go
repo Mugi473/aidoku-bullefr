@@ -189,7 +189,7 @@ func pcAide(ctx context.Context, q aideReq) (*aideRes, *apiErr) {
 }
 
 func aideRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
-	mux.HandleFunc("POST /api/aide", auth(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/aide", auth(enSecond(func(w http.ResponseWriter, r *http.Request) {
 		fail := func(e *apiErr) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(502)
@@ -212,5 +212,5 @@ func aideRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc
 			return
 		}
 		js(w, out)
-	}))
+	})))
 }

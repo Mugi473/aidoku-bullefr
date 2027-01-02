@@ -30,7 +30,9 @@ void main() {
   final donnees = e['BULLEFR_DATA'] ?? '${e['LOCALAPPDATA']}/BulleFR';
   final depot = Depot(donnees: donnees, drive: e['YOMIBULLE_DRIVE'] ?? '$maison/iCloudDrive', cbzParDefaut: e['BULLEFR_DATA'] != null ? '$donnees/cbz' : '$maison/Documents/Yomibulle CBZ');
   final moteur = e['YOMIBULLE_MOTEUR'] ?? '${File(Platform.resolvedExecutable).parent.path}/moteur/Yomibulle.exe';
-  final traduction = File(moteur).existsSync() ? Traduction(() => lancerMoteur(moteur, donnees, cpu: depot.reglage('traduction.cpu', false))) : null;
+  final traduction = File(moteur).existsSync() ? Traduction(() => lancerMoteur(moteur, donnees, cpu: depot.reglage('traduction.cpu', false), place: depot.reglage('traduction.place', 50))) : null;
+  // un appareil est relié : il doit pouvoir joindre ce PC dès que l'app est ouverte
+  if (File('$donnees/appareils.bin').existsSync()) traduction?.garder();
   final releve = Releve(File('$donnees/app/memoire.txt'), () => ProcessInfo.currentRss);
   Timer.periodic(const Duration(minutes: 1), (_) => releve.noter('${depot.enLecture ? 'lecteur' : 'hors lecture'}, couvertures ${images.currentSizeBytes >> 20} Mo, moteur ${traduction == null ? 'absent' : 'présent'}'));
   runApp(Chez(depot: depot, traduction: traduction, couvertures: Couvertures(depot.couvertures), child: const RepaintBoundary(child: App())));
@@ -78,7 +80,7 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
   final fiches = <Onglet, (String, String)?>{};
   final vus = {Onglet.bibliotheque};
   final recherche = TextEditingController(), champ = FocusNode(), clavier = FocusNode();
-  final cles = {for (final o in Onglet.values) o: GlobalKey()};
+  final cles = {for (final o in Onglet.values) o: GlobalKey()}, parametres = GlobalKey<ReglagesState>();
   late final Timer veille;
   late final Depot depot = Chez.lire(context);
   bool occupe = false, synchronise = false;
@@ -123,6 +125,13 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
       });
   void ouvrir(Serie s) => setState(() => fiches[onglet] = (s.source, s.id));
   void retour() => setState(() => fiches[onglet] = null);
+  void ouvrirReglages(Rubrique r) {
+    setState(() {
+      onglet = Onglet.reglages;
+      vus.add(onglet);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => parametres.currentState?.choisir(r));
+  }
 
   KeyEventResult touche(FocusNode _, KeyEvent e) {
     if (e is! KeyDownEvent) return KeyEventResult.ignored;
@@ -197,7 +206,7 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
   Widget page(Onglet o) => switch (o) {
         Onglet.bibliotheque => Bibliotheque(ouvrir: ouvrir, ajouter: ajouter),
         Onglet.historique => Historique(ouvrir: ouvrir),
-        Onglet.reglages => Reglages(choisirDossier: choisirDossier),
+        Onglet.reglages => Reglages(key: parametres, choisirDossier: choisirDossier),
         Onglet.recherche => Bibliotheque(ouvrir: ouvrir, ajouter: ajouter, recherche: recherche.text),
       };
 
@@ -221,7 +230,7 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 180),
                   reverseDuration: Duration.zero,
-                  child: f == null ? const SizedBox(key: ValueKey('rien')) : ColoredBox(key: ValueKey(f), color: context.fond, child: Fiche(f.$1, f.$2)),
+                  child: f == null ? const SizedBox(key: ValueKey('rien')) : ColoredBox(key: ValueKey(f), color: context.fond, child: Fiche(f.$1, f.$2, liaison: () => ouvrirReglages(Rubrique.liaison))),
                 ),
               ),
               if (onglet == Onglet.recherche && f == null)

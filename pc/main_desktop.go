@@ -33,7 +33,7 @@ func main() {
 	host := l.Addr().String()
 	lastSeen.Store(time.Now().Add(60 * time.Second).Unix())
 	srv := &http.Server{Handler: handler(token, host)}
-	if !seul {
+	if !seul && mode != "--service" {
 		linkStart()
 	}
 	go eveil()

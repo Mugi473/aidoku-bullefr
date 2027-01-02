@@ -6,6 +6,7 @@ import 'allure.dart';
 import 'commun.dart';
 import 'couleur.dart';
 import 'lecteur_reglages.dart';
+import 'liaison.dart';
 import 'traducteur.dart';
 
 const version = '1.6.0';
@@ -16,6 +17,7 @@ enum Rubrique {
   bibliotheque('Bibliothèque', CupertinoIcons.book_fill, Color(0xFFFF3B30)),
   lecteur('Lecteur', CupertinoIcons.book, Color(0xFF34C759)),
   traduction('Traduction en français', CupertinoIcons.captions_bubble_fill, Color(0xFFAF52DE)),
+  liaison('Liaison iPad et iPhone', CupertinoIcons.device_phone_portrait, Color(0xFF30B0C7)),
   synchro('Synchronisation iCloud', CupertinoIcons.cloud_fill, Color(0xFF0A84FF)),
   souris('Souris et clavier', CupertinoIcons.keyboard, Color(0xFFFF9500)),
   apropos('À propos', CupertinoIcons.info_circle_fill, Color(0xFF8E8E93));
@@ -72,7 +74,7 @@ class ReglagesState extends State<Reglages> {
   Widget menu(BuildContext context, Rubrique? ouverte) => colonne(defileMenu, key: const ValueKey('menu'), [
         const Padding(padding: EdgeInsets.fromLTRB(14, 0, 14, 14), child: Text('Paramètres', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700))),
         for (final r in Rubrique.values)
-          if (r != Rubrique.traduction || Chez.moteur(context) != null)
+          if (r != Rubrique.traduction && r != Rubrique.liaison || Chez.moteur(context) != null)
             Semantics(
               button: true,
               selected: r == ouverte,
@@ -136,6 +138,7 @@ class ReglagesState extends State<Reglages> {
         ],
       Rubrique.lecteur => [const ReglagesLecture(souris: false)],
       Rubrique.traduction => [if (Chez.moteur(context) != null) const ReglagesTraduction()],
+      Rubrique.liaison => [if (Chez.moteur(context) != null) const ReglagesLiaison()],
       Rubrique.synchro => [
           groupe(context, 'Synchronisation', [
             rang('Synchroniser avec l’iPad et l’iPhone', CupertinoSwitch(value: d.synchro, activeTrackColor: context.accent, onChanged: (v) => d.regler('synchro', v))),

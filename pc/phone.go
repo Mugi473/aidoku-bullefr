@@ -106,15 +106,14 @@ var phonePage = template.Must(template.New("p").Parse(`<!doctype html><html lang
 :root{color-scheme:dark}body{margin:0;padding:20px 16px 60px;background:#202124;color:#f1efe9;font:17px/1.45 -apple-system,system-ui,sans-serif}h1{font-size:26px;margin:0 0 4px}h1 b{color:#e5533d}p{margin:6px 0;color:#b9b7b1}
 details{background:#2a2b2f;border-radius:12px;padding:4px 14px;margin:14px 0}summary{padding:12px 0;font-weight:600;overflow-wrap:anywhere}summary small{display:block;font-weight:400;color:#b9b7b1}
 a{display:flex;justify-content:space-between;gap:12px;align-items:center;min-height:48px;color:#f1efe9;text-decoration:none;border-top:1px solid #3d3f45;overflow-wrap:anywhere}a small{color:#b9b7b1;flex:none}a.all{background:#c9412c;border:0;border-radius:10px;padding:0 14px;margin:8px 0 12px;font-weight:600}a.all small{color:#fff}.ok small{color:#7fd0a0}ol{padding-left:22px;color:#d8d6d0}li{margin:8px 0}code{color:#ffd166}</style></head><body>
-<h1>Yomi<b>bulle</b></h1><p>Tes chapitres traduits. Garde Yomibulle ouvert sur le PC pendant le téléchargement.</p>
-<details><summary>Comment les ajouter à Tachimanga</summary><ol>
-<li><b>Nouvelle série :</b> touche « Toute la série ». Dans l'app Fichiers, ouvre Téléchargements et touche le .zip : un dossier apparaît. Déplace ce dossier dans <code>Sur mon iPhone › Tachimanga › local</code>.</li>
-<li><b>Série déjà présente :</b> touche seulement le nouveau chapitre, puis déplace le fichier .cbz dans le dossier de cette série.</li>
-<li>Dans Tachimanga, ouvre la source « Local source » et actualise la liste.</li></ol></details>
+<h1>Yomi<b>bulle</b></h1><p>Tes chapitres en CBZ. Garde Yomibulle ouvert sur le PC pendant le téléchargement.</p>
+<details><summary>Comment les ajouter à Yomibulle</summary><ol>
+<li><b>Un chapitre :</b> touche-le pour le télécharger, puis ouvre-le dans l'app Fichiers et partage-le vers Yomibulle.</li>
+<li><b>Toute la série :</b> touche « Toute la série ». Dans l'app Fichiers, ouvre Téléchargements et touche le .zip : un dossier apparaît, avec tous les chapitres.</li></ol></details>
 {{range $s := .}}<details {{if $s.Fresh}}open{{end}}><summary>{{$s.Name}}<small>{{len $s.Chaps}} chapitre(s){{if $s.Fresh}}, {{$s.Fresh}} pas encore envoyé(s){{end}}</small></summary>
 <a class="all" href="zip?s={{$s.Name}}" download><span>Toute la série</span><small>.zip</small></a>
 {{range $s.Chaps}}<a {{if .Sent}}class="ok"{{end}} href="cbz?s={{$s.Name}}&f={{.File}}" download><span>{{.Name}}</span><small>{{if .Sent}}déjà envoyé · {{end}}{{.Size}}</small></a>{{end}}</details>
-{{else}}<p>Aucun chapitre exporté pour l'instant. Sur le PC, traduis un chapitre puis clique sur « Exporter ».</p>{{end}}</body></html>`))
+{{else}}<p>Aucun CBZ pour l'instant. Ajoute ou convertis un chapitre sur le PC.</p>{{end}}</body></html>`))
 
 func attach(w http.ResponseWriter, name, typ string) {
 	w.Header().Set("Content-Type", typ)
@@ -127,8 +126,8 @@ func phoneHandler(key string) http.Handler {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.Header().Set("Cache-Control", "no-store")
-			os.MkdirAll(outDir(), 0o755)
-			root, e := os.OpenRoot(outDir())
+			os.MkdirAll(dossierCBZ(), 0o755)
+			root, e := os.OpenRoot(dossierCBZ())
 			if e != nil {
 				http.Error(w, "Dossier d'export introuvable.", 404)
 				return
@@ -278,13 +277,16 @@ func phoneRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFun
 	mux.HandleFunc("POST /api/phone", auth(func(w http.ResponseWriter, r *http.Request) {
 		phone.Lock()
 		defer phone.Unlock()
-		ips := lanIPs()
+		ou, ips := ":8317", lanIPs() // port fixe : Windows ne redemande pas l'autorisation à chaque fois
+		if p := os.Getenv("BULLEFR_TEST_PORT"); p != "" { // essais : ce PC seulement
+			ou, ips = "127.0.0.1:0", []string{"127.0.0.1"}
+		}
 		if len(ips) == 0 {
 			http.Error(w, `{"kind":"reseau","msg":"Ce PC n'est relié à aucun réseau local. Connecte-le au même Wi-Fi que l'iPhone."}`, 502)
 			return
 		}
 		if phone.srv == nil {
-			l, e := net.Listen("tcp4", ":8317") // port fixe : Windows ne redemande pas l'autorisation à chaque fois
+			l, e := net.Listen("tcp4", ou)
 			if e != nil {
 				l, e = net.Listen("tcp4", ":0")
 			}

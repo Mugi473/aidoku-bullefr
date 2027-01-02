@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,6 +18,16 @@ type cbzJob struct {
 	z    *zip.Writer
 	dst  string
 	used map[string]bool
+}
+
+// dossierCBZ : la bibliothèque de l'application Windows, sinon le dossier des exports
+var dossierChoisi atomic.Value
+
+func dossierCBZ() string {
+	if d, _ := dossierChoisi.Load().(string); d != "" {
+		return d
+	}
+	return outDir()
 }
 
 var cbzMu sync.Mutex
@@ -29,7 +40,7 @@ func (j *cbzJob) drop() {
 func cbzRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFunc) {
 	path := func(r *http.Request) (string, string, bool) {
 		s, n := r.URL.Query().Get("serie"), r.URL.Query().Get("name")
-		return filepath.Join(outDir(), s), n + ".cbz", safe(s) && safe(n+".cbz")
+		return filepath.Join(dossierCBZ(), s), n + ".cbz", safe(s) && safe(n+".cbz")
 	}
 	mux.HandleFunc("GET /api/cbz", auth(func(w http.ResponseWriter, r *http.Request) {
 		d, n, ok := path(r)

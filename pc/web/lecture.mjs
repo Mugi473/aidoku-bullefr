@@ -59,7 +59,7 @@ async function lcEtat() { const e = await window.lecteur.etat(), g = await lkApi
   const l = Object.keys(LOCAL).filter(m => models[m] && (la.includes(m) || m === e.choisi)).map(m => ({ id: m, nom: LOCAL[m][0], service: NAME.local, payant: false, cle: true })); return { ...e, traducteurs: [...l, ...e.traducteurs] }; }
 async function lcEvenements() { for (;;) try { const e = await lcApi('evenement'); if (!e) continue;
     if (e.type === 'interrompre') { window.lecteur.interrompre(); continue; }
-    (async () => { let r; try { r = e.f === 'etat' ? await lcEtat() : lcPermis.includes(e.f) ? await window.lecteur[e.f](e.o ?? undefined) : { err: 'demande inconnue' }; } catch (x) { r = { err: x?.msg || x?.message || String(x) }; } await lcApi('reponse' + lcQ('', e.id), 'PUT', r ?? null); })().catch(x => console.error('lecture', x));
+    (async () => { let r; try { r = e.f === 'etat' ? await lcEtat() : Object.hasOwn(atPlus, e.f) ? await atPlus[e.f](e.o ?? {}) : lcPermis.includes(e.f) ? await window.lecteur[e.f](e.o ?? undefined) : { err: 'demande inconnue' }; } catch (x) { r = { err: x?.msg || x?.message || String(x) }; } await lcApi('reponse' + lcQ('', e.id), 'PUT', r ?? null); })().catch(x => console.error('lecture', x));
   } catch (e) { console.error('lecture', e); await rxDodo(1000); } }
 
 if (rxSeul) (async () => { await lcApi('bonjour', 'POST').catch(() => {}); lcEvenements(); lcLecteur(); lcLecteur(); lcTraducteur(); await window.lecteur.pret(); await engines(); })();

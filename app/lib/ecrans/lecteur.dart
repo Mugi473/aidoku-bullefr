@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../coeur/depot.dart';
 import '../coeur/mise_en_page.dart';
+import '../coeur/raccourcis.dart';
 import '../coeur/seance.dart';
 import '../coeur/tampon.dart';
 import 'allure.dart';
@@ -16,6 +17,7 @@ import 'lecteur_bande.dart';
 import 'lecteur_pages.dart';
 import 'lecteur_reglages.dart';
 import 'lecteur_vue.dart';
+import 'raccourcis.dart';
 
 const fenetre = MethodChannel('yomibulle/fenetre');
 
@@ -176,44 +178,30 @@ class LecteurState extends State<Lecteur> {
 
   KeyEventResult touche(FocusNode _, KeyEvent e) {
     if (e is KeyUpEvent) return KeyEventResult.ignored;
-    final k = e.logicalKey, c = HardwareKeyboard.instance.isControlPressed, maj = HardwareKeyboard.instance.isShiftPressed, une = e is KeyDownEvent;
-    final g = mode.versGauche ? 1 : -1;
-    if (k == LogicalKeyboardKey.escape) {
-      if (une) plein ? ecran() : fermer();
-    } else if (c && k == LogicalKeyboardKey.arrowRight || k == LogicalKeyboardKey.keyN) {
-      if (une) autre(1, bouton: true);
-    } else if (c && k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.keyP) {
-      if (une) autre(-1, bouton: true);
-    } else if (k == LogicalKeyboardKey.arrowLeft) {
-      vue?.pas(g);
-    } else if (k == LogicalKeyboardKey.arrowRight) {
-      vue?.pas(-g);
-    } else if (k == LogicalKeyboardKey.arrowDown) {
-      vue?.glisser(1);
-    } else if (k == LogicalKeyboardKey.arrowUp) {
-      vue?.glisser(-1);
-    } else if (k == LogicalKeyboardKey.space) {
-      vue?.pas(maj ? -1 : 1);
-    } else if (k == LogicalKeyboardKey.pageDown) {
-      vue?.pas(1);
-    } else if (k == LogicalKeyboardKey.pageUp) {
-      vue?.pas(-1);
-    } else if (k == LogicalKeyboardKey.home) {
-      vue?.bord(-1);
-    } else if (k == LogicalKeyboardKey.end) {
-      vue?.bord(1);
-    } else if (k == LogicalKeyboardKey.f11 || k == LogicalKeyboardKey.keyF) {
-      if (une) ecran();
-    } else if (k == LogicalKeyboardKey.keyB) {
-      if (une) marquer();
-    } else if (k == LogicalKeyboardKey.keyA) {
-      if (une) defiler();
-    } else if (k == LogicalKeyboardKey.numpadAdd || e.character == '+' || (c && k == LogicalKeyboardKey.equal)) {
-      vue?.zoomer(1.15);
-    } else if (k == LogicalKeyboardKey.numpadSubtract || e.character == '-' || (c && k == LogicalKeyboardKey.minus)) {
-      vue?.zoomer(1 / 1.15);
-    } else {
-      return KeyEventResult.ignored;
+    final q = gesteDe(depot, true, e), g = mode.versGauche ? 1 : -1;
+    if (q == null) return KeyEventResult.ignored;
+    if (q.une && e is! KeyDownEvent) return KeyEventResult.handled;
+    switch (q) {
+      case Geste.gauche: vue?.pas(g);
+      case Geste.droite: vue?.pas(-g);
+      case Geste.descendre: vue?.glisser(1);
+      case Geste.monter: vue?.glisser(-1);
+      case Geste.avancer: vue?.pas(1);
+      case Geste.reculer: vue?.pas(-1);
+      case Geste.debut: vue?.bord(-1);
+      case Geste.fin: vue?.bord(1);
+      case Geste.chapitreApres: autre(1, bouton: true);
+      case Geste.chapitreAvant: autre(-1, bouton: true);
+      case Geste.agrandir: vue?.zoomer(1.15);
+      case Geste.reduire: vue?.zoomer(1 / 1.15);
+      case Geste.pleinEcran: ecran();
+      case Geste.traduire: break;
+      case Geste.marquer: marquer();
+      case Geste.defiler: defiler();
+      case Geste.barres: setState(() => barres = !barres);
+      case Geste.reglages: reglages();
+      case Geste.fermer: plein ? ecran() : fermer();
+      case _: return KeyEventResult.ignored;
     }
     return KeyEventResult.handled;
   }

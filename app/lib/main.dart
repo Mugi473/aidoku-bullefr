@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'coeur/couvertures.dart';
 import 'coeur/depot.dart';
+import 'coeur/raccourcis.dart';
 import 'ecrans/allure.dart';
 import 'ecrans/bibliotheque.dart';
 import 'ecrans/commun.dart';
@@ -15,6 +16,7 @@ import 'ecrans/couleur.dart';
 import 'ecrans/fiche.dart';
 import 'ecrans/historique.dart';
 import 'ecrans/lecteur.dart';
+import 'ecrans/raccourcis.dart';
 import 'ecrans/reglages.dart';
 import 'essai.dart';
 
@@ -115,6 +117,23 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
   void ouvrir(Serie s) => setState(() => fiches[onglet] = (s.source, s.id));
   void retour() => setState(() => fiches[onglet] = null);
 
+  KeyEventResult touche(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent) return KeyEventResult.ignored;
+    final h = HardwareKeyboard.instance;
+    // dans le champ de recherche, une lettre reste une lettre
+    if (champ.hasFocus && !h.isControlPressed && !h.isAltPressed && e.logicalKey != LogicalKeyboardKey.escape && !RegExp(r'^F\d+$').hasMatch(e.logicalKey.keyLabel)) return KeyEventResult.ignored;
+    switch (gesteDe(depot, false, e)) {
+      case Geste.bibliotheque: aller(Onglet.bibliotheque);
+      case Geste.historique: aller(Onglet.historique);
+      case Geste.parametres: aller(Onglet.reglages);
+      case Geste.rechercher: aller(Onglet.recherche);
+      case Geste.synchroniser: synchroniser();
+      case Geste.retour: retour();
+      case _: return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
   Future<void> synchroniser() async {
     setState(() => synchronise = true);
     await Future.wait([depot.relire(), Future<void>.delayed(const Duration(milliseconds: 500))]);
@@ -184,17 +203,11 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
         onPointerDown: (e) {
           if (e.buttons & kBackMouseButton != 0) retour();
         },
-        child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.escape): retour,
-            const SingleActivator(LogicalKeyboardKey.f5): synchroniser,
-            const SingleActivator(LogicalKeyboardKey.keyF, control: true): () => aller(Onglet.recherche),
-            for (final (i, o) in Onglet.values.take(3).indexed) SingleActivator([LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3][i], control: true): () => aller(o),
-          },
-          child: Focus(
-            focusNode: clavier,
-            autofocus: true,
-            child: Stack(children: [
+        child: Focus(
+          focusNode: clavier,
+          autofocus: true,
+          onKeyEvent: touche,
+          child: Stack(children: [
               for (final o in Onglet.values)
                 if (vus.contains(o)) Positioned.fill(child: Offstage(offstage: o != onglet || f != null, child: TickerMode(enabled: o == onglet, child: KeyedSubtree(key: cles[o], child: page(o))))),
               Positioned.fill(
@@ -223,7 +236,6 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
               if (onglet != Onglet.reglages && (onglet != Onglet.recherche || f != null)) Positioned(right: 16, top: 14, child: Verre(child: Rond(CupertinoIcons.ellipsis, 'Plus', menuPlus))),
               Positioned(top: large ? 14 : null, bottom: large ? null : 16, left: 0, right: 0, child: Center(child: pilule())),
             ]),
-          ),
         ),
       ),
     );

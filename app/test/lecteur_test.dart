@@ -10,6 +10,7 @@ import 'package:yomibulle/ecrans/commun.dart';
 import 'package:yomibulle/ecrans/lecteur.dart';
 import 'package:yomibulle/ecrans/lecteur_bande.dart';
 import 'package:yomibulle/ecrans/lecteur_pages.dart';
+import 'package:yomibulle/ecrans/raccourcis.dart';
 import 'lecture_test.dart' show cbz;
 
 Future<Uint8List> dessin(int l, int h) async {
@@ -205,6 +206,42 @@ void main() {
     await attendre(t);
     expect(find.textContaining('ne s’ouvre pas'), findsNothing);
     expect(l.ouvert!.rang, 1);
+    await finir(t);
+  });
+
+  testWidgets('la vitesse de la molette est celle des réglages', (t) async {
+    await ouvrir(t, webtoon: true, reglages: {'largeur': 800.0});
+    final b = t.state<VueBandeState>(find.byType(VueBande));
+    Future<double> course(double v) async {
+      await t.runAsync(() => depot.regler('molette', v));
+      final ou = b.defile.position.pixels;
+      await cran(t, 100);
+      return b.defile.position.pixels - ou;
+    }
+
+    expect(await course(1), closeTo(160, 1));
+    expect(await course(3), closeTo(480, 1));
+    expect(await course(.5), closeTo(80, 1));
+    await finir(t);
+  });
+
+  testWidgets('raccourcis : changer une touche depuis le lecteur, puis s’en servir', (t) async {
+    final l = await ouvrir(t);
+    montrerRaccourcis(l.context);
+    await attendre(t);
+    await t.tap(find.text('Chapitre suivant'));
+    await attendre(t, 2);
+    expect(find.text('Appuie sur une touche…'), findsOneWidget);
+    await touche(t, LogicalKeyboardKey.keyB);
+    expect(find.textContaining('servait à « Marque-page »'), findsOneWidget);
+    expect(l.seance.ouvert!.rang, 0, reason: 'le lecteur, dessous, ne bouge pas');
+    await touche(t, LogicalKeyboardKey.escape);
+    await attendre(t);
+    expect(find.byType(PageRaccourcis), findsNothing);
+    expect(find.byType(Lecteur), findsOneWidget);
+    await touche(t, LogicalKeyboardKey.keyB);
+    await attendre(t);
+    expect(l.seance.ouvert!.rang, 1);
     await finir(t);
   });
 }

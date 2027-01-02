@@ -7,6 +7,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import 'commun.dart';
+
 extension Teintes on BuildContext {
   bool get sombre => CupertinoTheme.brightnessOf(this) == Brightness.dark;
   /// Couleur choisie dans les Paramètres.
@@ -237,7 +239,7 @@ class MoletteState extends State<Molette> with SingleTickerProviderStateMixin {
         if (e is! PointerScrollEvent) return;
         if (widget.zoom != null && HardwareKeyboard.instance.isControlPressed) return widget.zoom!(e.scrollDelta.dy);
         widget.bouge?.call();
-        pousser(e.scrollDelta.dy * 1.6);
+        pousser(e.scrollDelta.dy * 1.6 * vitesseMolette(context));
       },
       onPointerPanZoomUpdate: (e) => _main(e.panDelta),
       onPointerMove: (e) {
@@ -248,6 +250,9 @@ class MoletteState extends State<Molette> with SingleTickerProviderStateMixin {
     return widget.barre ? CupertinoScrollbar(controller: widget.controller, child: l) : l;
   }
 }
+
+/// Choisie dans les réglages de lecture, et valable dans toute l'app.
+double vitesseMolette(BuildContext c) => Chez.lire(c).reglage('molette', 1.0);
 
 /// Flutter attend la fin d'un défilement rapide pour charger les images : ici, jamais.
 class SansAttente extends NeverScrollableScrollPhysics {

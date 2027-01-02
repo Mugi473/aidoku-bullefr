@@ -6,6 +6,7 @@ import '../coeur/mise_en_page.dart';
 import 'allure.dart';
 import 'commun.dart';
 import 'lecteur_vue.dart';
+import 'raccourcis.dart';
 
 /// Curseur gardé sur le disque seulement quand il est lâché.
 class Curseur extends StatefulWidget {
@@ -102,6 +103,10 @@ class ReglagesLecture extends StatelessWidget {
         oui('Barre d’avancement verticale', 'verticale', true),
         Curseur('Vitesse du défilement automatique', c.vitesse.toDouble(), 1, 10, (v) => d.regler('lecteur.vitesse', v.round()), texte: (v) => '${v.round()}'),
       ], 'La largeur se change aussi avec Ctrl et la molette.'),
+      groupe(context, 'Souris et clavier', [
+        Curseur('Vitesse de la molette', d.reglage('molette', 1.0), .25, 4, (v) => d.regler('molette', (v * 20).round() / 20), texte: (v) => '× ${v.toStringAsFixed(2).replaceFirst('.', ',')}'),
+        Survol(action: () => montrerRaccourcis(context), child: rang('Raccourcis clavier', Icon(CupertinoIcons.chevron_forward, size: 16, color: context.gris))),
+      ], 'La vitesse compte pour les webtoons, les pages agrandies et les listes. En mode page, un cran tourne toujours une page.'),
       groupe(context, 'Zones à cliquer', [
         liste('Zones', 'lecteur.zones', zones, 'disabled'),
         liste('Pour les webtoons', 'lecteur.zonesWebtoon', {'=': 'Comme en mode page', ...zones}, '='),

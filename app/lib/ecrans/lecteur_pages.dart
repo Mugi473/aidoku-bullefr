@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import '../coeur/mise_en_page.dart';
 import '../coeur/seance.dart';
+import 'allure.dart';
 import 'lecteur_vue.dart';
 
 class VuePages extends StatefulWidget {
@@ -173,7 +174,7 @@ class VuePagesState extends State<VuePages> with SingleTickerProviderStateMixin 
   void _molette(PointerSignalEvent e) {
     if (e is! PointerScrollEvent) return;
     if (HardwareKeyboard.instance.isControlPressed) return _zoom(math.exp(-e.scrollDelta.dy / 400), e.localPosition);
-    if (z > 1) return _placer(z, coin - e.scrollDelta);
+    if (z > 1) return _placer(z, coin - e.scrollDelta * vitesseMolette(context));
     // un cran de molette tourne une page ; un pavé tactile envoie beaucoup de petits mouvements
     final n = DateTime.now();
     if (n.difference(_dernier).inMilliseconds > 250) _cran = 0;

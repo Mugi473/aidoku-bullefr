@@ -1,9 +1,6 @@
 // Détection des bulles, lecture du texte (OCR) et effacement
-import * as ort from './lib/ort.wasm.min.mjs';
 import { FONTS, loadFonts, spec, addUserFont } from './fonts.mjs';
-ort.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)) : 1;
-let det, rec, chars, allowed, native = false;
+let ort, gpu = false, det, rec, chars, allowed, native = false;
 const S = 1024;
 const buf = async f => new Uint8Array(await (await fetch(f)).arrayBuffer());
 
@@ -11,7 +8,15 @@ const buf = async f => new Uint8Array(await (await fetch(f)).arrayBuffer());
 let mesure = { puce: 0 }; // où part le temps, pour l'écran des temps
 const ask = async (k, b) => { const t = performance.now(), m = mesure; try { return await ask1(k, b); } finally { m.puce += performance.now() - t; } };
 const ask1 = async (k, b) => { for (let i = 0; ; i++) { const r = await fetch('/api/vision/' + k, { method: 'POST', headers: { 'Content-Type': 'application/x-bulle' }, body: b }).catch(() => null); if (r?.ok) return r.arrayBuffer(); if (!r || r.status !== 500 || i > 2) throw Error('calcul natif absent'); await new Promise(n => setTimeout(n, 400 * (i + 1))); } };
-async function sessions() { if (rec) return; const o = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }; det = await ort.InferenceSession.create(await buf('models/detect.onnx'), o); rec = await ort.InferenceSession.create(await buf('models/rec.onnx'), o); }
+const CPU = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }, vide = () => ({ images: new ort.Tensor('float32', new Float32Array(3 * S * S), [1, 3, S, S]) });
+async function moteurOrt(f) { const m = await import(f); m.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href; m.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)) : 1; return m; }
+// Les bulles sont cherchées par la carte graphique quand il y en a une vraie. Trop lente, absente ou en panne : le processeur, comme avant.
+async function surCarte() {
+  if (!await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })) return false;
+  ort = await moteurOrt('./lib/ort.webgpu.min.mjs'); det = await ort.InferenceSession.create(await buf('models/detect.onnx'), { ...CPU, executionProviders: ['webgpu'] });
+  await det.run(vide()); const t = performance.now(); await det.run(vide()); return performance.now() - t < 400; }
+const surProcesseur = async () => { gpu = false; det = await ort.InferenceSession.create(await buf('models/detect.onnx'), CPU); };
+async function sessions() { if (rec) return; gpu = await surCarte().catch(() => false); if (!gpu) { ort = await moteurOrt('./lib/ort.wasm.min.mjs'); await surProcesseur(); } rec = await ort.InferenceSession.create(await buf('models/rec.onnx'), CPU); }
 const slow = async () => { try { await sessions(); native = false; } catch { throw Error('La lecture des bulles a échoué. Réessaie dans un instant.'); } };
 async function init() {
   await loadFonts(self.fonts).catch(() => {});
@@ -36,7 +41,7 @@ async function detectTile(src, tx, ty, tw, th) {
   if (native) try { const a = await ask('detecte', d), k = new Float32Array(a, 0, 1)[0], u = new Uint8Array(a, 4 + k * 28); b = new Float32Array(a, 4, k * 7); mask = new Float32Array(n); for (let i = 0; i < n; i++) mask[i] = u[i] / 255; } catch { mask = null; await slow(); }
   if (!mask) { const x = new Float32Array(3 * n);
     for (let i = 0; i < n; i++) { x[i] = d[i * 4] / 255; x[n + i] = d[i * 4 + 1] / 255; x[2 * n + i] = d[i * 4 + 2] / 255; }
-    const out = await det.run({ images: new ort.Tensor('float32', x, [1, 3, S, S]) }); b = out.blk.data; mask = out.seg.data; }
+    const images = () => ({ images: new ort.Tensor('float32', x, [1, 3, S, S]) }); let out; try { out = await det.run(images()); } catch (e) { if (!gpu) throw e; await surProcesseur(); out = await det.run(images()); } b = out.blk.data; mask = out.seg.data; }
   const boxes = [];
   for (let i = 0; i < b.length; i += 7) {
     const s = b[i + 4] * Math.max(b[i + 5], b[i + 6]); if (s < .2) continue;

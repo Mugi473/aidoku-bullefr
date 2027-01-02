@@ -25,6 +25,7 @@ Dépôt **public**, GPL 3 : jamais de clé, de mot de passe ni de donnée person
 | `pc/web/vision.worker.mjs` | Trouver les bulles et lire le texte |
 | `pc/web/ipad.mjs` | Fenêtre du PC à l'allure de l'iPad (1.5) |
 | `moteur/pont.mjs` | `window.lecteur` : l'API du moteur, ajoutée à la fin de `app.mjs` |
+| `pc/moteur_cache.go`, `pc/moteur_windows.go` | Moteur sans navigateur (1.6) : `--service` sert l'application, `--moteur` porte la page cachée dans un WebView2 |
 | `pc/web/relais.mjs` | Page cachée : app.mjs + pont.mjs + file des chapitres reçus |
 | `moteur/preparer.sh` | Tire `moteur/bullefr` (ignoré par git) de `pc/` pour iOS |
 | `essais/` | Essai automatique dans les simulateurs |
@@ -63,6 +64,9 @@ En webtoon (`mode: 'w'`), une bulle peut être à cheval sur deux images : les i
 
 ## Pièges connus
 
+- Page cachée sous Windows : fenêtre montrée hors de l'écran, pas masquée. Masquée, ses minuteries ne passent plus qu'une fois par seconde.
+- Détection des bulles sur le GPU (WebGPU), CPU en secours. Ces fichiers ne vont pas dans la version iOS, qui a sa propre puce.
+- La police reconnue peut changer d'un passage à l'autre : chaque ouvrier retient le lettrage de la série de son côté.
 - Swift 5, iOS 17 minimum, Xcode 27. Pas d'`await` dans `&&` ou `||`. Une expression `switch` ne peut pas être passée en argument.
 - iOS arrête une tâche en arrière-plan sans avancée pendant environ 30 s, ou si l'app chauffe. Ne pas chercher à contourner : c'est le PC qui finit seul.
 - iCloud : un fichier écrit n'est pas un fichier envoyé. Les pages partagées partent par petits lots, après les fichiers de synchro.

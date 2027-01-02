@@ -393,3 +393,19 @@ func localRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFun
 		js(w, true)
 	}))
 }
+
+var chauffe atomic.Int64
+
+// localChauffe charge le modèle choisi dès l'ouverture d'un chapitre : la première page n'attend pas son démarrage
+func localChauffe() {
+	m, t, avant := loadConf().Model, time.Now().Unix(), chauffe.Load()
+	if !strings.Contains(m, ":") || t-avant < 300 || !chauffe.CompareAndSwap(avant, t) {
+		return
+	}
+	c, stop := context.WithTimeout(context.Background(), time.Minute)
+	defer stop()
+	if res, e := localDo(c, "POST", "/api/chat", map[string]any{"model": m, "messages": []any{}, "keep_alive": "10m", "options": map[string]any{"num_ctx": 8192}}); e == nil {
+		res.Body.Close()
+		localUsed.Store(m)
+	}
+}

@@ -11,6 +11,8 @@ class Tampon<K, T> extends ChangeNotifier {
   final _la = <K, (int, T)>{};
   final _cours = <K>{};
   final _erreurs = <K, Object>{};
+  /// Changées pendant leur chargement : à relire.
+  final _perimees = <K>{};
   List<(K, int)> _voulues = const [];
   bool _ferme = false;
 
@@ -35,10 +37,21 @@ class Tampon<K, T> extends ChangeNotifier {
 
   /// Un réglage change toutes les pages : elles sont refaites, les anciennes restent visibles en attendant.
   void refaire() {
-    for (final k in _la.keys.toList()) {
-      _la[k] = (-1, _la[k]!.$2);
-    }
+    ({..._la.keys, ..._cours}).forEach(_perimer);
     _suite();
+  }
+
+  /// Une seule page a changé.
+  void refaireUne(K k) {
+    _erreurs.remove(k);
+    _perimer(k);
+    _suite();
+  }
+
+  void _perimer(K k) {
+    if (_cours.contains(k)) _perimees.add(k);
+    final a = _la[k];
+    if (a != null) _la[k] = (-1, a.$2);
   }
 
   void _suite() {
@@ -57,13 +70,14 @@ class Tampon<K, T> extends ChangeNotifier {
         _jeter(t);
       } else {
         final avant = _la[k];
-        _la[k] = (l, t);
+        _la[k] = (_perimees.contains(k) ? -1 : l, t);
         if (avant != null) _jeter(avant.$2);
       }
     } catch (e) {
-      _erreurs[k] = e;
+      if (!_perimees.contains(k)) _erreurs[k] = e;
     }
     _cours.remove(k);
+    _perimees.remove(k);
     if (_ferme) return;
     notifyListeners();
     _suite();

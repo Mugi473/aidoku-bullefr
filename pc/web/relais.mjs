@@ -1,7 +1,8 @@
 // --- Yomibulle PC : page cachée qui traduit seule les chapitres envoyés par l'iPad et l'iPhone.
 // Ajoutée après app.mjs et pont.mjs. Lexique, personnages, histoire et style viennent de l'appareil : rien n'est écrit dans les réglages du PC.
+const rxSeul = new URLSearchParams(location.search).has('seul'); // seulement la lecture : les réglages sont alors ceux de ce PC
 const rxFetch = window.fetch.bind(window);
-window.fetch = (u, o) => o?.method && o.method !== 'GET' && /^\/?api\/(series|conf|mem)\b/.test(String(u)) ? Promise.resolve(new Response('true', { headers: { 'Content-Type': 'application/json' } })) : rxFetch(u, o);
+window.fetch = (u, o) => !rxSeul && o?.method && o.method !== 'GET' && /^\/?api\/(series|conf|mem)\b/.test(String(u)) ? Promise.resolve(new Response('true', { headers: { 'Content-Type': 'application/json' } })) : rxFetch(u, o);
 const rxDodo = ms => new Promise(r => setTimeout(r, ms)), rxQ = (j, i) => `d=${j.dev}&j=${j.id}` + (i ? `&i=${i}` : '');
 const rxSuivi = (j, s) => lkApi('api/envois/suivi?' + rxQ(j), 'PUT', JSON.stringify(s));
 const rxPose = (j, i, p) => lkApi('api/envois/page?' + rxQ(j, i), 'PUT', JSON.stringify(p));
@@ -49,4 +50,4 @@ async function rxUn(q) { const j = await lkApi('api/envois/un?' + rxQ(q), 'GET')
     const b = j.mode === 'w' ? [] : rxPretes(j).filter(i => !faites.has(i)).slice(0, 6); suite = b.length ? { l: b, p: paquet(b) } : null; await rxPaquet(j, lues); }
   const fin = await lkApi('api/envois/un?' + rxQ(q), 'GET').catch(() => null); if (fin && !fin.fini && rxComplet(fin)) await rxFinir({ ...j, pages: fin.pages }); }
 
-(async () => { for (;;) { try { const l = (await lkApi('api/envois', 'GET')).filter(j => !j.fini), q = l.find(j => rxPretes(j).length) ?? l.find(rxComplet); if (q) await rxUn(q); else await rxDodo(1500); } catch (e) { console.error('relais', e); await rxDodo(e?.attendre ? 20000 : 4000); } } })();
+if (!rxSeul) (async () => { for (;;) { try { const l = (await lkApi('api/envois', 'GET')).filter(j => !j.fini), q = l.find(j => rxPretes(j).length) ?? l.find(rxComplet); if (q) await rxUn(q); else await rxDodo(1500); } catch (e) { console.error('relais', e); await rxDodo(e?.attendre ? 20000 : 4000); } } })();

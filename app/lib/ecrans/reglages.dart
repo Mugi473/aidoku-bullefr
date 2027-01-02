@@ -5,6 +5,7 @@ import 'allure.dart';
 import 'commun.dart';
 import 'couleur.dart';
 import 'lecteur_reglages.dart';
+import 'traducteur.dart';
 
 const version = '1.6.0';
 
@@ -12,10 +13,10 @@ class Reglages extends StatefulWidget {
   const Reglages({super.key, required this.choisirDossier});
   final VoidCallback choisirDossier;
   @override
-  State<Reglages> createState() => _Reglages();
+  State<Reglages> createState() => ReglagesState();
 }
 
-class _Reglages extends State<Reglages> {
+class ReglagesState extends State<Reglages> {
   final defile = ScrollController();
   @override
   void dispose() {
@@ -53,6 +54,7 @@ class _Reglages extends State<Reglages> {
                 )),
               ]),
               groupe(context, 'Couleur du thème', [const ChoixCouleur()], 'Boutons, nombre de chapitres à lire et onglet ouvert prennent cette couleur.'),
+              if (Chez.moteur(context) != null) const ReglagesTraduction(),
               const ReglagesLecture(),
               groupe(context, 'À propos', [rang('Version', valeur(version))]),
             ]),

@@ -20,6 +20,9 @@ import (
 
 //go:embed dist
 var dist embed.FS
+
+// routesEnPlus : celles qui n'existent que sur ordinateur
+var routesEnPlus []func(*http.ServeMux, func(http.HandlerFunc) http.HandlerFunc)
 var alive atomic.Int32
 var lastSeen atomic.Int64
 var types = map[string]string{".html": "text/html; charset=utf-8", ".css": "text/css", ".mjs": "text/javascript", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json", ".woff2": "font/woff2", ".png": "image/png", ".txt": "text/plain; charset=utf-8"}
@@ -143,6 +146,9 @@ func handler(token, host string) http.Handler {
 	cbzRoutes(mux, auth)
 	envoisRoutes(mux, auth)
 	travailRoutes(mux, auth)
+	for _, f := range routesEnPlus {
+		f(mux, auth)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
 		if p == "" {

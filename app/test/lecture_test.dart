@@ -123,6 +123,32 @@ void main() {
       expect(t[6], 'six');
       expect(c.keys, [5, 6, 4]);
     });
+    test('une seule page est refaite, l’ancienne reste en attendant', () async {
+      t.vouloir([(1, 100), (2, 100)]);
+      c[1]!.complete('anglais');
+      c[2]!.complete('deux');
+      await tour();
+      final deux = c[2];
+      t.refaireUne(1);
+      expect(t[1], 'anglais');
+      c[1]!.complete('français');
+      await tour();
+      expect(t[1], 'français');
+      expect(jetees, ['anglais']);
+      expect(identical(c[2], deux), true);
+    });
+    test('une page changée pendant qu’elle se charge est relue', () async {
+      t.vouloir([(1, 100)]);
+      final avant = c[1]!;
+      t.refaireUne(1);
+      avant.complete('anglais');
+      await tour();
+      expect(identical(c[1], avant), false);
+      final apres = c[1]!..complete('français');
+      await tour();
+      expect(t[1], 'français');
+      expect(identical(c[1], apres), true);
+    });
     test('ce qui s’éloigne est jeté, même arrivé trop tard', () async {
       t.vouloir([(1, 100), (2, 100)]);
       c[1]!.complete('un');

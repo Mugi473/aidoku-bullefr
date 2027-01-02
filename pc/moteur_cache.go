@@ -73,13 +73,26 @@ func lancerMoteur(adresse string) func(context.Context) error {
 	}
 }
 
+// options de la page : seulement la lecture, sans les chapitres de l'iPad et de l'iPhone ; bulles cherchées par le processeur
+func options() (o string) {
+	if seul {
+		o += "&seul=1"
+	}
+	if os.Getenv("YOMIBULLE_CPU") != "" {
+		o += "&cpu=1"
+	}
+	return
+}
+
+var seul = os.Getenv("YOMIBULLE_SEUL") != ""
+
 // service : sans fenêtre, jusqu'à ce que l'application ferme l'entrée
 func service(srv *http.Server, host, token string) {
 	ctx, fin := context.WithCancel(context.Background())
 	json.NewEncoder(os.Stdout).Encode(map[string]string{"adresse": "http://" + host, "jeton": token})
 	arrete := make(chan struct{})
 	go func() {
-		surveiller(ctx, lancerMoteur("http://"+host+"/relais.html?t="+token), attenteMoteur)
+		surveiller(ctx, lancerMoteur("http://"+host+"/relais.html?t="+token+options()), attenteMoteur)
 		close(arrete)
 	}()
 	io.Copy(io.Discard, os.Stdin)

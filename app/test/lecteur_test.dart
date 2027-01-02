@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yomibulle/coeur/couvertures.dart';
 import 'package:yomibulle/coeur/depot.dart';
+import 'package:yomibulle/coeur/traduction.dart';
 import 'package:yomibulle/ecrans/commun.dart';
 import 'package:yomibulle/ecrans/lecteur.dart';
 import 'package:yomibulle/ecrans/lecteur_bande.dart';
@@ -20,11 +21,36 @@ Future<Uint8List> dessin(int l, int h) async {
   return (await i.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
 }
 
+/// Un moteur qui retient ce qu'on lui demande.
+class FauxMoteur extends Traduction {
+  FauxMoteur() : super(() => throw StateError('jamais lancé'));
+  final demandes = <Map<String, Object?>?>[];
+  final faux = <(String, int), PageTraduite>{};
+  int reessais = 0;
+  @override
+  void lire(Map<String, Object?>? l) => demandes.add(l);
+  @override
+  PageTraduite? page(String c, int i) => faux[(c, i)];
+  @override
+  int faites(String c) => faux.length;
+  @override
+  Future<void> charger() async {}
+  @override
+  Future<void> reessayer() async => reessais++;
+  void pose(String c, int i, PageTraduite p) {
+    faux[(c, i)] = p;
+    notifyListeners();
+    change?.call(c, i);
+  }
+}
+
 void main() {
+  FauxMoteur? moteur;
   late Directory d;
   late Depot depot;
   setUp(() => d = Directory.systemTemp.createTempSync('yomi'));
   tearDown(() {
+    moteur = null;
     try {
       d.deleteSync(recursive: true);
     } on FileSystemException catch (_) {}
@@ -55,7 +81,7 @@ void main() {
         await depot.regler('lecteur.${e.key}', e.value);
       }
     });
-    await t.pumpWidget(Chez(depot: depot, couvertures: Couvertures(depot.couvertures), child: const CupertinoApp(home: SizedBox(key: Key('accueil')))));
+    await t.pumpWidget(Chez(depot: depot, couvertures: Couvertures(depot.couvertures), traduction: moteur, child: const CupertinoApp(home: SizedBox(key: Key('accueil')))));
     final s = depot.serie('local', 'Titre')!;
     lire(t.element(find.byKey(const Key('accueil'))), s, s.chapitres[rang]);
     await attendre(t);
@@ -243,5 +269,72 @@ void main() {
     await attendre(t);
     expect(l.seance.ouvert!.rang, 1);
     await finir(t);
+  });
+
+  testWidgets('sans moteur, rien de la traduction n’est montré', (t) async {
+    await ouvrir(t);
+    await touche(t, LogicalKeyboardKey.keyT);
+    expect(find.bySemanticsLabel('Traduire en français'), findsNothing);
+    expect(find.textContaining('Traduction'), findsNothing);
+  });
+
+  testWidgets('T allume la traduction, l’image française remplace l’autre, T la retire', (t) async {
+    final m = moteur = FauxMoteur();
+    final l = await ouvrir(t, reglages: {'disposition': 'une'});
+    expect(m.demandes.whereType<Map<String, Object?>>(), isEmpty);
+    await touche(t, LogicalKeyboardKey.keyT);
+    final q = m.demandes.last!, chaps = q['chaps']! as List;
+    expect((q['de'], q['a'], q['suivant'], q['avance']), (1, 1, true, 7));
+    expect(chaps.length, 2);
+    expect((chaps.first as Map)['pages'], hasLength(6));
+    final id = l.seance.ouvert!.chapitre.id;
+    expect(l.images[(0, 0)]!.image.width, 80);
+    final f = File('${d.path}/fr.png');
+    await t.runAsync(() async => f.writeAsBytesSync(await dessin(40, 60)));
+    m.pose(id, 1, PageTraduite('ok', f.path, 1, null));
+    await attendre(t);
+    expect(l.images[(0, 0)]!.image.width, 40);
+    expect(l.images[(0, 1)]!.image.width, 80);
+    expect(find.text('Traduction : 1 sur 6'), findsOneWidget);
+    await touche(t, LogicalKeyboardKey.space);
+    expect(m.demandes.last!['de'], 2);
+    await touche(t, LogicalKeyboardKey.keyT);
+    await attendre(t);
+    expect(m.demandes.last, null);
+    expect(l.images[(0, 0)]!.image.width, 80);
+  });
+
+  testWidgets('deux pages affichées sont demandées ensemble', (t) async {
+    final m = moteur = FauxMoteur();
+    await ouvrir(t, reglages: {'disposition': 'deux'});
+    await touche(t, LogicalKeyboardKey.keyT);
+    await touche(t, LogicalKeyboardKey.space);
+    final q = m.demandes.last!;
+    expect((q['a']! as int) - (q['de']! as int), 1);
+  });
+
+  testWidgets('une page traduite effacée du disque laisse l’originale', (t) async {
+    final m = moteur = FauxMoteur();
+    final l = await ouvrir(t, reglages: {'disposition': 'une'});
+    await touche(t, LogicalKeyboardKey.keyT);
+    m.pose(l.seance.ouvert!.chapitre.id, 1, PageTraduite('ok', '${d.path}/absente.jpg', 1, null));
+    await attendre(t);
+    expect(l.images[(0, 0)]!.image.width, 80);
+  });
+
+  testWidgets('un souci est montré même sans les barres, avec Réessayer', (t) async {
+    final m = moteur = FauxMoteur();
+    final l = await ouvrir(t);
+    await touche(t, LogicalKeyboardKey.keyT);
+    l.bouge();
+    await attendre(t, 4);
+    expect(find.textContaining('Traduction :'), findsNothing);
+    m.erreur = 'Ollama est fermé.';
+    m.pose('x', 1, const PageTraduite('cours', null, 0, null));
+    await attendre(t, 4);
+    expect(find.text('Ollama est fermé.'), findsOneWidget);
+    await t.tap(find.text('Réessayer'));
+    expect(m.reessais, 1);
+    await attendre(t, 4);
   });
 }

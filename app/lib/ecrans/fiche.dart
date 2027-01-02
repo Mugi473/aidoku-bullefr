@@ -7,6 +7,7 @@ import '../coeur/depot.dart';
 import 'allure.dart';
 import 'commun.dart';
 import 'lecteur.dart';
+import 'traducteur.dart';
 
 class Fiche extends StatefulWidget {
   const Fiche(this.source, this.id, {super.key});
@@ -17,6 +18,17 @@ class Fiche extends StatefulWidget {
 
 class _Fiche extends State<Fiche> {
   final defile = ScrollController();
+  @override
+  void initState() {
+    super.initState();
+    // le moteur et le traducteur mettent quelques secondes à démarrer : autant que ce soit avant d'ouvrir un chapitre
+    final d = Chez.lire(context), s = d.serie(widget.source, widget.id), m = Chez.moteur(context);
+    if (s != null && m != null && s.locale && traduite(d, s)) {
+      if (m.traducteurs.isEmpty) m.charger();
+      m.chauffer();
+    }
+  }
+
   @override
   void dispose() {
     defile.dispose();
@@ -73,6 +85,8 @@ class _Fiche extends State<Fiche> {
                       const SizedBox(height: 9),
                       Row(children: [
                         petit(s.gardee ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark, 'Bibliothèque', s.gardee, () => s.gardee ? retirer(context, s) : d.garder(s, true)),
+                        if (s.locale && Chez.moteur(context) != null && d.reglage('traduction.bouton', true))
+                          petit(traduite(d, s) ? CupertinoIcons.captions_bubble_fill : CupertinoIcons.captions_bubble, traduite(d, s) ? 'Ne plus traduire cette série' : 'Traduire cette série', traduite(d, s), () => traduire(context, s)),
                       ]),
                     ]),
                   ),

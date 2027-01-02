@@ -6,11 +6,15 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../coeur/couvertures.dart';
 import '../coeur/depot.dart';
 import '../coeur/synchro.dart';
+import '../coeur/traduction.dart';
 import 'allure.dart';
 
 class Chez extends InheritedNotifier<Depot> {
-  const Chez({super.key, required Depot depot, required this.couvertures, required super.child}) : super(notifier: depot);
+  const Chez({super.key, required Depot depot, required this.couvertures, this.traduction, required super.child}) : super(notifier: depot);
   final Couvertures couvertures;
+  /// Absent : le moteur n'est pas installé, rien de la traduction n'est montré.
+  final Traduction? traduction;
+  static Traduction? moteur(BuildContext c) => c.getInheritedWidgetOfExactType<Chez>()!.traduction;
   static Depot de(BuildContext c) => c.dependOnInheritedWidgetOfExactType<Chez>()!.notifier!;
   static Depot lire(BuildContext c) => c.getInheritedWidgetOfExactType<Chez>()!.notifier!;
   static Couvertures images(BuildContext c) => c.getInheritedWidgetOfExactType<Chez>()!.couvertures;

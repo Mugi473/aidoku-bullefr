@@ -28,6 +28,9 @@ Dépôt **public**, GPL 3 : jamais de clé, de mot de passe ni de donnée person
 | `moteur/pont.mjs` | `window.lecteur` : l'API du moteur, ajoutée à la fin de `app.mjs` |
 | `pc/moteur_cache.go`, `pc/moteur_windows.go` | Moteur sans navigateur (1.6) : `--service` sert l'application, `--moteur` porte la page cachée dans un WebView2 |
 | `pc/web/relais.mjs` | Page cachée : app.mjs + pont.mjs + file des chapitres reçus |
+| `pc/lecture.go`, `pc/web/lecture.mjs` | Traduction pendant la lecture (1.6) : le Go choisit l'ordre des pages et garde les images finies dans `pages`, la page cachée lit, traduit et dessine |
+| `app/lib/coeur/traduction.dart`, `app/lib/ecrans/traducteur.dart` | Côté application : dialogue avec le moteur, bouton, suivi et réglages |
+| `app/lib/coeur/raccourcis.dart` | Raccourcis clavier, modifiables dans les Paramètres |
 | `moteur/preparer.sh` | Tire `moteur/bullefr` (ignoré par git) de `pc/` pour iOS |
 | `essais/` | Essai automatique dans les simulateurs |
 
@@ -57,7 +60,7 @@ Couleur du thème : `ThemeColor.swift` (iOS, remplace `Color.accentColor` dans t
 
 - PC : `cd pc && bash build.sh` (Go ; sous Windows, Git Bash), puis `cd installer && makensis -DVERSION=x.y.z -DOUT=<fichier> yomibulle.nsi`. `bash dist.sh` d'abord si Go se plaint de `dist`.
 - Icône et version du .exe : `app.rc` → `rsrc_windows_amd64.syso` (windres).
-- Application Windows : `cd app && flutter test && flutter build windows --release`. Pas de module Flutter avec du code natif : il faudrait le mode développeur de Windows. Ce code va dans `windows/runner`.
+- Application Windows : `cd app && flutter test && bash fabriquer.sh` (l'app et son moteur, dans `moteur/`). Pas de module Flutter avec du code natif : il faudrait le mode développeur de Windows. Ce code va dans `windows/runner`.
 - iPad et iPhone : flux GitHub « IPA iPad et iPhone » (`.github/workflows/ipa.yml`), il faut un Mac. Environ 65 min en complet. Résultat dans la branche `livraison`. L'IPA n'est pas signé.
 - Un fichier `essais/vite` ou `essais/pc` dans le dépôt raccourcit l'essai (version en cours, ou liaison PC seule).
 - Numéro iOS : `MARKETING_VERSION` du projet Xcode. `YomibulleVersion.aidoku` garde le numéro d'Aidoku, que les sources comparent.
@@ -69,10 +72,15 @@ Couleur du thème : `ThemeColor.swift` (iOS, remplace `Color.accentColor` dans t
 
 - Application Windows toute seule : `YOMIBULLE_ESSAI=<dossier>` photographie les écrans et mesure la fluidité. Toujours avec `BULLEFR_DATA` et `YOMIBULLE_DRIVE` vers des copies, sinon l'essai écrit dans la vraie synchro. `YOMIBULLE_ESSAI_LECTEUR="Série A|Série B"` lit ces séries à la place.
 
+- Traduction pendant la lecture, avec le vrai Gemma : ajouter `YOMIBULLE_ESSAI_TRADUIRE="Série"`. La version Windows du moteur ignore `BULLEFR_TEST_API`.
+
 ## Pièges connus
 
 - Lecteur Windows : pendant la lecture (`enLecture`), rien n'est relu ni recompté. Les pages sont décodées à la taille montrée, hors de l'écran, et seules les voisines restent en mémoire (`tampon.dart`).
 - Page cachée sous Windows : fenêtre montrée hors de l'écran, pas masquée. Masquée, ses minuteries ne passent plus qu'une fois par seconde.
+- `YOMIBULLE_SEUL=1` : moteur pour la lecture seulement, sans liaison (port 8318) ni file des envois. La liaison reste à la 1.5 jusqu'à l'étape 5.
+- Serveur local sous Windows : garder les connexions ouvertes. Avec `Connection: close`, une réponse sur dix environ est coupée.
+- Chercher les bulles sur le GPU donne de petits accrocs au défilement (1 image sur 100 à 27 ms) ; Gemma, non.
 - Détection des bulles sur le GPU (WebGPU), CPU en secours. Ces fichiers ne vont pas dans la version iOS, qui a sa propre puce.
 - La police reconnue peut changer d'un passage à l'autre : chaque ouvrier retient le lettrage de la série de son côté.
 - Swift 5, iOS 17 minimum, Xcode 27. Pas d'`await` dans `&&` ou `||`. Une expression `switch` ne peut pas être passée en argument.

@@ -22,7 +22,9 @@ function engine(url) { let w, n = 0; const p = new Map();
   let ready; return { ready: () => ready ??= call({ init: 1 }).catch(e => { ready = null; throw e; }), call }; }
 // deux pages lues en même temps : chaque demande va à l'ouvrier le moins occupé
 function pool(url, n) { const l = Array.from({ length: n }, () => ({ e: engine(url), k: 0 })); return { ready: () => Promise.all(l.map(x => x.e.ready())), call: async (m, tr) => { if (m.font) return Promise.all(l.map(x => x.e.call({ font: { ...m.font, buf: m.font.buf.slice(0) } }))); const x = l.reduce((a, b) => b.k < a.k ? b : a); x.k++; try { return await x.e.call(m, tr); } finally { x.k--; } } }; }
-const NATIF = window.webkit?.messageHandlers?.natif, vision = NATIF || (navigator.hardwareConcurrency || 2) >= 12 ? pool('vision.worker.mjs', 2) : engine('vision.worker.mjs'), mt = engine('mt.worker.mjs');
+const LECTURE = new URLSearchParams(location.search).has('seul'); // page cachée de l'application Windows
+const CPU = new URLSearchParams(location.search).has('cpu') ? '?cpu' : ''; // bulles cherchées par le processeur, au choix de l'utilisateur
+const NATIF = window.webkit?.messageHandlers?.natif, vision = NATIF || (navigator.hardwareConcurrency || 2) >= 12 ? pool('vision.worker.mjs' + CPU, 2) : engine('vision.worker.mjs' + CPU), mt = engine('mt.worker.mjs');
 const ufSent = new Set();
 const engines = async () => { await Promise.all([vision.ready(), conf.model ? 0 : mt.ready()]); await userFonts; for (const f of uf) if (!ufSent.has(f.id)) { ufSent.add(f.id); await vision.call({ font: { ...f, buf: f.buf.slice(0) } }).catch(() => {}); } };
 
@@ -56,7 +58,7 @@ const memOK = TOKEN ? fetch('api/mem', { headers: H }).then(r => r.text()).then(
 const norm = s => s.toLowerCase().replace(/[^\p{L}\p{N}!?]+/gu, ' ').trim(), hash = s => { let h = 5381; for (const c of s) h = (h * 33 ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
 const sheet = ch => { const S = series[skey(ch.serie)] || {}, chars = (S.chars || []).filter(x => x.n), has = n => chars.some(x => x.n === n); return { people: chars.map(x => ({ nom: x.n, genre: { h: 'homme', f: 'femme' }[x.g] || '', details: x.d || '' })), rel: (S.rel || []).filter(r => has(r.a) && has(r.b) && r.a !== r.b).map(r => r.t === 'tu' ? `${r.a} et ${r.b} se tutoient` : r.t === 'vous' ? `${r.a} et ${r.b} se vouvoient` : `${r.a} vouvoie ${r.b}, mais ${r.b} tutoie ${r.a}`) }; };
 // Gemma en une passe : le style libre tient dans les notes au lieu d'une seconde réécriture complète
-let vite = false; const viteOn = m => (models[m]?.provider === 'pc' ? vite : models[m]?.provider === 'local' && !!conf.vite) && !/translategemma/.test(m) && (conf.style ?? 'libre') === 'libre', VITE = 'Style voulu : adaptation libre, français parlé et spontané comme dans une édition française publiée, jamais de mot à mot. ';
+let vite = false; const viteOn = m => (models[m]?.provider === 'pc' ? vite : models[m]?.provider === 'local' && (LECTURE ? vite : !!conf.vite)) && !/translategemma/.test(m) && (conf.style ?? 'libre') === 'libre', VITE = 'Style voulu : adaptation libre, français parlé et spontané comme dans une édition française publiée, jamais de mot à mot. ';
 const memKey = (m, ch) => { const f = sheet(ch), p = `${m}|${skey(ch.serie)}|${hash(JSON.stringify(termsOf(ch)) + (f.people.length ? JSON.stringify(f) : '') + (m !== 'deepl' && conf.style ? '~2' + conf.style : '') + (viteOn(m) ? '~v' : ''))}|`; return en => p + norm(en); };
 const remember = (k, fr) => { if (mem.get(k) === fr) return; mem.set(k, fr); memNew.push([k, fr]); clearTimeout(memT); memT = setTimeout(() => { const l = memNew; memNew = []; fetch('api/mem', { method: 'POST', headers: H, body: JSON.stringify(l), keepalive: l.length < 200 }).catch(() => {}); }, 800); };
 // Suite de l'histoire : dernières répliques avant cette page, y compris à la fin du chapitre d'avant

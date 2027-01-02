@@ -56,11 +56,11 @@ class Confort {
 const fonds = {'noir': 'Noir', 'gris': 'Gris foncé', 'blanc': 'Blanc', 'app': 'Comme l’app'};
 Color couleurFond(BuildContext c, String nom) => switch (nom) { 'gris' => const Color(0xFF1C1C1F), 'blanc' => const Color(0xFFFFFFFF), 'app' => c.fond, _ => const Color(0xFF000000) };
 
-Future<Uint8List> _octets(String chemin, PageCbz p) => Isolate.run(() => lirePage(chemin, p));
+Future<Uint8List> octetsPage(String chemin, PageCbz p) => Isolate.run(() => lirePage(chemin, p));
 
 /// Décode à la taille montrée : une planche de 3000 pixels prendrait sinon six fois plus de mémoire.
-Future<ImagePage> chargerPage(String chemin, PageCbz p, int largeur, {bool rogner = false}) async {
-  final b = await ui.ImmutableBuffer.fromUint8List(await _octets(chemin, p)), d = await ui.ImageDescriptor.encoded(b);
+Future<ImagePage> chargerPage(Uint8List octets, int largeur, {bool rogner = false}) async {
+  final b = await ui.ImmutableBuffer.fromUint8List(octets), d = await ui.ImageDescriptor.encoded(b);
   Future<ui.Image> image(int l) async {
     final c = await d.instantiateCodec(targetWidth: l < d.width ? l : null);
     try {

@@ -1,5 +1,6 @@
 // Le lecteur : ouvre un chapitre, pose les barres autour, répond au clavier et garde l'avancée.
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -11,6 +12,7 @@ import '../coeur/mise_en_page.dart';
 import '../coeur/raccourcis.dart';
 import '../coeur/seance.dart';
 import '../coeur/tampon.dart';
+import '../coeur/traduction.dart';
 import 'allure.dart';
 import 'commun.dart';
 import 'lecteur_bande.dart';
@@ -18,6 +20,7 @@ import 'lecteur_pages.dart';
 import 'lecteur_reglages.dart';
 import 'lecteur_vue.dart';
 import 'raccourcis.dart';
+import 'traducteur.dart';
 
 const fenetre = MethodChannel('yomibulle/fenetre');
 
@@ -47,7 +50,13 @@ class LecteurState extends State<Lecteur> {
   late final seance = Seance(depot, widget.serie);
   late final Images images = Tampon((k, l) async {
     final o = await seance.ouvrir(k.$1);
-    return chargerPage(o.chapitre.chemin!, o.pages[k.$2], l, rogner: !mode.bande && confort.rogner);
+    final rogner = !mode.bande && confort.rogner, f = traduit ? moteur?.page(o.chapitre.id, k.$2 + 1)?.fichier : null;
+    if (f != null) {
+      try {
+        return await chargerPage(await File(f).readAsBytes(), l, rogner: rogner);
+      } catch (_) {} // effacée entre-temps : l'originale reste lisible
+    }
+    return chargerPage(await octetsPage(o.chapitre.chemin!, o.pages[k.$2]), l, rogner: rogner);
   }, (i) => i.image.dispose());
   /// Changée à chaque chapitre ou réglage qui refait la vue ; la même quand un filtre s'ajoute autour.
   GlobalKey cle = GlobalKey();
@@ -66,9 +75,60 @@ class LecteurState extends State<Lecteur> {
   @override
   void initState() {
     super.initState();
+    moteur = Chez.moteur(context);
+    moteur?.change = (c, i) {
+      final r = seance.chapitres.indexWhere((x) => x.id == c);
+      if (r >= 0 && traduit) images.refaireUne((r, i - 1));
+    };
     unawaited(ouvrir(widget.rang));
     seance.addListener(_actif);
+    seance.addListener(_demander);
     _actif();
+  }
+
+  Traduction? moteur;
+  bool get traduit => moteur != null && traduite(depot, widget.serie);
+  Object? _demandee;
+  final _suivants = <int, ChapitreOuvert>{};
+
+  /// Dit au moteur ce qui est à l'écran et ce qui vient après.
+  void _demander() {
+    final m = moteur, o = seance.ouvert;
+    if (m == null || !mounted) return;
+    if (!traduit || ouvert == null || o == null) {
+      if (_demandee != null) m.lire(null);
+      _demandee = null;
+      return;
+    }
+    final t = EnAvance(depot, m.choisi), v = seance.voisin(o.rang, 1);
+    ChapitreOuvert? s;
+    if (v != null && seance.chapitres[v].surPC) {
+      s = _suivants[v];
+      if (s == null) {
+        unawaited(seance.ouvrir(v).then((x) {
+          _suivants[v] = x;
+          _demander();
+        }, onError: (_) {}));
+      }
+    }
+    final q = (o.rang, seance.page, math.max(seance.page, seance.fin), s?.rang, mode == Mode.webtoon, t);
+    if (q == _demandee) return;
+    _demandee = q;
+    m.lire({
+      'chaps': [for (final c in [o, ?s]) {
+        'id': c.chapitre.id, 'cbz': c.chapitre.chemin, 'serie': widget.serie.titre, 'chap': c.chapitre.titre, 'mode': mode == Mode.webtoon ? 'w' : mode.versGauche ? 'm' : 'c',
+        'pages': [for (final p in c.pages) {'debut': p.debut, 'taille': p.taille, 'compresse': p.compresse}],
+      }],
+      'c': o.chapitre.id, 'de': q.$2 + 1, 'a': math.min(q.$3, o.total - 1) + 1,
+      'avance': mode == Mode.webtoon ? 14 : 7, 'tout': t.tout, 'suivant': t.suivant, 'vite': t.vite, 'limite': t.limite,
+    });
+  }
+
+  void basculer() {
+    if (moteur == null) return;
+    traduire(context, widget.serie);
+    images.refaire();
+    if (traduit && (moteur!.traducteurs.isEmpty)) unawaited(moteur!.charger());
   }
 
   Timer? _veille;
@@ -96,6 +156,8 @@ class LecteurState extends State<Lecteur> {
   void dispose() {
     cache?.cancel();
     _veille?.cancel();
+    moteur?.change = null;
+    moteur?.lire(null);
     _eveil(false);
     if (plein) unawaited(_fenetre('plein', false));
     unawaited(seance.fermer());
@@ -119,7 +181,7 @@ class LecteurState extends State<Lecteur> {
       setState(() {
         ouvert = o;
         seance.ouvert = o;
-        seance.page = fin ? o.total - 1 : math.min(seance.depart(r), o.total - 1);
+        seance.fin = seance.page = fin ? o.total - 1 : math.min(seance.depart(r), o.total - 1);
       });
     } catch (e) {
       if (mounted && n == fois) setState(() => erreur = e);
@@ -195,7 +257,7 @@ class LecteurState extends State<Lecteur> {
       case Geste.agrandir: vue?.zoomer(1.15);
       case Geste.reduire: vue?.zoomer(1 / 1.15);
       case Geste.pleinEcran: ecran();
-      case Geste.traduire: break;
+      case Geste.traduire: basculer();
       case Geste.marquer: marquer();
       case Geste.defiler: defiler();
       case Geste.barres: setState(() => barres = !barres);
@@ -243,6 +305,7 @@ class LecteurState extends State<Lecteur> {
     final c = confort, o = ouvert, t = MediaQuery.sizeOf(context);
     if (!c.oui('eveil', true)) _eveil(false);
     if (o != null) mode = c.mode(widget.serie, o);
+    _demander();
     final rogne = c.rogner && !mode.bande;
     if (_avantRogner != null && _avantRogner != rogne) images.refaire();
     _avantRogner = rogne;
@@ -288,6 +351,14 @@ class LecteurState extends State<Lecteur> {
                       ),
               ),
               ListenableBuilder(listenable: seance, builder: (c, _) => _barres(c)),
+              if (moteur != null && traduit)
+                Positioned(
+                  left: 16, right: 16, bottom: barres ? 80 : 16,
+                  child: ListenableBuilder(
+                    listenable: Listenable.merge([seance, moteur]),
+                    builder: (_, _) => Center(child: o == null ? null : SuiviTraduction(moteur!, seance.ouvert!.chapitre.id, seance.ouvert!.total, seance.page + 1, tout: barres)),
+                  ),
+                ),
             ]),
           ),
         ),
@@ -377,6 +448,9 @@ class LecteurState extends State<Lecteur> {
                               : Avancement(page: page, total: total, inverse: mode.versGauche, vif: mode.bande, aller: (n) => vue?.allerA(n - 1)),
                     ),
                     Rond(CupertinoIcons.forward_end, 'Chapitre suivant', (_) => autre(1, bouton: true)),
+                    if (moteur != null)
+                      Rond(traduit ? CupertinoIcons.captions_bubble_fill : CupertinoIcons.captions_bubble, traduit ? 'Voir l’original' : 'Traduire en français', (_) => basculer(),
+                          long: (c) => menuTraducteur(c, moteur!, refaire: traduit && o != null ? () => moteur!.refaire(seance.ouvert!.chapitre.id, seance.page + 1) : null, reglages: reglages), couleur: traduit ? context.accent : null),
                     Rond(CupertinoIcons.play_circle, 'Défilement automatique', (_) => defiler()),
                     Rond(CupertinoIcons.gear, 'Réglages de lecture', (_) => reglages()),
                   ]),
@@ -480,7 +554,7 @@ class _PanneauState extends State<_Panneau> {
         Expanded(
           child: Molette(
             controller: defile,
-            child: SingleChildScrollView(controller: defile, physics: const SansAttente(), padding: const EdgeInsets.fromLTRB(14, 10, 14, 10), child: ReglagesLecture(serie: widget.serie, filtre: widget.filtre)),
+            child: SingleChildScrollView(controller: defile, physics: const SansAttente(), padding: const EdgeInsets.fromLTRB(14, 10, 14, 10), child: Column(children: [ReglagesLecture(serie: widget.serie, filtre: widget.filtre), if (Chez.moteur(context) != null) const ReglagesTraduction()])),
           ),
         ),
       ]);

@@ -12,6 +12,7 @@ const CPU = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }, vid
 async function moteurOrt(f) { const m = await import(f); m.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href; m.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 2) - 1)) : 1; return m; }
 // Les bulles sont cherchées par la carte graphique quand il y en a une vraie. Trop lente, absente ou en panne : le processeur, comme avant.
 async function surCarte() {
+  if (self.location.search === '?cpu') return false;
   if (!await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' })) return false;
   ort = await moteurOrt('./lib/ort.webgpu.min.mjs'); det = await ort.InferenceSession.create(await buf('models/detect.onnx'), { ...CPU, executionProviders: ['webgpu'] });
   await det.run(vide()); const t = performance.now(); await det.run(vide()); return performance.now() - t < 400; }

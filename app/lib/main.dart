@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'coeur/couvertures.dart';
 import 'coeur/depot.dart';
 import 'coeur/raccourcis.dart';
+import 'coeur/traduction.dart';
 import 'ecrans/allure.dart';
 import 'ecrans/bibliotheque.dart';
 import 'ecrans/commun.dart';
@@ -26,7 +27,9 @@ void main() {
   final e = Platform.environment, maison = e['USERPROFILE'] ?? '.';
   final donnees = e['BULLEFR_DATA'] ?? '${e['LOCALAPPDATA']}/BulleFR';
   final depot = Depot(donnees: donnees, drive: e['YOMIBULLE_DRIVE'] ?? '$maison/iCloudDrive', cbzParDefaut: e['BULLEFR_DATA'] != null ? '$donnees/cbz' : '$maison/Documents/Yomibulle CBZ');
-  runApp(Chez(depot: depot, couvertures: Couvertures(depot.couvertures), child: const RepaintBoundary(child: App())));
+  final moteur = e['YOMIBULLE_MOTEUR'] ?? '${File(Platform.resolvedExecutable).parent.path}/moteur/Yomibulle.exe';
+  final traduction = File(moteur).existsSync() ? Traduction(() => lancerMoteur(moteur, donnees, cpu: depot.reglage('traduction.cpu', false))) : null;
+  runApp(Chez(depot: depot, traduction: traduction, couvertures: Couvertures(depot.couvertures), child: const RepaintBoundary(child: App())));
 }
 
 class App extends StatelessWidget {

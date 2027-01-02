@@ -30,6 +30,8 @@ class Seance extends ChangeNotifier {
   ChapitreOuvert? ouvert;
   /// Première page visible, à partir de 0.
   int page = 0;
+  /// Dernière page visible.
+  int fin = 0;
 
   Future<ChapitreOuvert> ouvrir(int r) => _ouverts[r] ??= () async {
         try {
@@ -63,9 +65,10 @@ class Seance extends ChangeNotifier {
 
   /// Pages à l'écran. La dernière du chapitre le termine.
   void vu(ChapitreOuvert o, int premiere, int derniere) {
-    final bouge = ouvert != o || page != premiere, avant = _vus[o.rang];
+    final bouge = ouvert != o || page != premiere || fin != derniere, avant = _vus[o.rang];
     ouvert = o;
     page = premiere;
+    fin = derniere;
     final fini = _fini(o.rang) || derniere >= o.total - 1;
     if (avant?.page != premiere || avant?.fini != fini) {
       // rester sur la première page d'un chapitre jamais ouvert ne compte pas comme une lecture

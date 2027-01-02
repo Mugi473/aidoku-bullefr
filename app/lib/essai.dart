@@ -8,11 +8,14 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'coeur/depot.dart';
 import 'ecrans/bibliotheque.dart';
 import 'ecrans/commun.dart';
 import 'ecrans/lecteur.dart';
 import 'ecrans/lecteur_bande.dart';
 import 'ecrans/lecteur_pages.dart';
+import 'ecrans/reglages.dart';
+import 'ecrans/traducteur.dart';
 import 'main.dart';
 
 class Essai {
@@ -43,6 +46,12 @@ class Essai {
       }
       j['memoire Mo'] = ProcessInfo.currentRss >> 20;
       File('$dossier/mesure.json').writeAsStringSync(jsonEncode(j));
+      exit(0);
+    }
+    final traduite = Platform.environment['YOMIBULLE_ESSAI_TRADUIRE'];
+    if (traduite != null) {
+      j[traduite] = await traduction(traduite).catchError((Object e, StackTrace s) => <String, Object>{'panne': '$e $s'});
+      File('$dossier/mesure-traduction.json').writeAsStringSync(jsonEncode(j));
       exit(0);
     }
     await photo('1-bibliotheque');
@@ -109,6 +118,66 @@ class Essai {
     final w = [for (final i in images) i.totalSpan.inMicroseconds / 1000]..sort();
     return t.length < 10 ? {'images': t.length} : {'travail 99% ms': w[(w.length * .99).floor()], 'travail pire ms': w.last, 'images': t.length, 'median ms': t[t.length ~/ 2], '99% ms': t[(t.length * .99).floor()], 'pire ms': t.last};
   }
+
+  /// Lit une série pendant que le vrai moteur la traduit : délais, fluidité et photos.
+  Future<Map<String, Object>> traduction(String nom) async {
+    final j = <String, Object>{}, s = a.depot.serie('local', nom)!, m = Chez.moteur(a.context)!, t = Stopwatch()..start();
+    if (!traduiteSerie(s)) traduire(a.context, s);
+    a.ouvrir(s);
+    await photo('T-1-fiche');
+    await m.charger();
+    j['traducteur'] = m.choisi?.nom ?? '?';
+    j['moteur pret ms'] = t.elapsedMilliseconds;
+    final sortie = lire(a.context, s, s.chapitres.first);
+    await attendre(600);
+    final l = etat<LecteurState>()!, id = s.chapitres.first.id;
+    t.reset();
+    final images = <FrameTiming>[];
+    void noter(List<FrameTiming> x) => images.addAll(x);
+    SchedulerBinding.instance.addTimingsCallback(noter);
+    Future<void> finie(int page, int secondes) async {
+      for (var i = 0; i < secondes * 20 && !(m.page(id, page)?.finie ?? false); i++) {
+        await attendre(50);
+      }
+      j['page $page prete ms'] = m.page(id, page)?.finie ?? false ? t.elapsedMilliseconds : 'jamais : ${m.erreur ?? m.page(id, page)?.etat}';
+    }
+
+    await finie(l.seance.page + 1, 30);
+    await finie(l.seance.fin + 1, 30);
+    await photo('T-2-page-1');
+    final b = etat<VueBandeState>();
+    images.clear();
+    if (b != null) {
+      await b.defile.animateTo(b.defile.position.pixels + 12000, duration: const Duration(seconds: 8), curve: Curves.linear);
+    } else {
+      for (var i = 0; i < 12; i++) {
+        l.vue!.pas(1);
+        await attendre(600);
+      }
+    }
+    j['fluidite pendant la traduction'] = fluidite(images);
+    SchedulerBinding.instance.removeTimingsCallback(noter);
+    final p = l.seance.page + 1;
+    t.reset();
+    await finie(p, 20);
+    await finie(l.seance.fin + 1, 30);
+    await photo('T-3-plus-loin');
+    await attendre(4000);
+    j['faites'] = m.faites(id);
+    l.basculer();
+    await photo('T-4-original');
+    l.fermer();
+    await sortie;
+    a.retour();
+    a.aller(Onglet.reglages);
+    await attendre(1500);
+    await etat<ReglagesState>()!.defile.animateTo(620, duration: const Duration(milliseconds: 200), curve: Curves.linear);
+    await photo('T-5-reglages');
+    j['memoire Mo'] = ProcessInfo.currentRss >> 20;
+    return j;
+  }
+
+  bool traduiteSerie(Serie s) => traduite(a.depot, s);
 
   /// Ouvre une série et lit son premier chapitre comme le ferait quelqu'un de pressé.
   Future<Map<String, Object>> lecture(String nom) async {

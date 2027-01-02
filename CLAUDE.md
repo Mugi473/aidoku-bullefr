@@ -24,6 +24,7 @@ Dépôt **public**, GPL 3 : jamais de clé, de mot de passe ni de donnée person
 | `pc/web/app.mjs` | Moteur : réglages, traduction, rendu des bulles. Encore mêlé aux écrans hérités de BulleFR |
 | `pc/web/vision.worker.mjs` | Trouver les bulles et lire le texte |
 | `pc/web/ipad.mjs` | Fenêtre du PC à l'allure de l'iPad (1.5) |
+| `app/` | Vraie application Windows (Flutter, 1.6). `lib/coeur` : synchro, CBZ, séries. `lib/ecrans` : onglets et fiche. `test/` : essais |
 | `moteur/pont.mjs` | `window.lecteur` : l'API du moteur, ajoutée à la fin de `app.mjs` |
 | `pc/moteur_cache.go`, `pc/moteur_windows.go` | Moteur sans navigateur (1.6) : `--service` sert l'application, `--moteur` porte la page cachée dans un WebView2 |
 | `pc/web/relais.mjs` | Page cachée : app.mjs + pont.mjs + file des chapitres reçus |
@@ -47,12 +48,14 @@ En webtoon (`mode: 'w'`), une bulle peut être à cheval sur deux images : les i
 - Relais de synchro : dossiers `relais/synchro` et `relais/pages`. Côté iOS : `HomeRelay.swift`.
 - `pc/travail.go` : le PC ne reste éveillé que pendant une traduction.
 - Synchro : chaque appareil écrit ses fichiers (`avance-`, `bibliotheque-`, `marques-` + son identifiant) et lit ceux des autres, le plus récent gagne. Pages partagées : `hash-signature-rang-appareil`.
+- Le fichier de synchro du PC ne contient que les changements faits sur le PC. Une série présente seulement sur le PC n'est pas annoncée aux autres. Un CBZ resté dans iCloud n'est jamais lu sans le dire : cela le téléchargerait.
 - Données Windows : `%LOCALAPPDATA%\BulleFR`. Ce nom reste, sinon les données de l'utilisateur seraient perdues. Exports : `Documents\BulleFR`.
 
 ## Fabriquer
 
 - PC : `cd pc && bash build.sh` (Go ; sous Windows, Git Bash), puis `cd installer && makensis -DVERSION=x.y.z -DOUT=<fichier> yomibulle.nsi`. `bash dist.sh` d'abord si Go se plaint de `dist`.
 - Icône et version du .exe : `app.rc` → `rsrc_windows_amd64.syso` (windres).
+- Application Windows : `cd app && flutter test && flutter build windows --release`. Pas de module Flutter avec du code natif : il faudrait le mode développeur de Windows. Ce code va dans `windows/runner`.
 - iPad et iPhone : flux GitHub « IPA iPad et iPhone » (`.github/workflows/ipa.yml`), il faut un Mac. Environ 65 min en complet. Résultat dans la branche `livraison`. L'IPA n'est pas signé.
 - Un fichier `essais/vite` ou `essais/pc` dans le dépôt raccourcit l'essai (version en cours, ou liaison PC seule).
 - Numéro iOS : `MARKETING_VERSION` du projet Xcode. `YomibulleVersion.aidoku` garde le numéro d'Aidoku, que les sources comparent.
@@ -61,6 +64,8 @@ En webtoon (`mode: 'w'`), une bulle peut être à cheval sur deux images : les i
 
 - PC sans vrai Gemma : `essais/faux_ollama.py` (port 9913) et `BULLEFR_TEST_API=http://127.0.0.1:9913`. Aussi : `BULLEFR_TEST_TOKEN`, `BULLEFR_TEST_BROWSER`, `BULLEFR_TEST_LIB` (hors Windows).
 - Jouer l'appareil mobile sur un ordinateur : `BULLEFR_MOBILE=1`, `BULLEFR_DATA`, `BULLEFR_DOCS`, avec le programme de `moteur/bullefr` (pont compris).
+
+- Application Windows toute seule : `YOMIBULLE_ESSAI=<dossier>` photographie les écrans et mesure la fluidité. Toujours avec `BULLEFR_DATA` et `YOMIBULLE_DRIVE` vers des copies, sinon l'essai écrit dans la vraie synchro.
 
 ## Pièges connus
 

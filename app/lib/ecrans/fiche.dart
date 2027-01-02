@@ -1,0 +1,155 @@
+// Fiche d'une série : couverture, boutons et chapitres.
+import 'dart:ui' as ui;
+
+import 'package:cupertino_ui/cupertino_ui.dart';
+
+import '../coeur/depot.dart';
+import 'allure.dart';
+import 'commun.dart';
+
+class Fiche extends StatefulWidget {
+  const Fiche(this.source, this.id, {super.key});
+  final String source, id;
+  @override
+  State<Fiche> createState() => _Fiche();
+}
+
+class _Fiche extends State<Fiche> {
+  final defile = ScrollController();
+  @override
+  void dispose() {
+    defile.dispose();
+    super.dispose();
+  }
+
+  void lire() => dire(context, 'Pas encore', 'Le lecteur arrive à la prochaine étape.');
+
+  Widget petit(IconData i, String nom, bool plein, VoidCallback a) => Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: Semantics(
+          label: nom,
+          button: true,
+          child: CupertinoButton(
+            padding: EdgeInsets.zero,
+            minimumSize: const Size(40, 32),
+            borderRadius: BorderRadius.circular(6),
+            color: plein ? accent : context.rempli,
+            onPressed: a,
+            child: Icon(i, size: 17, color: plein ? CupertinoColors.white : accent),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final d = Chez.de(context), s = d.serie(widget.source, widget.id);
+    if (s == null) return const Vide(CupertinoIcons.book, 'Série introuvable', 'Elle n’est plus sur ce PC.');
+    final recents = d.reglage('recents', true), l = recents ? s.chapitres.reversed.toList() : s.chapitres, p = prochain(s);
+    return Molette(
+      controller: defile,
+      child: CustomScrollView(controller: defile, physics: const SansAttente(), slivers: [
+        SliverToBoxAdapter(
+          child: Stack(children: [
+            Positioned(
+              left: 0, right: 0, top: 0, height: 300,
+              child: RepaintBoundary(
+                child: ClipRect(child: ImageFiltered(imageFilter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14, tileMode: TileMode.clamp), child: Couverture(s, titre: false))),
+              ),
+            ),
+            Positioned(
+              left: 0, right: 0, top: 0, height: 302,
+              child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [context.fond.withValues(alpha: .35), context.fond]))),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 110, 20, 0),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  ClipRRect(borderRadius: BorderRadius.circular(6), child: SizedBox(width: 114, height: 171, child: Couverture(s))),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(s.titre, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 6),
+                      Wrap(spacing: 6, runSpacing: 6, children: [for (final n in [s.locale ? 'Fichiers locaux' : s.source.split('.').last, ...s.categories]) etiquette(n)]),
+                      const SizedBox(height: 9),
+                      Row(children: [
+                        petit(s.gardee ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark, 'Bibliothèque', s.gardee, () => s.gardee ? retirer(context, s) : d.garder(s, true)),
+                      ]),
+                    ]),
+                  ),
+                ]),
+                const SizedBox(height: 16),
+                if (s.locale)
+                  CupertinoButton(
+                    color: accent,
+                    disabledColor: context.rempli,
+                    borderRadius: BorderRadius.circular(25),
+                    onPressed: p == null ? null : lire,
+                    child: Text(
+                      p == null ? (s.chapitres.isEmpty ? 'Aucun chapitre disponible' : 'Tous les chapitres lus') : '${s.chapitres.any((c) => c.lecture != null) ? 'Continuer la lecture' : 'Commencer à lire'} ${court(p.titre)}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p == null ? context.gris : CupertinoColors.white, fontWeight: FontWeight.w500),
+                    ),
+                  )
+                else
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(color: context.carte, borderRadius: BorderRadius.circular(12)),
+                    child: Text('Cette série vient d’une source en ligne. Le PC montre ce que tu en as lu ; il saura l’ouvrir dans une prochaine version.', style: TextStyle(fontSize: 14, color: context.gris)),
+                  ),
+                const SizedBox(height: 18),
+                Row(children: [
+                  Expanded(child: Text(s.locale ? nChapitres(l.length) : '${nChapitres(l.length)} ${l.length > 1 ? 'connus' : 'connu'}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+                  Rond(recents ? CupertinoIcons.sort_down : CupertinoIcons.sort_up, recents ? 'Les derniers d’abord' : 'Les premiers d’abord', (_) => d.regler('recents', !recents), couleur: accent),
+                ]),
+              ]),
+            ),
+          ]),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.only(bottom: 90),
+          sliver: SliverList.builder(itemCount: l.length, itemBuilder: (_, i) => ligne(d, s, l, i)),
+        ),
+      ]),
+    );
+  }
+
+  String court(String t) => t.replaceFirst('Volume ', 'Vol. ').replaceFirst('Chapitre ', 'Ch.');
+
+  Widget etiquette(String n) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: context.sombre ? const Color(0x4D5E8BFF) : const Color(0x335E8BFF), borderRadius: BorderRadius.circular(6)),
+        child: Text(n, style: const TextStyle(fontSize: 12)),
+      );
+
+  Widget ligne(Depot d, Serie s, List<Chapitre> l, int i) {
+    final c = l[i], sous = sousTitre(c);
+    return Survol(
+      action: s.locale ? lire : null,
+      menu: (x, ou) {
+        final avant = s.chapitres.take(s.chapitres.indexOf(c) + 1).where((y) => !y.fini).toList();
+        menu(x, ou: ou, titre: c.titre, [
+          if (!c.fini) choix('Marquer comme lu', () => d.marquerLu(s, [c], true), icone: CupertinoIcons.checkmark_circle),
+          if (c.lecture != null) choix('Marquer comme non lu', () => d.marquerLu(s, [c], false), icone: CupertinoIcons.circle),
+          if (s.locale && avant.length > 1) choix('Marquer comme lu jusqu’ici', () => d.marquerLu(s, avant, true), icone: CupertinoIcons.checkmark_seal),
+          choix(c.marque ? 'Retirer le marque-page' : 'Ajouter un marque-page', () => d.marquer(s, c), icone: c.marque ? CupertinoIcons.bookmark_solid : CupertinoIcons.bookmark),
+        ]);
+      },
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 62),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
+        decoration: BoxDecoration(border: Border(top: BorderSide(color: context.trait, width: .7), bottom: i == l.length - 1 ? BorderSide(color: context.trait, width: .7) : BorderSide.none)),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+              Text(c.titre, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, color: c.fini ? context.gris : context.texte)),
+              if (sous.isNotEmpty) Text(sous, style: TextStyle(fontSize: 13, color: context.gris)),
+            ]),
+          ),
+          if (s.locale && !c.surPC) Semantics(label: 'Dans iCloud, pas encore sur ce PC', child: Icon(CupertinoIcons.cloud_download, size: 18, color: context.gris)),
+          if (c.marque) const Padding(padding: EdgeInsets.only(left: 10), child: Icon(CupertinoIcons.bookmark_fill, size: 16, color: accent)),
+        ]),
+      ),
+    );
+  }
+}

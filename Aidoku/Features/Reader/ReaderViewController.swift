@@ -1612,6 +1612,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
                     clearDictionarySelectionHighlight()
                     return
                 }
+                if gestureRecognizer.state == .began { HoldFeedback.play(.light) }
                 dictionaryLongPressSelection = result
                 updateDictionarySelectionHighlight(text: result.text, charRects: result.charRects)
 

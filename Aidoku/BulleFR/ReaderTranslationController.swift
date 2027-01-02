@@ -73,7 +73,7 @@ final class ReaderTranslationController: NSObject {
         }
     }
 
-    private var key: String { "BulleFR.translate.\(reader?.manga.identifier.description ?? "")" }
+    private var key: String { SeriesTranslation.key(reader?.manga) }
 
     /// Choix gardé pour chaque série.
     private(set) var isOn: Bool {

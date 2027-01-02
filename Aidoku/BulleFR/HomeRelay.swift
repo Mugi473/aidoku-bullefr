@@ -42,12 +42,14 @@ actor HomeRelay {
     private var hasNews = false
 
     var isReachable: Bool { Self.isOn && Date() > pausedUntil }
+    /// Le PC a répondu il y a moins d'une minute.
+    var isInTouch: Bool { isReachable && (lastContact?.timeIntervalSinceNow ?? -999) > -60 }
 
-    private func ask(_ operation: String, _ folder: String, _ name: String = "", body: Data = Data()) async throws -> Answer {
+    private func ask(_ operation: String, _ folder: String, _ name: String = "", body: Data = Data(), timeout: Double? = nil) async throws -> Answer {
         var query = ["op": operation, "d": folder]
         if !name.isEmpty { query["n"] = name }
         do {
-            let data = try await TranslationEngine.shared.request("api/pc/relais", query, body: body)
+            let data = try await TranslationEngine.shared.request("api/pc/relais", query, body: body, timeout: timeout)
             lastContact = Date()
             failures = 0
             return try JSONDecoder().decode(Answer.self, from: data)
@@ -128,7 +130,7 @@ actor HomeRelay {
     func pageNames() async -> Set<String> {
         guard isReachable else { return [] }
         if let pages, pages.date.timeIntervalSinceNow > -20 { return pages.names }
-        guard Reachability.getConnectionType() == .wifi, let list = try? await ask("liste", "pages").l else { return [] }
+        guard Reachability.getConnectionType() == .wifi, let list = try? await ask("liste", "pages", timeout: 6).l else { return [] }
         let names = Set(list.map(\.n).filter { $0.hasSuffix(".jpg") }.map { String($0.dropLast(4)) })
         pages = (names, Date())
         return names
@@ -140,8 +142,8 @@ actor HomeRelay {
     /// Rien si la page n'est plus là. Une image vide : page sans dialogue.
     func page(_ name: String) async -> (image: Data, bubbles: String?)? {
         // demandés ensemble, et attendus tous les deux : une demande abandonnée passerait pour un PC éteint
-        async let picture = ask("lire", "pages", name + ".jpg")
-        async let text = ask("lire", "pages", name + ".json")
+        async let picture = ask("lire", "pages", name + ".jpg", timeout: 15)
+        async let text = ask("lire", "pages", name + ".json", timeout: 15)
         guard let answers = try? await (picture, text) else { return nil }
         guard let image = answers.0.b, !image.isEmpty else { return (Data(), nil) }
         guard let data = answers.1.b, let bubbles = String(data: data, encoding: .utf8) else { return nil }

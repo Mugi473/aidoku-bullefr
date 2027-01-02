@@ -330,7 +330,7 @@ extension ReaderWebtoonViewController {
                 guard ReaderComfort.isOn(ReaderComfort.holdKey), !isTaken, !isZooming else { return }
                 hold = (height, isAutoScrolling)
                 holdFactor = 1
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                HoldFeedback.play(.light)
                 startAutoScroll()
                 resumeAutoScroll()
             case .changed:

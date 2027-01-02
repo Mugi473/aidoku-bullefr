@@ -558,7 +558,7 @@ final class TranslationCenter {
             if job.again {
                 await store.removeCorrection(hash)
                 ChapterVersions.shared.forgetCorrections([hash])
-                if CloudOptions.sharesPages { await CloudFolder.pages.removeCorrection(hash, series: job.series) }
+                if CloudOptions.sharesPages { Task { await CloudFolder.pages.removeCorrection(hash, series: job.series) } }
             } else {
                 let known = try await signatures(for: job.series, mode: job.mode)
                 var saved: (url: URL, isEmpty: Bool)?
@@ -667,7 +667,7 @@ final class TranslationCenter {
             NotificationCenter.default.post(name: .translationDidChange, object: job.id)
         }
         defer { arriving.remove(job.id) }
-        guard let page = await CloudFolder.pages.sharedPage(
+        guard let page = await CloudFolder.sharedPage(
             hash, series: job.series, signatures: models.flatMap { known.lists[$0] ?? [] }, rank: rank, onlyCorrection: onlyCorrection
         ) else { return nil }
         let signature = page.isCorrection ? TranslationStore.correction : page.signature ?? known.own

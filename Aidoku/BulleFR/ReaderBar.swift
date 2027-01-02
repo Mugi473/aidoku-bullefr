@@ -229,7 +229,7 @@ final class ReaderBottomBar: UIView {
 
     @objc private func holdTranslate(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, let view = gesture.view else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        HoldFeedback.play()
         openTranslationMenu?(view)
     }
 

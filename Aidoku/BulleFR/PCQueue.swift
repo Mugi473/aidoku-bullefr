@@ -295,7 +295,7 @@ extension TranslationEngine {
     }()
 
     /// Demande directe au petit serveur du moteur, sans passer par sa page.
-    func request(_ path: String, _ query: [String: String] = [:], method: String = "POST", body: Data = Data()) async throws -> Data {
+    func request(_ path: String, _ query: [String: String] = [:], method: String = "POST", body: Data = Data(), timeout: Double? = nil) async throws -> Data {
         guard
             let home = await serverAddress(), var parts = URLComponents(url: home, resolvingAgainstBaseURL: false),
             let token = parts.queryItems?.first(where: { $0.name == "t" })?.value
@@ -305,6 +305,7 @@ extension TranslationEngine {
         guard let url = parts.url else { throw TranslationError(kind: "moteur", message: "Adresse refusée.") }
         var request = URLRequest(url: url)
         request.httpMethod = method
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue(token, forHTTPHeaderField: "X-Token")
         if method != "GET" { request.httpBody = body }
         let (data, response) = try await Self.session.data(for: request)

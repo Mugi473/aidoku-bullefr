@@ -276,8 +276,20 @@ struct YomibulleBarButtons: View {
         } label: {
             Label("Réglages de traduction", systemImage: "character.bubble")
         }
-        Button { sync.tap() } label: {
+        // un appui synchronise, un appui long ouvre le même menu que dans la bibliothèque
+        Menu {
+            Section(sync.status.title) {
+                Button("Synchroniser", systemImage: sync.status.symbol) {
+                    if sync.status == .off { sync.tap() } else { Task { await sync.sync() } }
+                }
+                Button("Réglages iCloud", systemImage: "gear") {
+                    CloudSettingsView.present(from: UIApplication.shared.appDelegate?.topViewController)
+                }
+            }
+        } label: {
             Label("Synchronisation : \(sync.status.title)", systemImage: sync.status.symbol)
+        } primaryAction: {
+            sync.tap()
         }
     }
 }

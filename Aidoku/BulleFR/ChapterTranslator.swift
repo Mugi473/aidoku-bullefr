@@ -190,6 +190,11 @@ final class ChapterTranslator: ObservableObject {
         for item in items where item.isAutomatic && !ids.contains(item.id) { remove(item.id) }
     }
 
+    /// Traducteur coupé pour une série : ce que l'app préparait toute seule s'arrête.
+    func stopAutomatic(_ manga: AidokuRunner.Manga) {
+        for item in items where item.isAutomatic && item.manga.identifier == manga.identifier { remove(item.id) }
+    }
+
     /// Réglages modifiés : les chapitres sont à revoir.
     func recheck() { checked = [] }
 

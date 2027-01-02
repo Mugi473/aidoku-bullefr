@@ -57,9 +57,56 @@ struct SharedPage {
     let isCorrection: Bool
 }
 
+/// iCloud ne répond pas : inutile de faire attendre chaque page.
+private final class CloudPause: @unchecked Sendable {
+    private let lock = NSLock()
+    private var until = Date.distantPast
+
+    var isOver: Bool { lock.withLock { Date() > until } }
+    func start(_ seconds: Double) { lock.withLock { until = Date().addingTimeInterval(seconds) } }
+    func end() { lock.withLock { until = .distantPast } }
+}
+
+/// Répond une seule fois, au premier arrivé.
+private final class FirstAnswer<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<(value: Value?, isLate: Bool), Never>?
+
+    init(_ continuation: CheckedContinuation<(value: Value?, isLate: Bool), Never>) { self.continuation = continuation }
+
+    func give(_ value: Value?, isLate: Bool) {
+        let waiting = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume(returning: (value, isLate))
+    }
+}
+
+/// Attend un travail, mais pas plus longtemps que prévu. En retard, il finit seul et sa réponse est ignorée.
+private func limited<Value: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async -> Value?) async -> (value: Value?, isLate: Bool) {
+    await withCheckedContinuation { continuation in
+        let answer = FirstAnswer(continuation)
+        let timer = Task.detached {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            answer.give(nil, isLate: true)
+        }
+        Task.detached {
+            answer.give(await work(), isLate: false)
+            timer.cancel()
+        }
+    }
+}
+
 extension CloudFolder {
     /// Le partage a son propre fil : télécharger un gros CBZ ne bloque pas la traduction.
     static let pages = CloudFolder()
+    /// La recherche d'une page déjà traduite a le sien aussi : un envoi coincé ne doit pas arrêter la traduction.
+    private static let lookup = CloudFolder()
+    private static let cloudPause = CloudPause()
+    private static let cloudLimit = 6.0
+    /// Essai automatique : iCloud qui ne répond pas.
+    nonisolated(unsafe) static var testDelay = 0.0
 
     private static let sharedFolder = "Traductions"
     private static let keptDays = 30.0
@@ -83,31 +130,63 @@ extension CloudFolder {
     }
 
     /// Une page d'un autre appareil convient si elle est corrigée à la main, faite avec les mêmes réglages, ou avec un traducteur au moins aussi bon.
-    func sharedPage(_ hash: String, series: String, signatures: [String], rank: Int, onlyCorrection: Bool) async -> SharedPage? {
+    /// Une page qui attend d'être traduite ne reste jamais bloquée ici : passé quelques secondes, elle se traduit sans iCloud.
+    static func sharedPage(_ hash: String, series: String, signatures: [String], rank: Int, onlyCorrection: Bool) async -> SharedPage? {
         // le PC de la maison d'abord : il répond aussitôt, iCloud peut être en retard
         let relayed = await HomeRelay.shared.pageNames().compactMap(SharedName.init)
-        if let page = await sharedPage(hash, among: relayed, signatures, rank, onlyCorrection, load: { await HomeRelay.shared.page($0) }) { return page }
-        guard Date() > pausedUntil else { return nil }
-        return await sharedPage(hash, among: sharedNames(series), signatures, rank, onlyCorrection, load: { self.cloudPage($0, series: series) })
+        if let found = pick(hash, among: relayed, signatures, rank, onlyCorrection), let page = await HomeRelay.shared.page(found.text) {
+            return shared(found, page, signatures)
+        }
+        guard cloudPause.isOver else { return nil }
+        let answer = await limited(cloudLimit) {
+            await lookup.cloudPage(hash, series: series, signatures: signatures, rank: rank, onlyCorrection: onlyCorrection)
+        }
+        if answer.isLate {
+            LogManager.logger.info("Page partagée : iCloud ne répond pas, la traduction continue sans lui")
+            cloudPause.start(120)
+        }
+        return answer.value
     }
 
-    private func sharedPage(
-        _ hash: String, among names: [SharedName], _ signatures: [String], _ rank: Int, _ onlyCorrection: Bool,
-        load: (String) async -> (image: Data, bubbles: String?)?
-    ) async -> SharedPage? {
+    private static func pick(_ hash: String, among names: [SharedName], _ signatures: [String], _ rank: Int, _ onlyCorrection: Bool) -> SharedName? {
         let candidates = names.filter { $0.hash == hash }
-        let accepted = signatures.map(SharedName.clean)
-        let found = candidates.first { $0.isCorrection && $0.device != CloudSync.device }
-            ?? (onlyCorrection ? nil : accepted.lazy.compactMap { signature in candidates.first { $0.signature == signature } }.first
-                ?? candidates.filter { $0.device != CloudSync.device && $0.rank >= rank && !$0.isCorrection }.max { $0.rank < $1.rank })
-        guard let found, let page = await load(found.text) else { return nil }
-        return SharedPage(
+        if let correction = candidates.first(where: { $0.isCorrection && $0.device != CloudSync.device }) { return correction }
+        guard !onlyCorrection else { return nil }
+        for signature in signatures.map(SharedName.clean) {
+            if let same = candidates.first(where: { $0.signature == signature }) { return same }
+        }
+        return candidates.filter { $0.device != CloudSync.device && $0.rank >= rank && !$0.isCorrection }.max { $0.rank < $1.rank }
+    }
+
+    private static func shared(_ found: SharedName, _ page: (image: Data, bubbles: String?), _ signatures: [String]) -> SharedPage {
+        SharedPage(
             image: page.image.isEmpty ? nil : page.image,
             bubbles: page.bubbles,
-            signature: accepted.firstIndex(of: found.signature).map { signatures[$0] },
+            signature: signatures.first { SharedName.clean($0) == found.signature },
             isCorrection: found.isCorrection
         )
     }
+
+    private func cloudPage(_ hash: String, series: String, signatures: [String], rank: Int, onlyCorrection: Bool) -> SharedPage? {
+        if Self.testDelay > 0 { Thread.sleep(forTimeInterval: Self.testDelay) }
+        guard
+            Date() > pausedUntil,
+            let found = Self.pick(hash, among: sharedNames(series), signatures, rank, onlyCorrection),
+            let page = cloudPage(found.text, series: series)
+        else { return nil }
+        return Self.shared(found, page, signatures)
+    }
+
+    /// Dossier changé : la recherche repart de zéro.
+    static func closeLookup() async {
+        cloudPause.end()
+        await lookup.close()
+    }
+
+    /// Des pages partagées viennent de partir : la recherche ne doit plus les croire là.
+    private static func forgetLists() { Task { await lookup.clearLists() } }
+
+    private func clearLists() { sharedLists = [:] }
 
     private func cloudPage(_ name: String, series: String) -> (image: Data, bubbles: String?)? {
         guard let folder = try? sharedFolder(series) else { return nil }
@@ -165,7 +244,14 @@ extension CloudFolder {
                     let file = page.image.map { Self.waitingFolder.appendingPathComponent($0) }
                     let image = file.flatMap { try? Data(contentsOf: $0) }
                     // l'image gardée a disparu : rien à envoyer
-                    if file == nil || image != nil { send(image, bubbles: page.bubbles, hash: page.hash, series: page.series, signature: page.signature, rank: page.rank) }
+                    if file == nil || image != nil,
+                       !send(image, bubbles: page.bubbles, hash: page.hash, series: page.series, signature: page.signature, rank: page.rank) {
+                        // iCloud est coincé : la page attendra son tour, l'image reste gardée
+                        waitingPages.append(page)
+                        saveWaiting()
+                        try? await Task.sleep(nanoseconds: 60_000_000_000)
+                        continue
+                    }
                     if let file { try? FileManager.default.removeItem(at: file) }
                     saveWaiting()
                 } else {
@@ -203,11 +289,12 @@ extension CloudFolder {
         return values?.isUbiquitousItem != true || values?.ubiquitousItemIsUploaded != false
     }
 
-    private func send(_ image: Data?, bubbles: String?, hash: String, series: String, signature: String, rank: Int) {
+    /// Faux si iCloud n'a pas répondu à temps : la page est à reprendre.
+    private func send(_ image: Data?, bubbles: String?, hash: String, series: String, signature: String, rank: Int) -> Bool {
         let name = SharedName(hash: hash, signature: signature, rank: rank, device: CloudSync.device)
         do {
             // la même page, déjà partagée avec les mêmes réglages
-            if !name.isCorrection, sharedNames(series).contains(where: { $0.hash == hash && $0.signature == name.signature }) { return }
+            if !name.isCorrection, sharedNames(series).contains(where: { $0.hash == hash && $0.signature == name.signature }) { return true }
             let folder = try sharedFolder(series)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let base = folder.appendingPathComponent(name.text)
@@ -215,8 +302,10 @@ extension CloudFolder {
             try write(base.appendingPathExtension("jpg")) { try (image ?? Data()).write(to: $0, options: .atomic) }
             if sharedLists[series]?.names.contains(name.text) == false { sharedLists[series]?.names.append(name.text) }
             sentPages.append(base.appendingPathExtension("jpg"))
+            return true
         } catch {
             LogManager.logger.error("Partage d'une page : \(error)")
+            return (error as? CocoaError)?.code != .userCancelled
         }
     }
 
@@ -226,6 +315,7 @@ extension CloudFolder {
         guard let folder = try? sharedFolder(series) else { return }
         for name in sharedNames(series) where name.hash == hash && name.isCorrection { remove(name.text, in: folder) }
         sharedLists[series] = nil
+        Self.forgetLists()
     }
 
     /// Traductions supprimées à la main. `hashes` : pages dont plus aucune version ne reste, toutes leurs copies partent.
@@ -241,6 +331,7 @@ extension CloudFolder {
         guard let folder = try? sharedFolder(series) else { return }
         for name in sharedNames(series) where isGone(name.hash, name.signature) { remove(name.text, in: folder) }
         sharedLists[series] = nil
+        Self.forgetLists()
     }
 
     private func remove(_ name: String, in folder: URL) {
@@ -259,6 +350,7 @@ extension CloudFolder {
         guard let folder = try? progressFolderURL().appendingPathComponent(Self.sharedFolder, isDirectory: true) else { return }
         var coordination: NSError?
         NSFileCoordinator().coordinate(writingItemAt: folder, options: .forDeleting, error: &coordination) { try? FileManager.default.removeItem(at: $0) }
+        Self.forgetLists()
     }
 
     /// Une fois par jour : les pages partagées par cet appareil il y a plus d'un mois partent. Les corrections restent.

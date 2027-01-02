@@ -211,6 +211,7 @@ extension Settings {
         ),
         .init(value: .group(.init(items: [
             .init(key: "Yomibulle.onglets.page", title: "Onglets et noir pur", value: .page(.init(items: [], inlineTitle: true))),
+            .init(key: "Yomibulle.fiche.page", title: "Fiche et vibration", value: .page(.init(items: [], inlineTitle: true))),
             .init(key: "Yomibulle.icone.page", title: "Icône de l'application", value: .page(.init(items: [], inlineTitle: true)))
         ])))
     ]

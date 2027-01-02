@@ -134,12 +134,18 @@ actor CloudFolder {
         return try result.get()
     }
 
-    func write(_ url: URL, _ body: (URL) throws -> Void) throws {
+    func write(_ url: URL, timeout: Double = 30, _ body: (URL) throws -> Void) throws {
         var coordination: NSError?
         var result: Result<Void, Error>?
-        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordination) { url in
+        let coordinator = NSFileCoordinator()
+        // iCloud peut garder le fichier sans jamais répondre : tout ce qui suit attendrait derrière
+        let limit = DispatchWorkItem { coordinator.cancel() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: limit)
+        coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordination) { url in
+            limit.cancel()
             result = Result { try body(url) }
         }
+        limit.cancel()
         if let coordination { throw coordination }
         guard let result else { throw Failure(message: "Le fichier n'a pas pu être écrit dans iCloud.") }
         try result.get()
@@ -528,6 +534,7 @@ final class CloudSync: ObservableObject {
         do {
             try await CloudFolder.shared.choose(url)
             await CloudFolder.pages.close()
+            Task { await CloudFolder.closeLookup() }
             LibrarySync.forget()
             status = .pending
             await LocalFileManager.shared.scanLocalFiles()
@@ -541,6 +548,7 @@ final class CloudSync: ObservableObject {
     func forget() async {
         await CloudFolder.shared.forget()
         await CloudFolder.pages.close()
+        Task { await CloudFolder.closeLookup() }
         LibrarySync.forget()
         delayed?.cancel()
         stopWatching()

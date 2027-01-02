@@ -40,6 +40,8 @@ enum SelfTest {
             }
             await chapterOrder()
             save()
+            await seriesPage()
+            save()
             await webtoon()
             save()
             await openChapter()
@@ -259,6 +261,50 @@ enum SelfTest {
         }
         result["ordre"] = detail.count == 10 && !detail.contains(false)
         result["ordre-detail"] = detail
+    }
+
+    /// 1.5.3 : iCloud coincé n'arrête plus la traduction, et la fiche d'une série montre ses deux boutons.
+    private static func seriesPage() async {
+        CloudFolder.testDelay = 14
+        var times: [Double] = []
+        for _ in 0..<2 {
+            let start = Date()
+            _ = await CloudFolder.sharedPage("essai", series: "Essai", signatures: [], rank: 0, onlyCorrection: false)
+            times.append(Date().timeIntervalSince(start))
+        }
+        CloudFolder.testDelay = 0
+        result["icloud-coince"] = times[0] > 4 && times[0] < 10 && times[1] < 2
+        result["icloud-coince-secondes"] = times
+        await CloudFolder.closeLookup()
+
+        guard let (manga, chapter) = await find("Webtoon") else { return }
+        let translator = ChapterTranslator.shared, id = ChapterTranslator.id(manga, chapter)
+        let wasOn = SeriesTranslation.isOn(manga)
+        SeriesTranslation.set(true, manga)
+        let isOn = SeriesTranslation.isOn(manga)
+        translator.prepare(manga, chapter)
+        let isPrepared = translator.item(id) != nil
+        open(manga)
+        await pause(4)
+        photo("s1-fiche")
+        SeriesTranslation.set(false, manga)
+        let isStopped = translator.item(id) == nil && !SeriesTranslation.isOn(manga)
+        await pause(1)
+        photo("s2-fiche-sans-traducteur")
+        await ComputerStatus.shared.refresh(isAsked: true)
+        let isUnlinked = ComputerStatus.shared.state == .unlinked
+        result["fiche-boutons"] = isOn && isPrepared && isStopped && isUnlinked
+        result["fiche-boutons-detail"] = [isOn, isPrepared, isStopped, isUnlinked]
+        let host = UIApplication.shared.appDelegate?.topViewController
+        host?.present(form(SeriesPageSettingsView()), animated: false)
+        await pause(2)
+        photo("s3-reglages-fiche")
+        host?.dismiss(animated: false)
+        SeriesTranslation.set(wasOn, manga)
+        _ = await wait(60) { !translator.isRunning }
+        await TranslationCenter.shared.store.removeAll()
+        translator.forgetAll()
+        TranslationCenter.shared.endSession()
     }
 
     /// Webtoon : chapitre traduit à l'avance, lu en défilement, avec une bulle à cheval corrigée.
@@ -829,6 +875,8 @@ enum SelfTest {
             center.settingsDidChange()
             queue.forgetStatus()
             let isReady = await queue.isReady()
+            await ComputerStatus.shared.refresh(isAsked: true)
+            result["etat-pc"] = ComputerStatus.shared.state == .ready
             translator.add(manga, [chapter], model: computer)
             var steps: [String] = []
             let isAway = await wait(60) {
@@ -1945,6 +1993,7 @@ enum SelfTest {
         controller.toggle()
         await center.store.removeAll()
         await CloudFolder.pages.close()
+        await CloudFolder.closeLookup()
         center.settingsDidChange()
         controller.toggle()
         _ = await wait(60) { file() != nil }

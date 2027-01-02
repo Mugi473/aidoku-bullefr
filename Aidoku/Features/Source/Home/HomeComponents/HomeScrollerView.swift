@@ -141,6 +141,7 @@ struct HomeScrollerView: View {
                                     }
                                 }
                                 let longPressAction = {
+                                    HoldFeedback.play()
                                     switch value {
                                         case .manga(let manga):
                                             path.push(MangaViewController(source: source, manga: manga, parent: path.rootViewController))

@@ -189,6 +189,7 @@ struct YomibullePage: View {
             case "Yomibulle.traduction": TranslationSettingsView(isComplete: true)
             case "Yomibulle.onglets.page": TabsSettingsView()
             case "Yomibulle.icone.page": AppIconSettingsView()
+            case "Yomibulle.fiche.page": SeriesPageSettingsView()
             case "Yomibulle.confort.page": ReaderComfortView()
             case "Yomibulle.barre.page": ReaderBarSettingsView()
             case "Yomibulle.icloud": CloudSettingsView(showsOriginal: true)

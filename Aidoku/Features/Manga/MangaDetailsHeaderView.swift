@@ -335,7 +335,7 @@ struct MangaDetailsHeaderView: View {
     }
 
     var buttonsView: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button {
                 // long holding also triggers a press on release, so cancel that
                 if longHeldBookmark {
@@ -360,6 +360,7 @@ struct MangaDetailsHeaderView: View {
                     .onEnded { _ in
                         if bookmarked {
                             longHeldBookmark = true
+                            HoldFeedback.play()
                             path.present(
                                 UINavigationController(
                                     rootViewController: CategorySelectViewController(
@@ -404,6 +405,7 @@ struct MangaDetailsHeaderView: View {
                     LongPressGesture()
                         .onEnded { finished in
                             if finished {
+                                HoldFeedback.play()
                                 UIPasteboard.general.string = url.absoluteString
                                 longHeldSafari = true
                             }
@@ -418,6 +420,9 @@ struct MangaDetailsHeaderView: View {
                     Text(NSLocalizedString("LINK_COPIED_TEXT"))
                 }
             }
+
+            SeriesTranslationButton(manga: manga)
+            ComputerStatusButton()
         }
     }
 
@@ -563,7 +568,7 @@ private struct TagView: View {
     }
 }
 
-private struct MangaActionButtonStyle: ButtonStyle {
+struct MangaActionButtonStyle: ButtonStyle {
     var selected = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -580,7 +585,8 @@ private struct MangaActionButtonStyle: ButtonStyle {
             .foregroundStyle(selected ? Color.white : Color.accentColor)
             .opacity(configuration.isPressed ? 0.4 : 1)
             .font(.system(size: 16, weight: .semibold))
-            .frame(width: 40, height: 32)
+            .frame(minWidth: 30, maxWidth: 40)
+            .frame(height: 32)
             .background(selected ? Color.accentColor : Color(UIColor.secondarySystemFill))
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }

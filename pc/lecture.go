@@ -64,6 +64,7 @@ type lectEtat struct {
 	Msg     string `json:"msg,omitempty"`
 	hash    string
 	refaire bool
+	absente bool // cherchée parmi les pages gardées, en vain
 	lue     bool // son texte est demandé ou reçu
 }
 type lectErreur struct {
@@ -106,6 +107,7 @@ const (
 	maxLues      = 12  // au-delà, lire plus vite ne sert à rien et occupe la mémoire
 	avecAffichee = 2   // pages lues en plus de celle affichée, tant qu'elle n'est pas finie
 	loin         = 100 // à partir d'ici, personne n'attend la page
+	feuillette   = time.Second
 	partiel      = "partiel"
 	corrigee     = "-corrige."
 )
@@ -126,6 +128,8 @@ type liseuse struct {
 	n       int
 	gardees int
 	vivant  bool
+	dernier time.Time // dernier changement de page
+	calme   time.Time // on feuillette : rien de neuf n'est lu avant
 }
 
 func nouvelleLiseuse(dir string) *liseuse {
@@ -227,9 +231,17 @@ func (l *liseuse) vouloir(w lecture) {
 		l.sigs = map[string][]string{}
 		for _, p := range l.pages {
 			if p.St != "cours" {
-				p.St = ""
+				p.St, p.absente = "", false
 			}
 		}
+	}
+	// Pages tournées coup sur coup : lire celles qui ne font que passer retarderait celle où l'on s'arrête
+	if n := time.Now(); l.l.C == w.C && l.l.De != w.De {
+		if d := n.Sub(l.dernier); d < feuillette {
+			l.calme = n.Add(max(d*13/10, feuillette/4))
+			time.AfterFunc(time.Until(l.calme), func() { l.mu.Lock(); l.bouge(); l.mu.Unlock() })
+		}
+		l.dernier = n
 	}
 	l.l = w
 	for r := range l.pages {
@@ -246,14 +258,14 @@ func (l *liseuse) vouloir(w lecture) {
 	l.bouge()
 }
 
-// ceder abandonne une traduction lointaine ou déjà dépassée si une page affichée en a besoin, ou si le lecteur est fermé
+// ceder abandonne la traduction en cours si une page affichée, qui n'en fait pas partie, attend la sienne, ou si le lecteur est fermé
 func (l *liseuse) ceder() {
 	if len(l.encours) == 0 {
 		return
 	}
 	r := l.rangs()
 	for _, x := range l.encours {
-		if p, ok := r[x]; ok && p <= l.l.Avance {
+		if p, ok := r[x]; ok && p == 0 {
 			return
 		}
 	}
@@ -359,10 +371,10 @@ func empreinte(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToStri
 func (l *liseuse) prochaine(lues int) *demandeLire {
 	for {
 		l.mu.Lock()
-		r := l.rangs()
+		r, passe := l.rangs(), time.Now().Before(l.calme)
 		ordre := make([]refPage, 0, len(r))
 		for x := range r {
-			if l.page(x).St == "" {
+			if p := l.page(x); p.St == "" && !(passe && (r[x] > 0 || p.absente)) {
 				ordre = append(ordre, x)
 			}
 		}
@@ -403,8 +415,14 @@ func (l *liseuse) prochaine(lues int) *demandeLire {
 			f, vide = l.trouver(h, sigs)
 		}
 		l.mu.Lock()
-		p.hash = h
+		p.hash, p.absente = h, f == ""
 		switch {
+		case e == nil && f == "" && passe:
+			if p.St == "cours" {
+				p.St = ""
+			}
+			l.mu.Unlock()
+			continue
 		case e != nil:
 			p.St, p.Msg = "err", "Cette page est illisible."
 		case f != "":
@@ -442,10 +460,10 @@ func (l *liseuse) choisir(lues []lueMoteur) (groupe, perdues []refPage) {
 	}
 	rang := func(x lueMoteur) int { return r[refPage{x.C, x.I}] }
 	slices.SortFunc(q, func(a, b lueMoteur) int { return cmp.Or(cmp.Compare(rang(a), rang(b)), cmp.Compare(a.I, b.I)) })
-	// une page affichée finit d'être lue : elle passe avant les autres, qui occuperaient le traducteur de longues secondes
+	// une page affichée n'est pas encore lue : elle passe avant les autres, qui occuperaient le traducteur de longues secondes
 	if rang(q[0]) > 0 {
 		for x, k := range r {
-			if s := l.page(x); k == 0 && s.St == "cours" && !s.lue {
+			if s := l.page(x); k == 0 && (s.St == "" || s.St == "cours" && !s.lue) {
 				return
 			}
 		}
@@ -472,6 +490,19 @@ func (l *liseuse) choisir(lues []lueMoteur) (groupe, perdues []refPage) {
 		l.page(x).lue = true
 	}
 	l.encours = groupe
+	return
+}
+
+// pressee rend la place, dans la liste, de la page à dessiner d'abord
+func (l *liseuse) pressee(q []refPage) (k int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	r, mieux := l.rangs(), math.MaxInt
+	for i, x := range q {
+		if n, ok := r[x]; ok && n < mieux {
+			k, mieux = i, n
+		}
+	}
 	return
 }
 
@@ -750,6 +781,13 @@ func lectureRoutes(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerF
 			n = math.MaxInt
 		}
 		return lise().prochaine(n), nil
+	})
+	route("POST /api/lecture/pressee", func(r *http.Request) (any, error) {
+		var q []refPage
+		if e := lit(r, &q); e != nil {
+			return nil, e
+		}
+		return lise().pressee(q), nil
 	})
 	route("POST /api/lecture/relire", func(r *http.Request) (any, error) { lise().relire(ref(r)); return true, nil })
 	route("GET /api/lecture/attendre", func(r *http.Request) (any, error) {

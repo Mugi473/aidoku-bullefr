@@ -2,6 +2,7 @@
 // Essai automatique : avec YOMIBULLE_ESSAI=<dossier>, l'app parcourt ses écrans, les photographie, mesure sa fluidité et se ferme.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -46,6 +47,14 @@ class Essai {
       }
       j['memoire Mo'] = ProcessInfo.currentRss >> 20;
       File('$dossier/mesure.json').writeAsStringSync(jsonEncode(j));
+      exit(0);
+    }
+    final longue = Platform.environment['YOMIBULLE_ESSAI_MEMOIRE'];
+    if (longue != null) {
+      for (final n in longue.split('|')) {
+        j[n] = await memoire(n).catchError((Object e, StackTrace s) => <String, Object>{'panne': '$e $s'});
+      }
+      File('$dossier/mesure-memoire.json').writeAsStringSync(jsonEncode(j));
       exit(0);
     }
     final traduite = Platform.environment['YOMIBULLE_ESSAI_TRADUIRE'];
@@ -122,6 +131,86 @@ class Essai {
     final t = [for (var i = 1; i < images.length; i++) (images[i].timestampInMicroseconds(ui.FramePhase.rasterFinish) - images[i - 1].timestampInMicroseconds(ui.FramePhase.rasterFinish)) / 1000]..sort();
     final w = [for (final i in images) i.totalSpan.inMicroseconds / 1000]..sort();
     return t.length < 10 ? {'images': t.length} : {'travail 99% ms': w[(w.length * .99).floor()], 'travail pire ms': w.last, 'images': t.length, 'median ms': t[t.length ~/ 2], '99% ms': t[(t.length * .99).floor()], 'pire ms': t.last};
+  }
+
+  /// Longue lecture en plein écran : ce que l'application garde, au fil des pages puis au repos.
+  Future<Map<String, Object>> memoire(String nom) async {
+    final j = <String, Object>{}, s = a.depot.serie('local', nom)!, l = <int>[], cache = PaintingBinding.instance.imageCache;
+    final debut = ProcessInfo.currentRss >> 20, sortie = lire(a.context, s, s.chapitres.first);
+    await attendre(1500);
+    final e = etat<LecteurState>()!..ecran();
+    await attendre(800);
+    final b = etat<VueBandeState>();
+    for (var i = 0; i < 20; i++) {
+      if (b != null) {
+        final d = b.defile.position;
+        await b.defile.animateTo((d.pixels + 3000).clamp(0, d.maxScrollExtent), duration: const Duration(milliseconds: 450), curve: Curves.linear);
+      } else {
+        e.vue!.pas(1);
+        await attendre(450);
+      }
+      if (i % 4 == 3) l.add(ProcessInfo.currentRss >> 20);
+    }
+    // ce qu'on fait vraiment en lisant : élargir, laisser défiler, passer de l'original au français
+    Future<void> usage(String n, int fois, Future<void> Function(int) f) async {
+      var haut = 0;
+      for (var i = 0; i < fois; i++) {
+        await f(i);
+        haut = math.max(haut, ProcessInfo.currentRss >> 20);
+      }
+      j['$n Mo'] = [haut, ProcessInfo.currentRss >> 20];
+    }
+
+    await usage('largeur', 30, (i) async {
+      e.vue!.zoomer(i % 10 < 5 ? 1.25 : .8);
+      await attendre(120);
+    });
+    if (b != null) {
+      e.defiler();
+      await usage('defilement seul', 10, (_) => attendre(500));
+      e.defiler();
+    }
+    if (e.moteur != null) {
+      await usage('traduit ou non', 8, (_) async {
+        e.basculer();
+        await attendre(500);
+      });
+    }
+    await usage('sauts', 20, (i) async {
+      e.vue!.allerA((i * 37) % e.seance.ouvert!.total);
+      await attendre(150);
+    });
+    await usage('fleche gardee', 300, (i) async {
+      e.vue!.pas(i % 100 < 50 ? 1 : -1);
+      await attendre(40);
+    });
+    await attendre(4000);
+    j['apres la fleche Mo'] = ProcessInfo.currentRss >> 20;
+    j['avant Mo'] = debut;
+    j['pendant Mo'] = l;
+    j['page'] = e.seance.page + 1;
+    await attendre(3000);
+    j['au repos Mo'] = ProcessInfo.currentRss >> 20;
+    e.ecran();
+    e.fermer();
+    await sortie;
+    await attendre(1500);
+    j['lecteur ferme Mo'] = ProcessInfo.currentRss >> 20;
+    await usage('ouvrir et fermer', 8, (_) async {
+      final f = lire(a.context, s, s.chapitres.first);
+      await attendre(700);
+      etat<LecteurState>()?.fermer();
+      await f;
+    });
+    a.aller(Onglet.bibliotheque);
+    await attendre(400);
+    final g = etat<BibliothequeState>()!.defile;
+    await usage('bibliotheque', 6, (i) async {
+      await g.animateTo(i.isEven ? g.position.maxScrollExtent : 0, duration: const Duration(milliseconds: 500), curve: Curves.linear);
+      await attendre(150);
+    });
+    j['cache images Mo'] = cache.currentSizeBytes >> 20;
+    return j;
   }
 
   /// Lit une série pendant que le vrai moteur la traduit : délais, fluidité et photos.

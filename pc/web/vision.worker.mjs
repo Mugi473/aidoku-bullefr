@@ -164,25 +164,37 @@ function joinLines(ls) {
 
 // --- Efface le texte : fond uni si possible, sinon remplissage par les pixels voisins
 function erase(b) {
-  const { w, h, im, m, lineH } = b, d = im.data, R = Math.max(2, Math.round(lineH * .14));
-  let e = m; // dilatation séparable
-  for (const [dx, dy] of [[1, 0], [0, 1]]) { const o = new Uint8Array(w * h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (e[y * w + x]) for (let k = -R; k <= R; k++) { const X = x + k * dx, Y = y + k * dy; if (X >= 0 && Y >= 0 && X < w && Y < h) o[Y * w + X] = 1; } e = o; }
-  const ch = [[], [], []]; for (let i = 0; i < w * h; i++) if (!e[i]) for (let c = 0; c < 3; c++) ch[c].push(d[i * 4 + c]);
-  if (ch[0].length < 20) for (let c = 0; c < 3; c++) ch[c].push(b.bg);
-  const med = ch.map(median); let near = 0; for (let i = 0; i < ch[0].length; i++) if (Math.abs(ch[0][i] - med[0]) + Math.abs(ch[1][i] - med[1]) + Math.abs(ch[2][i] - med[2]) < 36) near++;
-  const uniform = near / ch[0].length > .72, out = new Uint8ClampedArray(d);
-  if (uniform) { for (let i = 0; i < w * h; i++) if (e[i]) { out[i * 4] = med[0]; out[i * 4 + 1] = med[1]; out[i * 4 + 2] = med[2]; } }
+  const { w, h, im, m, lineH } = b, d = im.data, n = w * h, R = Math.max(2, Math.round(lineH * .14));
+  // dilatation séparable : distance au dernier point marqué, dans les deux sens
+  const a = new Uint8Array(n), e = new Uint8Array(n), vu = new Int32Array(w);
+  for (let y = 0; y < h; y++) { const o = y * w;
+    for (let x = 0, q = -1e6; x < w; x++) { if (m[o + x]) q = x; if (x - q <= R) a[o + x] = 1; }
+    for (let x = w - 1, q = 1e6; x >= 0; x--) { if (m[o + x]) q = x; if (q - x <= R) a[o + x] = 1; } }
+  vu.fill(-1e6); for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { if (a[i]) vu[x] = y; if (y - vu[x] <= R) e[i] = 1; }
+  vu.fill(1e6); for (let y = h - 1, i = n - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--, i--) { if (a[i]) vu[x] = y; if (vu[x] - y <= R) e[i] = 1; }
+  // couleur médiane de ce qui reste, comptée par valeur plutôt que triée
+  const H = [0, 1, 2].map(() => new Uint32Array(256)); let total = 0, med, near = 0;
+  for (let i = 0; i < n; i++) if (!e[i]) { total++; for (let c = 0; c < 3; c++) H[c][d[i * 4 + c]]++; }
+  if (total < 20) med = [0, 1, 2].map(c => { const l = [b.bg]; for (let i = 0; i < n; i++) if (!e[i]) l.push(d[i * 4 + c]); return median(l); });
+  else med = H.map(t => { let k = 0, v = 0; for (; v < 256; v++) if ((k += t[v]) > total >> 1) break; return v; });
+  const [m0, m1, m2] = med, loin = (r, g, bl) => Math.abs(r - m0) + Math.abs(g - m1) + Math.abs(bl - m2);
+  for (let i = 0; i < n; i++) if (!e[i] && loin(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) < 36) near++;
+  if (total < 20) { total++; if (loin(b.bg, b.bg, b.bg) < 36) near++; }
+  const uniform = near / total > .72, out = new Uint8ClampedArray(d);
+  if (uniform) { for (let i = 0; i < n; i++) if (e[i]) { out[i * 4] = m0; out[i * 4 + 1] = m1; out[i * 4 + 2] = m2; } }
   else {
-    const f = new Float32Array(w * h * 3), known = new Uint8Array(w * h); let todo = [];
-    for (let i = 0; i < w * h; i++) { if (e[i]) todo.push(i); else known[i] = 1; for (let c = 0; c < 3; c++) f[i * 3 + c] = e[i] ? med[c] : d[i * 4 + c]; }
-    const all = todo.slice();
+    const f = new Float32Array(n * 3), known = new Uint8Array(n); let todo = [];
+    for (let i = 0; i < n; i++) { if (e[i]) todo.push(i); else known[i] = 1; for (let c = 0; c < 3; c++) f[i * 3 + c] = e[i] ? med[c] : d[i * 4 + c]; }
+    const all = Int32Array.from(todo), T = all.length;
     while (todo.length) { const next = [], fill = [];
-      for (const i of todo) { const x = i % w, y = (i / w) | 0; let n = 0, r = 0, g = 0, bl = 0;
-        for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const X = x + u, Y = y + v; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const j = Y * w + X; if (known[j]) { n++; r += f[j * 3]; g += f[j * 3 + 1]; bl += f[j * 3 + 2]; } }
-        if (n) { fill.push(i); f[i * 3] = r / n; f[i * 3 + 1] = g / n; f[i * 3 + 2] = bl / n; } else next.push(i); }
+      for (const i of todo) { const x = i % w, y = (i / w) | 0, X0 = x ? x - 1 : 0, X1 = x < w - 1 ? x + 1 : x, Y1 = y < h - 1 ? y + 1 : y; let k = 0, r = 0, g = 0, bl = 0;
+        for (let Y = y ? y - 1 : 0; Y <= Y1; Y++) for (let X = X0; X <= X1; X++) { const j = Y * w + X; if (known[j]) { k++; r += f[j * 3]; g += f[j * 3 + 1]; bl += f[j * 3 + 2]; } }
+        if (k) { fill.push(i); f[i * 3] = r / k; f[i * 3 + 1] = g / k; f[i * 3 + 2] = bl / k; } else next.push(i); }
       if (!fill.length) break; for (const i of fill) known[i] = 1; todo = next; }
-    for (let it = 0; it < 40; it++) for (const i of all) { const x = i % w, y = (i / w) | 0; const N = [x ? i - 1 : i, x < w - 1 ? i + 1 : i, y ? i - w : i, y < h - 1 ? i + w : i]; for (let c = 0; c < 3; c++) f[i * 3 + c] = (f[N[0] * 3 + c] + f[N[1] * 3 + c] + f[N[2] * 3 + c] + f[N[3] * 3 + c]) / 4; }
+    // les voisins de chaque point, cherchés une seule fois pour les 40 passes
+    const V = new Int32Array(T * 4); for (let t = 0; t < T; t++) { const i = all[t], x = i % w, y = (i / w) | 0; V[t * 4] = (x ? i - 1 : i) * 3; V[t * 4 + 1] = (x < w - 1 ? i + 1 : i) * 3; V[t * 4 + 2] = (y ? i - w : i) * 3; V[t * 4 + 3] = (y < h - 1 ? i + w : i) * 3; }
+    for (let it = 0; it < 40; it++) for (let t = 0, v = 0; t < T; t++, v += 4) { const i = all[t] * 3, l = V[v], r = V[v + 1], u = V[v + 2], g = V[v + 3];
+      f[i] = (f[l] + f[r] + f[u] + f[g]) / 4; f[i + 1] = (f[l + 1] + f[r + 1] + f[u + 1] + f[g + 1]) / 4; f[i + 2] = (f[l + 2] + f[r + 2] + f[u + 2] + f[g + 2]) / 4; }
     for (const i of all) for (let c = 0; c < 3; c++) out[i * 4 + c] = f[i * 3 + c];
   }
   return { patch: new ImageData(out, w, h), med, uniform };
@@ -293,8 +305,8 @@ async function analyse({ bitmap, region, serie, haut }) {
     all.push({ box, b });
   }
   const T1 = performance.now(); D0.trouver = T1 - T0;
-  // le fond est refait pendant que la puce lit les lignes
-  const lit = readLines(cv, all.flatMap(x => x.b.lines)); lit.catch(() => {}); for (const x of all) x.er = erase(x.b);
+  // le fond est refait pendant que la puce lit les lignes. Sans puce, seulement pour les bulles gardées : rien n'avancerait en même temps
+  const lit = readLines(cv, all.flatMap(x => x.b.lines)); lit.catch(() => {}); if (native) for (const x of all) x.er = erase(x.b);
   const read = await lit, T2 = performance.now(); let at = 0; D0.lire = T2 - T1;
   for (const { box, b, er } of all) {
     const L = read.slice(at, at += b.lines.length);
@@ -306,7 +318,7 @@ async function analyse({ bitmap, region, serie, haut }) {
     if (!region && !unit && (!letters || conf < .55 || foreign > n * .5 || letters < en.replace(/[\s.!?]/g, '').length * .5)) continue;
     if (box.s < .35 && !region && !unit && (conf < (box.strict ? .85 : .75) || foreign > n * .2 || letters < 6 || (box.strict && !/[A-Za-z']{2,}\s+[A-Za-z']+/.test(en)))) continue;
     const lx = Math.min(...b.lines.map(l => l.x)), ly = Math.min(...b.lines.map(l => l.y));
-    res.push({ b, L, er, en, conf, unit, t: { x: lx, y: ly, w: Math.max(...b.lines.map(l => l.x + l.w)) - lx, h: Math.max(...b.lines.map(l => l.y + l.h)) - ly, lineH: b.lineH } });
+    res.push({ b, L, er: er ?? erase(b), en, conf, unit, t: { x: lx, y: ly, w: Math.max(...b.lines.map(l => l.x + l.w)) - lx, h: Math.max(...b.lines.map(l => l.y + l.h)) - ly, lineH: b.lineH } });
   }
   styleAll(cv, res, serie); chooseFonts(res); const T3 = performance.now(); D0.police = T3 - T2;
   for (const r of res) G.putImageData(r.er.patch, r.b.x0, r.b.y0);

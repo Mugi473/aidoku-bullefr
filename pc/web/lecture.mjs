@@ -3,7 +3,7 @@
 const lcApi = (p, m = 'GET', b) => lkApi('api/lecture/' + p, m, b === undefined ? undefined : JSON.stringify(b)), lcQ = (c, i) => `?c=${encodeURIComponent(c)}&i=${i}`;
 const lcImage = async (c, i) => { const r = await rxFetch('api/lecture/image' + lcQ(c, i), { headers: H }); if (!r.ok) throw { kind: 'page', msg: 'Page absente.' }; return r.blob(); };
 const lcPose = (c, i, p) => lcApi('page' + lcQ(c, i), 'PUT', p);
-let lcLues = [], lcLit = 0, lcDessin = Promise.resolve(); // pages lues qui attendent leur texte, lectures en cours
+let lcLues = [], lcLit = 0, lcTextes = []; // pages lues qui attendent leur texte, lectures en cours, pages à dessiner
 let lcNeuf = () => {}; const lcAttente = () => new Promise(r => lcNeuf = r); // une page de plus à traduire
 
 async function lcSigne(q) { await window.lecteur.pret(); await reModels(); await lcApi('signatures' + lcQ(q.c, 0), 'PUT', await window.lecteur.signature({ serie: q.chap.serie, mode: q.chap.mode, vite: q.vite })); }
@@ -34,16 +34,23 @@ const lcOublie = l => { window.lecteur.oublier(l.map(x => x.cle)); lcLues = lcLu
 async function lcTraducteur() { for (;;) try {
     if (!lcLues.length) { await lcAttente(); continue; }
     const d = await lcApi('choisir', 'POST', lcLues.map(({ c, i, n, pages, bulles, sig }) => ({ c, i, n, pages, bulles, sig }))), de = l => (l || []).map(r => lcLues.find(x => x.c === r.c && x.i === r.i)).filter(Boolean);
-    lcOublie(de(d.perdues)); const g = de(d.groupe); if (!g.length) { await rxDodo(300); continue; }
+    lcOublie(de(d.perdues)); const g = de(d.groupe); if (!g.length) { await rxDodo(100); continue; }
     lcLues = lcLues.filter(x => !g.includes(x));
     const r = await window.lecteur.traduireLot({ cles: g.map(x => x.cle), vite: g[0].vite, refaire: g.some(x => x.refaire) });
     if (r.err) { if (r.kind === 'interrompu') { lcLues.push(...g); continue; }
       window.lecteur.oublier(g.map(x => x.cle)); for (const x of g) await lcApi('relire' + lcQ(x.c, x.i), 'POST');
       if (r.kind !== 'perdu' && r.kind !== 'occupe') await lcApi('panne', 'PUT', { kind: r.kind, msg: r.err }); continue; }
     // dessinées pendant que le texte des suivantes se fait déjà
-    lcDessin = lcDessin.then(async () => { for (const x of g) { const p = await window.lecteur.rendre({ cle: x.cle }).catch(e => ({ err: String(e) }));
-      await lcPose(x.c, x.i, p.err ? { st: 'err', msg: p.err } : { st: 'ok', sig: p.sure ? p.sig : 'partiel', b64: p.b64, tranches: p.tranches, w: p.w, h: p.h, bulles: p.bulles }).catch(e => console.error('lecture', e)); } });
+    lcTextes.push(...g); lcDessine();
   } catch (e) { console.error('lecture', e); await rxDodo(1000); } }
+
+// Une image à la fois, celle à l'écran d'abord
+let lcOccupe = false;
+async function lcDessine() { if (lcOccupe) return; lcOccupe = true;
+  try { while (lcTextes.length) { const k = lcTextes.length > 1 ? await lcApi('pressee', 'POST', lcTextes.map(({ c, i }) => ({ c, i }))).catch(() => 0) : 0, [x] = lcTextes.splice(k, 1);
+    const p = await window.lecteur.rendre({ cle: x.cle }).catch(e => ({ err: String(e) }));
+    await lcPose(x.c, x.i, p.err ? { st: 'err', msg: p.err } : { st: 'ok', sig: p.sure ? p.sig : 'partiel', b64: p.b64, tranches: p.tranches, w: p.w, h: p.h, bulles: p.bulles }).catch(e => console.error('lecture', e)); } }
+  finally { lcOccupe = false; } }
 
 // Demandes de l'application : réglages, traducteurs, et place à une page plus pressée
 const lcPermis = ['etat', 'choisir', 'reglage'];

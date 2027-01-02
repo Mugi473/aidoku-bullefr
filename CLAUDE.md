@@ -78,6 +78,9 @@ Couleur du thème : `ThemeColor.swift` (iOS, remplace `Color.accentColor` dans t
 ## Pièges connus
 
 - Lecteur Windows : pendant la lecture (`enLecture`), rien n'est relu ni recompté. Les pages sont décodées à la taille montrée, hors de l'écran, et seules les voisines restent en mémoire (`tampon.dart`).
+- Feuilletage rapide : tant que les pages défilent, le moteur ne lit ni ne traduit rien de neuf ; à l'arrêt, la page affichée passe avant tout (`feuillette`, `choisir`, `ceder` dans `pc/lecture.go`).
+- Effacer le texte (`erase` dans `vision.worker.mjs`) est un calcul du CPU, exécuté avec la lecture du texte : toute lenteur là retarde les pages. Seules les bulles gardées sont effacées, sauf sur iOS où la puce lit pendant ce temps.
+- Mémoire : `YOMIBULLE_ESSAI_MEMOIRE="Série"` joue une longue lecture. Au-dessus de 600 Mo, l'application le note dans `app/memoire.txt` des données locales.
 - Page cachée sous Windows : fenêtre montrée hors de l'écran, pas masquée. Masquée, ses minuteries ne passent plus qu'une fois par seconde.
 - `YOMIBULLE_SEUL=1` : moteur pour la lecture seulement, sans liaison (port 8318) ni file des envois. La liaison reste à la 1.5 jusqu'à l'étape 5.
 - Serveur local sous Windows : garder les connexions ouvertes. Avec `Connection: close`, une réponse sur dix environ est coupée.

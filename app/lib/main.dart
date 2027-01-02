@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'coeur/couvertures.dart';
 import 'coeur/depot.dart';
 import 'coeur/raccourcis.dart';
+import 'coeur/releve.dart';
 import 'coeur/traduction.dart';
 import 'ecrans/allure.dart';
 import 'ecrans/bibliotheque.dart';
@@ -23,12 +24,15 @@ import 'essai.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 300 << 20;
+  // environ 150 couvertures : bien plus que l'écran n'en montre, même avec une grande bibliothèque
+  final images = PaintingBinding.instance.imageCache..maximumSizeBytes = 150 << 20;
   final e = Platform.environment, maison = e['USERPROFILE'] ?? '.';
   final donnees = e['BULLEFR_DATA'] ?? '${e['LOCALAPPDATA']}/BulleFR';
   final depot = Depot(donnees: donnees, drive: e['YOMIBULLE_DRIVE'] ?? '$maison/iCloudDrive', cbzParDefaut: e['BULLEFR_DATA'] != null ? '$donnees/cbz' : '$maison/Documents/Yomibulle CBZ');
   final moteur = e['YOMIBULLE_MOTEUR'] ?? '${File(Platform.resolvedExecutable).parent.path}/moteur/Yomibulle.exe';
   final traduction = File(moteur).existsSync() ? Traduction(() => lancerMoteur(moteur, donnees, cpu: depot.reglage('traduction.cpu', false))) : null;
+  final releve = Releve(File('$donnees/app/memoire.txt'), () => ProcessInfo.currentRss);
+  Timer.periodic(const Duration(minutes: 1), (_) => releve.noter('${depot.enLecture ? 'lecteur' : 'hors lecture'}, couvertures ${images.currentSizeBytes >> 20} Mo, moteur ${traduction == null ? 'absent' : 'présent'}'));
   runApp(Chez(depot: depot, traduction: traduction, couvertures: Couvertures(depot.couvertures), child: const RepaintBoundary(child: App())));
 }
 

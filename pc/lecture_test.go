@@ -31,6 +31,7 @@ func lectEssai(t *testing.T, c ...lectChap) *liseuse {
 	for _, x := range c {
 		l.signer(x.ID, []string{"sig"})
 	}
+	l.dernier = time.Time{}
 	return l
 }
 func suite(l *liseuse, n int) (r []string) {
@@ -194,6 +195,65 @@ func TestUnGroupeDepasseEstAbandonne(t *testing.T) {
 	if e := l.evenement(); e == nil {
 		t.Error("le groupe est derrière, la page affichée attend pour rien")
 	}
+}
+
+// aller montre une page, après un temps d'arrêt sur la précédente
+func aller(l *liseuse, p int, arret time.Duration) {
+	l.dernier = time.Now().Add(-arret)
+	w := l.l
+	w.De, w.A = p, p
+	l.vouloir(w)
+}
+func TestLesPagesDepasseesAttendentLaPageAffichee(t *testing.T) {
+	l := lectEssai(t, cbzEssai(t, "a", 60))
+	suite(l, 9)
+	aller(l, 30, time.Minute)
+	// la page 30 n'est pas encore lue, ni même commencée
+	g, _ := l.choisir(lues("a", 4, 2, 3, 4))
+	egal(t, len(g), 0)
+}
+func TestLaPageAfficheeInterromptMemeLesSuivantes(t *testing.T) {
+	l := lectEssai(t, cbzEssai(t, "a", 60))
+	suite(l, 9)
+	l.finir(refPage{"a", 1}, "sig", "ok", []byte("x"), "{}", "")
+	l.choisir(lues("a", 4, 4, 5))
+	aller(l, 3, time.Minute)
+	if l.evenement() == nil {
+		t.Error("la page affichée attend la fin des suivantes")
+	}
+}
+func TestEnFeuilletantRienNEstLu(t *testing.T) {
+	l := lectEssai(t, cbzEssai(t, "a", 60))
+	aller(l, 10, 300*time.Millisecond)
+	if d := l.prochaine(0); d != nil {
+		t.Errorf("page %d lue pour rien", d.I)
+	}
+	l.calme = time.Now()
+	egal(t, suite(l, 1), "[a10]")
+	// une page tournée normalement n'attend pas
+	aller(l, 20, 2*time.Second)
+	egal(t, suite(l, 1), "[a20]")
+}
+func TestEnFeuilletantLesPagesGardeesSontMontrees(t *testing.T) {
+	c := cbzEssai(t, "a", 60)
+	l := lectEssai(t, c)
+	aller(l, 10, time.Minute)
+	suite(l, 1)
+	l.finir(refPage{"a", 10}, "sig", "ok", []byte("x"), "{}", "")
+	m := nouvelleLiseuse(l.dir)
+	m.vouloir(lecture{Chaps: []lectChap{c}, C: "a", De: 1, A: 1, Avance: 3, Tout: true})
+	m.signer("a", []string{"sig"})
+	aller(m, 10, 300*time.Millisecond)
+	if m.prochaine(0) != nil {
+		t.Error("une page est lue en feuilletant")
+	}
+	egal(t, m.etat().Pages["a"][10].St, "ok")
+}
+func TestOnDessineDAbordLaPageAffichee(t *testing.T) {
+	l := lectEssai(t, cbzEssai(t, "a", 60))
+	aller(l, 30, time.Minute)
+	egal(t, l.pressee([]refPage{{"a", 4}, {"a", 31}, {"a", 30}, {"autre", 1}}), 2)
+	egal(t, l.pressee([]refPage{{"autre", 1}, {"a", 4}}), 1)
 }
 func TestUnePageQuOnNeVeutPlusEstOubliee(t *testing.T) {
 	a, b := cbzEssai(t, "a", 3), cbzEssai(t, "b", 3)

@@ -30,6 +30,9 @@ Dépôt **public**, GPL 3 : jamais de clé, de mot de passe ni de donnée person
 | `pc/web/relais.mjs` | Page cachée : app.mjs + pont.mjs + file des chapitres reçus |
 | `pc/lecture.go`, `pc/web/lecture.mjs` | Traduction pendant la lecture (1.6) : le Go choisit l'ordre des pages et garde les images finies dans `pages`, la page cachée lit, traduit et dessine |
 | `app/lib/coeur/traduction.dart`, `app/lib/ecrans/traducteur.dart` | Côté application : dialogue avec le moteur, bouton, suivi et réglages |
+| `pc/reserve.go` | Réserve de pages traduites : celles du PC (`pages`) et celles des appareils (`relais/pages`), proposées ensemble. Carnet `pages.jsonl` : série et chapitre de chaque page |
+| `pc/liaison.go`, `app/lib/ecrans/liaison.dart`, `app/lib/ecrans/gardees.dart` | Liaison dans l'application Windows : port, chapitres reçus, QR code, pages gardées par série |
+| `Aidoku/BulleFR/PageExchange.swift` | iPad et iPhone : échange de toutes les pages avec le PC dès qu'il répond, et ménage de l'iPhone |
 | `app/lib/coeur/raccourcis.dart` | Raccourcis clavier, modifiables dans les Paramètres |
 | `Aidoku/BulleFR/SettingsSplit.swift`, `app/lib/ecrans/reglages.dart` | Paramètres en deux colonnes sur iPad et PC, menu à gauche ; une seule colonne sur iPhone et en petite fenêtre |
 | `moteur/preparer.sh` | Tire `moteur/bullefr` (ignoré par git) de `pc/` pour iOS |
@@ -82,7 +85,11 @@ Couleur du thème : `ThemeColor.swift` (iOS, remplace `Color.accentColor` dans t
 - Effacer le texte (`erase` dans `vision.worker.mjs`) est un calcul du CPU, exécuté avec la lecture du texte : toute lenteur là retarde les pages. Seules les bulles gardées sont effacées, sauf sur iOS où la puce lit pendant ce temps.
 - Mémoire : `YOMIBULLE_ESSAI_MEMOIRE="Série"` joue une longue lecture. Au-dessus de 600 Mo, l'application le note dans `app/memoire.txt` des données locales.
 - Page cachée sous Windows : fenêtre montrée hors de l'écran, pas masquée. Masquée, ses minuteries ne passent plus qu'une fois par seconde.
-- `YOMIBULLE_SEUL=1` : moteur pour la lecture seulement, sans liaison (port 8318) ni file des envois. La liaison reste à la 1.5 jusqu'à l'étape 5.
+- `YOMIBULLE_SEUL=1` : moteur pour la lecture seulement, sans liaison (port 8318) ni file des envois.
+- Application Windows : deux pages cachées, une pour la lecture (lancée à la première demande), une pour les chapitres reçus (lancée s'il y en a, et seulement si ce moteur tient le port 8318 : ce port évite que deux Yomibulle fassent le même chapitre). La lecture passe devant : les demandes marquées `X-Envois` sont coupées et reprises (`interrompu`).
+- Fenêtre fermée : le chapitre reçu en cours se termine, 10 minutes au plus sans avancée.
+- `BULLEFR_TEST_PORT` : autre port pour la liaison, ouvert à ce PC seulement. Évite la question du pare-feu pendant les essais.
+- Liste des pages du PC : `dep` demande la suite seulement ; si `g` change, des pages ont été retirées et toute la liste est à relire.
 - Serveur local sous Windows : garder les connexions ouvertes. Avec `Connection: close`, une réponse sur dix environ est coupée.
 - Chercher les bulles sur le GPU donne de petits accrocs au défilement (1 image sur 100 à 27 ms) ; Gemma, non.
 - Détection des bulles sur le GPU (WebGPU), CPU en secours. Ces fichiers ne vont pas dans la version iOS, qui a sa propre puce.

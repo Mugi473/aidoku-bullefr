@@ -351,7 +351,9 @@ struct ReaderPanelView: View {
                     isPadded = value > 0
                 }, in: 0...80, step: 5) { Text("Remplissage latéral") } onEditingChanged: { isEditing in
                     guard !isEditing else { return }
-                    for key in ["Reader.pillarboxAmount", "Reader.pillarbox"] { post(key) }
+                    // le lecteur ouvert prend la valeur dans la notification
+                    NotificationCenter.default.post(name: .init("Reader.pillarboxAmount"), object: padding)
+                    NotificationCenter.default.post(name: .init("Reader.pillarbox"), object: isPadded)
                 }
                 Text("\(Int(isPadded ? padding : 0)) %").monospacedDigit().foregroundStyle(.secondary).frame(width: 52, alignment: .trailing)
             }

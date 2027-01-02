@@ -24,6 +24,8 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
     }
 
     private let pillarboxLayoutState = ReaderPillarboxLayoutState()
+    /// Pincer change la largeur de la bande (iPad).
+    private(set) lazy var widthPinch = WebtoonPinch(self)
 
     // Indicates if infinite scroll is enabled
     private lazy var infinite = UserDefaults.standard.bool(forKey: "Reader.verticalInfiniteScroll")
@@ -151,7 +153,9 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
 
         zoomView.onZoomScaleChanged = { [weak self] scale in
             self?.setLiveTextButtonHidden(scale != 1)
+            self?.widthPinch.update(scale: scale)
         }
+        widthPinch.install()
 
         // set initial portrait state before view presentation
         let isPortrait = view.bounds.size.height >= view.bounds.size.width

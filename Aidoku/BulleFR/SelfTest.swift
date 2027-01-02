@@ -1429,6 +1429,20 @@ enum SelfTest {
         reader = await show(["Manhwa"])
         result["format-webtoon"] = reader.readingMode == .webtoon && reader.reader is ReaderWebtoonViewController
         photo("d12-webtoon")
+        if UIDevice.current.userInterfaceIdiom == .pad, let strip = reader.reader as? ReaderWebtoonViewController {
+            // pincer : la bande se resserre, et la page regardée reste la même
+            let old = strip.widthPinch.width, page = strip.getCurrentPagePath()
+            strip.widthPinch.setWidth(0.6)
+            await pause(1)
+            photo("d12b-webtoon-resserre")
+            let node = page.flatMap { strip.collectionNode.nodeForItem(at: $0) } as? ReaderWebtoonPageNode
+            let share = (node?.imageNode.frame.width ?? 0) / max(1, strip.view.bounds.width)
+            result["pincer-largeur"] = abs(share - 0.6) < 0.02 && strip.getCurrentPagePath() == page
+            strip.widthPinch.setWidth(1)
+            await pause(0.5)
+            result["pincer-pleine-largeur"] = strip.widthPinch.width == 1
+            strip.widthPinch.setWidth(old)
+        }
         func slider(_ view: UIView) -> ReaderVerticalSlider? {
             view as? ReaderVerticalSlider ?? view.subviews.lazy.compactMap { slider($0) }.first
         }

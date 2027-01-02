@@ -129,6 +129,24 @@ final class ChapterVersions: ObservableObject {
         return pages
     }
 
+    struct Kept {
+        let series: String
+        let chapter: String
+        let model: String
+        let file: String
+    }
+
+    /// Toutes les pages gardées ici, avec leur chapitre.
+    var kept: [Kept] {
+        saved.entries.flatMap { key, entry -> [Kept] in
+            let parts = key.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2 else { return [] }
+            return entry.files.flatMap { model, files in
+                files.values.map { Kept(series: parts[0], chapter: parts[1], model: model, file: $0) }
+            }
+        }
+    }
+
     struct Work: Identifiable {
         let series: String
         let chapters: [String]

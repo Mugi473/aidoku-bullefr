@@ -1509,6 +1509,7 @@ extension ReaderViewController: @MainActor ReaderHoldingDelegate {
             )
         }
 
+        PageExchange.shared.didRead(manga.title, chapter.translationName)
         if AppSettings.downloads.deleteDownloadAfterReading.get() {
             chaptersToRemoveDownload.append(chapter)
         }

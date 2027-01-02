@@ -949,6 +949,19 @@ enum SelfTest {
         await HomeRelay.shared.share("essai-sign-3-\(CloudSync.device)", image: Data([1, 2, 3]), bubbles: "{}")
         let page = await HomeRelay.shared.page("essai-sign-3-\(CloudSync.device)")
         let isKnown = await HomeRelay.shared.has("essai"), isUnknown = await HomeRelay.shared.has("ess")
+        // une page faite sans le PC y arrive à l'échange suivant, et ne repart pas une fois effacée là-bas
+        let lone = "echange0"
+        if let url = try? await center.store.save(Data([4, 5]), bubbles: "{}", lone, signature: "sign") {
+            ChapterVersions.shared.add(url.lastPathComponent, by: "essai", series: "Essai", chapter: "1", page: 1, total: 1, isAgain: false)
+            await pause(21)
+            await PageExchange.shared.exchangeNow()
+            let arrived = await HomeRelay.shared.names(lone)
+            result["echange-pages"] = arrived.count == 1
+            await HomeRelay.shared.removePages { $0.hasPrefix(lone) }
+            await pause(21)
+            await PageExchange.shared.exchangeNow()
+            result["echange-efface"] = await HomeRelay.shared.names(lone).isEmpty
+        }
         result["relais-pc"] = isReceived && isSent && page?.image.count == 3 && isKnown && !isUnknown
         result["relais-pc-detail"] = [isReceived, isSent, page != nil]
         result["relais-pc-avance"] = CoreDataManager.shared.getProgress(chapterId: .init(sourceKey: "local", mangaKey: manga.key, chapterKey: chapter.key)).progress ?? -9

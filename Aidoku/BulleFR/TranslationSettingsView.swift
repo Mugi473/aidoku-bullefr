@@ -156,10 +156,11 @@ struct TranslationSettingsView: View {
                 Text("10 Go").tag(10240)
             }
             Button("Effacer les traductions", role: .destructive) { confirmsErase = true }
-                .confirmationDialog(CloudOptions.sharesPages ? "Effacer toutes les pages traduites, ici et dans iCloud ?" : "Effacer toutes les pages traduites ?", isPresented: $confirmsErase, titleVisibility: .visible) {
+                .confirmationDialog(CloudOptions.sharesPages ? "Effacer toutes les pages traduites, ici et dans iCloud ? Celles du PC s'effacent sur le PC." : "Effacer toutes les pages traduites ?", isPresented: $confirmsErase, titleVisibility: .visible) {
                     Button("Effacer", role: .destructive) {
                         Task {
                             await TranslationCenter.shared.store.removeAll()
+                            await PageExchange.shared.didEraseAll()
                             if CloudOptions.sharesPages { await CloudFolder.pages.removeSharedPages() }
                             ChapterTranslator.shared.forgetAll()
                             TranslationCenter.shared.settingsDidChange()

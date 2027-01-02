@@ -224,6 +224,8 @@ enum YomibulleBar {
         sync.tag = tag + 1
         sync.menu = UIMenu(children: [
             UIDeferredMenuElement.uncached { completion in
+                // demandé à chaque ouverture du menu, donc à chaque appui long
+                HoldFeedback.play()
                 let status = CloudSync.shared.status
                 completion([
                     UIAction(title: "Synchroniser", subtitle: status.title, image: UIImage(systemName: status.symbol)) { _ in
@@ -282,6 +284,8 @@ struct YomibulleBarButtons: View {
                 Button("Synchroniser", systemImage: sync.status.symbol) {
                     if sync.status == .off { sync.tap() } else { Task { await sync.sync() } }
                 }
+                // affiché à l'ouverture du menu, donc à l'appui long
+                .onAppear { HoldFeedback.play() }
                 Button("Réglages iCloud", systemImage: "gear") {
                     CloudSettingsView.present(from: UIApplication.shared.appDelegate?.topViewController)
                 }

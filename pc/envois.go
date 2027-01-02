@@ -469,6 +469,7 @@ type relRes struct {
 	L []relFichier `json:"l,omitempty"`
 	B []byte       `json:"b,omitempty"`
 	G int64        `json:"g,omitempty"` // change quand des pages ont été retirées : la liste est à redemander en entier
+	P string       `json:"p,omitempty"` // liaison utilisée, ajoutée par l'appareil : elle change avec le PC relié
 }
 
 var relNom = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,180}$`)
@@ -583,6 +584,9 @@ func envoisMobile(mux *http.ServeMux, auth func(http.HandlerFunc) http.HandlerFu
 		}
 		if x.R == nil {
 			x.R = &relRes{}
+		}
+		if p := loadPC(); p != nil {
+			x.R.P = p.ID
 		}
 		js(w, x.R)
 	}))

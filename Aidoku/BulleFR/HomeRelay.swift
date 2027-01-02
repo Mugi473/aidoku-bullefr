@@ -22,6 +22,28 @@ actor HomeRelay {
     private struct Answer: Decodable {
         let l: [Remote]?
         let b: Data?
+        /// Change quand le PC a retiré des pages. Absent d'un PC plus ancien.
+        let g: Int64?
+        /// Liaison utilisée : elle change avec le PC relié.
+        let p: String?
+    }
+
+    struct File {
+        let size: Int64
+        let date: Date
+    }
+
+    struct PageList {
+        let computer: String?
+        let files: [String: File]
+        /// Par contenu : une page se cherche sans relire toute la liste.
+        let names: [String: [String]]
+
+        init(computer: String?, files: [String: File]) {
+            self.computer = computer
+            self.files = files
+            names = Dictionary(grouping: files.keys) { String($0.prefix { $0 != "-" }) }
+        }
     }
 
     nonisolated static var isOn: Bool { CloudFolder.isChosen && UserDefaults.standard.object(forKey: onKey) as? Bool ?? true }
@@ -36,7 +58,9 @@ actor HomeRelay {
     /// Derniers fichiers d'ici, et ceux que le PC a déjà.
     private var own: [String: Data] = [:]
     private var pushed: [String: Data] = [:]
-    private var pages: (names: Set<String>, date: Date)?
+    private var pages: (list: PageList, date: Date)?
+    /// Jusqu'où va la liste gardée : la suite seule est demandée, sauf si des pages ont été retirées.
+    private var listed: (removals: Int64, last: Int64)?
     private var refreshing: Task<Void, Never>?
     /// Du nouveau est arrivé, et la synchronisation ne l'a pas encore pris.
     private var hasNews = false
@@ -45,13 +69,15 @@ actor HomeRelay {
     /// Le PC a répondu il y a moins d'une minute.
     var isInTouch: Bool { isReachable && (lastContact?.timeIntervalSinceNow ?? -999) > -60 }
 
-    private func ask(_ operation: String, _ folder: String, _ name: String = "", body: Data = Data(), timeout: Double? = nil) async throws -> Answer {
-        var query = ["op": operation, "d": folder]
+    private func ask(_ operation: String, _ folder: String, _ name: String = "", more: [String: String] = [:], body: Data = Data(), timeout: Double? = nil) async throws -> Answer {
+        var query = ["op": operation, "d": folder].merging(more) { $1 }
         if !name.isEmpty { query["n"] = name }
         do {
             let data = try await TranslationEngine.shared.request("api/pc/relais", query, body: body, timeout: timeout)
+            let wasAway = (lastContact?.timeIntervalSinceNow ?? -999) < -60
             lastContact = Date()
             failures = 0
+            if wasAway { Task { @MainActor in PageExchange.shared.computerDidAppear() } }
             return try JSONDecoder().decode(Answer.self, from: data)
         } catch {
             // un raté isolé ne coûte que quelques secondes, un PC éteint n'est plus cherché que toutes les deux minutes
@@ -115,29 +141,63 @@ actor HomeRelay {
 
     // MARK: Pages traduites
 
-    func share(_ name: String, image: Data?, bubbles: String?) async {
-        guard isReachable, Reachability.getConnectionType() == .wifi else { return }
+    /// Vrai quand le PC a toute la page. Série et chapitre lui servent à la ranger.
+    @discardableResult
+    func share(_ name: String, image: Data?, bubbles: String?, series: String = "", chapter: String = "") async -> Bool {
+        guard isReachable, Reachability.getConnectionType() == .wifi else { return false }
         do {
             if let bubbles { _ = try await ask("ecrire", "pages", name + ".json", body: Data(bubbles.utf8)) }
             // l'image en dernier : la page n'est complète qu'avec elle
-            _ = try await ask("ecrire", "pages", name + ".jpg", body: image ?? Data())
-            pages?.names.insert(name)
+            _ = try await ask("ecrire", "pages", name + ".jpg", more: ["s": series, "c": chapter], body: image ?? Data())
+            change { $0[name] = .init(size: Int64(image?.count ?? 0), date: Date()) }
+            return true
         } catch {
             LogManager.logger.info("Relais du PC : \(error)")
+            return false
         }
     }
 
-    func pageNames() async -> Set<String> {
-        guard isReachable else { return [] }
-        if let pages, pages.date.timeIntervalSinceNow > -20 { return pages.names }
-        guard Reachability.getConnectionType() == .wifi, let list = try? await ask("liste", "pages", timeout: 6).l else { return [] }
-        let names = Set(list.map(\.n).filter { $0.hasSuffix(".jpg") }.map { String($0.dropLast(4)) })
-        pages = (names, Date())
-        return names
+    private func change(_ edit: (inout [String: File]) -> Void) {
+        guard let pages else { return }
+        var files = pages.list.files
+        edit(&files)
+        self.pages = (.init(computer: pages.list.computer, files: files), pages.date)
     }
 
+    func names(_ hash: String) async -> [String] { await list()?.names[hash] ?? [] }
+
+    /// Pages que le PC a en ce moment. Rien s'il ne répond pas.
+    func list() async -> PageList? {
+        guard isReachable else { return nil }
+        if let pages, pages.date.timeIntervalSinceNow > -20 { return pages.list }
+        guard Reachability.getConnectionType() == .wifi else { return nil }
+        // une seconde de marge : deux pages peuvent arriver au même instant
+        let start = listed.map { max(0, $0.last - 1000) } ?? 0
+        guard var answer = try? await ask("liste", "pages", more: ["j": "1", "dep": String(start)], timeout: 10) else { return nil }
+        var files = pages?.list.files ?? [:]
+        // des pages sont parties, le PC a changé, ou il est trop ancien pour le dire
+        if answer.g == nil || answer.g != listed?.removals || answer.p != pages?.list.computer {
+            files = [:]
+            if start > 0 {
+                guard let whole = try? await ask("liste", "pages", more: ["j": "1"], timeout: 10) else { return nil }
+                answer = whole
+            }
+        }
+        var last: Int64 = files.isEmpty ? 0 : listed?.last ?? 0
+        for file in answer.l ?? [] where file.n.hasSuffix(".jpg") {
+            files[String(file.n.dropLast(4))] = .init(size: file.s, date: Date(timeIntervalSince1970: Double(file.t) / 1000))
+            last = max(last, file.t)
+        }
+        listed = answer.g.map { ($0, last) }
+        let list = PageList(computer: answer.p, files: files)
+        pages = (list, Date())
+        return list
+    }
+
+    func pageNames() async -> [String] { await list().map { Array($0.files.keys) } ?? [] }
+
     /// Le PC a-t-il une version de cette page ?
-    func has(_ hash: String) async -> Bool { await pageNames().contains { $0.hasPrefix(hash + "-") } }
+    func has(_ hash: String) async -> Bool { await !names(hash).isEmpty }
 
     /// Rien si la page n'est plus là. Une image vide : page sans dialogue.
     func page(_ name: String) async -> (image: Data, bubbles: String?)? {
@@ -145,7 +205,10 @@ actor HomeRelay {
         async let picture = ask("lire", "pages", name + ".jpg", timeout: 15)
         async let text = ask("lire", "pages", name + ".json", timeout: 15)
         guard let answers = try? await (picture, text) else { return nil }
-        guard let image = answers.0.b, !image.isEmpty else { return (Data(), nil) }
+        guard let image = answers.0.b, !image.isEmpty else {
+            // vide parce qu'effacée entre-temps, ou vraiment sans dialogue ? La liste le dit
+            return pages?.list.files[name]?.size ?? 0 > 0 ? nil : (Data(), nil)
+        }
         guard let data = answers.1.b, let bubbles = String(data: data, encoding: .utf8) else { return nil }
         return (image, bubbles)
     }
@@ -154,7 +217,7 @@ actor HomeRelay {
         for name in await pageNames().filter(isGone) {
             _ = try? await ask("retirer", "pages", name + ".jpg")
             _ = try? await ask("retirer", "pages", name + ".json")
-            pages?.names.remove(name)
+            change { $0[name] = nil }
         }
     }
 }

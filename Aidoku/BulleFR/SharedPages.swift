@@ -21,7 +21,7 @@ enum CloudOptions {
 }
 
 /// Nom d'une page partagée : contenu, réglages, qualité, appareil. Par exemple « 9f…-1k2j3-3-A1B2C3D4 ».
-private struct SharedName {
+struct SharedName {
     let hash: String
     let signature: String
     let rank: Int
@@ -132,8 +132,13 @@ extension CloudFolder {
     /// Une page d'un autre appareil convient si elle est corrigée à la main, faite avec les mêmes réglages, ou avec un traducteur au moins aussi bon.
     /// Une page qui attend d'être traduite ne reste jamais bloquée ici : passé quelques secondes, elle se traduit sans iCloud.
     static func sharedPage(_ hash: String, series: String, signatures: [String], rank: Int, onlyCorrection: Bool) async -> SharedPage? {
+        // déjà arrivée du PC, pendant que l'app ne faisait rien
+        let ready = await PageReserve.shared.names(hash).compactMap(SharedName.init)
+        if let found = pick(hash, among: ready, signatures, rank, onlyCorrection), let page = await PageReserve.shared.page(found.text) {
+            return shared(found, page, signatures)
+        }
         // le PC de la maison d'abord : il répond aussitôt, iCloud peut être en retard
-        let relayed = await HomeRelay.shared.pageNames().compactMap(SharedName.init)
+        let relayed = await HomeRelay.shared.names(hash).compactMap(SharedName.init)
         if let found = pick(hash, among: relayed, signatures, rank, onlyCorrection), let page = await HomeRelay.shared.page(found.text) {
             return shared(found, page, signatures)
         }
@@ -205,9 +210,9 @@ extension CloudFolder {
 
     /// iCloud envoie tout par la même file. Des centaines de pages d'un coup y retarderaient l'avance et la bibliothèque :
     /// les pages attendent donc ici, et partent par petits lots, après elles.
-    func share(_ image: Data?, bubbles: String?, hash: String, series: String, signature: String, rank: Int) {
+    func share(_ image: Data?, bubbles: String?, hash: String, series: String, chapter: String, signature: String, rank: Int) {
         let shared = SharedName(hash: hash, signature: signature, rank: rank, device: CloudSync.device).text
-        Task { await HomeRelay.shared.share(shared, image: image, bubbles: bubbles) }
+        Task { await HomeRelay.shared.share(shared, image: image, bubbles: bubbles, series: series, chapter: chapter) }
         var name: String?
         if let image {
             let new = UUID().uuidString + ".jpg"
@@ -289,6 +294,16 @@ extension CloudFolder {
         return values?.isUbiquitousItem != true || values?.ubiquitousItemIsUploaded != false
     }
 
+    /// Cette page est écrite dans le dossier, et iCloud l'a bien envoyée.
+    func isShared(_ hash: String, _ signature: String, series: String) -> Bool {
+        guard
+            let name = sharedNames(series).first(where: { $0.hash == hash && $0.signature == SharedName.clean(signature) }),
+            let folder = try? sharedFolder(series)
+        else { return false }
+        let base = folder.appendingPathComponent(name.text)
+        return Self.isUploaded(base.appendingPathExtension("jpg")) && Self.isUploaded(base.appendingPathExtension("json"))
+    }
+
     /// Faux si iCloud n'a pas répondu à temps : la page est à reprendre.
     private func send(_ image: Data?, bubbles: String?, hash: String, series: String, signature: String, rank: Int) -> Bool {
         let name = SharedName(hash: hash, signature: signature, rank: rank, device: CloudSync.device)
@@ -311,7 +326,10 @@ extension CloudFolder {
 
     /// « Refaire cette page » : la correction disparaît partout.
     func removeCorrection(_ hash: String, series: String) {
-        Task { await HomeRelay.shared.removePages { SharedName($0).map { $0.hash == hash && $0.isCorrection } ?? false } }
+        Task {
+            await PageReserve.shared.remove { SharedName($0).map { $0.hash == hash && $0.isCorrection } ?? false }
+            await HomeRelay.shared.removePages { SharedName($0).map { $0.hash == hash && $0.isCorrection } ?? false }
+        }
         guard let folder = try? sharedFolder(series) else { return }
         for name in sharedNames(series) where name.hash == hash && name.isCorrection { remove(name.text, in: folder) }
         sharedLists[series] = nil
@@ -326,7 +344,10 @@ extension CloudFolder {
             hashes.contains(hash) || (signature == TranslationStore.correction && corrections.contains(hash)) || names.contains("\(hash)-\(SharedName.clean(signature))")
         }
         dropWaiting { isGone($0.hash, $0.signature) }
-        Task { await HomeRelay.shared.removePages { SharedName($0).map { isGone($0.hash, $0.signature) } ?? false } }
+        Task {
+            await PageReserve.shared.remove { SharedName($0).map { isGone($0.hash, $0.signature) } ?? false }
+            await HomeRelay.shared.removePages { SharedName($0).map { isGone($0.hash, $0.signature) } ?? false }
+        }
         sharedLists[series] = nil
         guard let folder = try? sharedFolder(series) else { return }
         for name in sharedNames(series) where isGone(name.hash, name.signature) { remove(name.text, in: folder) }
@@ -342,10 +363,9 @@ extension CloudFolder {
         }
     }
 
-    /// Efface toutes les pages partagées, de tous les appareils.
+    /// Efface toutes les pages partagées dans iCloud, de tous les appareils. Celles du PC s'effacent sur le PC.
     func removeSharedPages() {
         dropWaiting { _ in true }
-        Task { await HomeRelay.shared.removePages { _ in true } }
         sharedLists = [:]
         guard let folder = try? progressFolderURL().appendingPathComponent(Self.sharedFolder, isDirectory: true) else { return }
         var coordination: NSError?

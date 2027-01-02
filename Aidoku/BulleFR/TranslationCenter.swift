@@ -329,7 +329,10 @@ final class TranslationCenter {
         guard !ChapterTranslator.shared.isRunning else { return }
         relay = nil
         TranslationEngine.shared.releaseWhenIdle()
-        Task { ChapterTranslator.shared.forget(await store.trim()) }
+        Task {
+            ChapterTranslator.shared.forget(await store.trim())
+            PageExchange.shared.readerDidClose()
+        }
     }
 
     func retry(offline: Bool) {
@@ -603,7 +606,7 @@ final class TranslationCenter {
             guard let key = result.key else {
                 let url = try await store.save(nil, bubbles: nil, hash, signature: isWhole ? result.signature : "partiel")
                 if isWhole { remember(url, job, model) }
-                if isWhole { share(nil, nil, hash, series: job.series, signature: result.signature, model: model) }
+                if isWhole { share(nil, nil, hash, series: job.series, chapter: job.chapter, signature: result.signature, model: model) }
                 if generation == self.generation { set(.empty, for: job.id) }
                 return
             }
@@ -745,7 +748,7 @@ final class TranslationCenter {
     ) async throws -> String {
         let url = try await store.save(image, bubbles: bubbles, hash, signature: signature)
         ChapterVersions.shared.add(url.lastPathComponent, by: model, series: series, chapter: chapter, page: page, total: total, isAgain: false)
-        share(image, bubbles, hash, series: series, signature: signature, model: model)
+        share(image, bubbles, hash, series: series, chapter: chapter, signature: signature, model: model)
         for (id, value) in hashes where value == hash {
             guard case .translated(url) = states[id] else { continue }
             revisions[id, default: 0] += 1
@@ -755,11 +758,11 @@ final class TranslationCenter {
     }
 
     /// Met une page finie à disposition des autres appareils, sans ralentir la suite.
-    private func share(_ image: Data?, _ bubbles: String?, _ hash: String, series: String, signature: String, model: String? = nil) {
+    private func share(_ image: Data?, _ bubbles: String?, _ hash: String, series: String, chapter: String, signature: String, model: String? = nil) {
         guard CloudOptions.sharesPages else { return }
         let rank = TranslationRelay.rank(model ?? relay ?? TranslationEngine.shared.selected)
         Task.detached(priority: .utility) {
-            await CloudFolder.pages.share(image, bubbles: bubbles, hash: hash, series: series, signature: signature, rank: rank)
+            await CloudFolder.pages.share(image, bubbles: bubbles, hash: hash, series: series, chapter: chapter, signature: signature, rank: rank)
         }
     }
 
@@ -838,7 +841,7 @@ final class TranslationCenter {
                 let isSafe = output.isReliable && page.isWhole
                 let url = try await store.save(output.image, bubbles: output.bubbles, page.hash, signature: isSafe ? output.signature : "partiel")
                 if isSafe { remember(url, job, page.model) }
-                if isSafe { share(output.image, output.bubbles, page.hash, series: job.series, signature: output.signature, model: page.model) }
+                if isSafe { share(output.image, output.bubbles, page.hash, series: job.series, chapter: job.chapter, signature: output.signature, model: page.model) }
                 guard generation == self.generation else { return }
                 revisions[job.id, default: 0] += 1
                 set(output.image == nil ? .empty : .translated(url), for: job.id)
@@ -897,6 +900,26 @@ actor TranslationStore {
         lists.compactMapValues { signatures in
             signatures.lazy.map { self.file(hash, $0) }.first { FileManager.default.fileExists(atPath: $0.path) }?.lastPathComponent
         }
+    }
+
+    struct Item {
+        let size: Int64
+        let made: Date
+        /// Dernière ouverture, ou sa création.
+        let opened: Date
+    }
+
+    /// Images gardées, par nom de fichier.
+    func inventory() -> [String: Item] {
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .creationDateKey, .contentModificationDateKey]
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? []
+        var items: [String: Item] = [:]
+        for url in urls where url.pathExtension == "jpg" {
+            guard let values = try? url.resourceValues(forKeys: keys) else { continue }
+            let opened = values.contentModificationDate ?? Date()
+            items[url.lastPathComponent] = .init(size: Int64(values.fileSize ?? 0), made: values.creationDate ?? opened, opened: opened)
+        }
+        return items
     }
 
     func url(named name: String) -> URL { folder.appendingPathComponent(name) }

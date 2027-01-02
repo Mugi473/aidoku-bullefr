@@ -580,6 +580,7 @@ final class CloudSync: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard !Task.isCancelled else { return }
+                PageExchange.shared.tick()
                 if await HomeRelay.shared.refresh() {
                     relayDate = await HomeRelay.shared.lastContact
                     await sync()

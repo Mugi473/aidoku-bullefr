@@ -90,6 +90,8 @@ struct StorageView: View {
             } footer: {
                 Text("Touche une ligne pour voir le détail ou libérer de la place.")
             }
+            PageExchangeSection()
+            RememberedTextsSection()
         }
         .overlay { if isWorking { ProgressView() } }
         .disabled(isWorking)
@@ -181,7 +183,7 @@ struct StorageView: View {
             var sizes: [Kind: Int64] = [
                 .downloads: size(documents.appendingPathComponent("Downloads")),
                 .local: size(documents.appendingPathComponent("Local")),
-                .translations: size(support.appendingPathComponent("Traductions")),
+                .translations: size(support.appendingPathComponent("Traductions")) + size(PageReserve.folder),
                 .models: size(support.appendingPathComponent("Modeles")),
                 .cloud: size(caches.appendingPathComponent("Nuage")),
                 .backups: size(documents.appendingPathComponent("Backups"))
@@ -213,6 +215,7 @@ struct StorageView: View {
         switch kind {
             case .translations:
                 await TranslationCenter.shared.store.removeAll(keepsCorrections: true)
+                await PageExchange.shared.didEraseAll()
                 ChapterTranslator.shared.forgetAll()
                 TranslationCenter.shared.settingsDidChange()
             case .images:
@@ -224,6 +227,38 @@ struct StorageView: View {
             case .cloud: try? FileManager.default.removeItem(at: caches.appendingPathComponent("Nuage"))
             default: break
         }
+    }
+}
+
+/// Phrases déjà traduites, resservies sans rien redemander.
+private struct RememberedTextsSection: View {
+    @State private var count: Int?
+    @State private var isAsking = false
+
+    var body: some View {
+        Section {
+            LabeledContent("Phrases gardées", value: count?.formatted() ?? "…")
+            Button("Effacer les textes déjà traduits", role: .destructive) { isAsking = true }
+                .disabled((count ?? 0) == 0)
+                .confirmationDialog("Effacer les textes déjà traduits ?", isPresented: $isAsking, titleVisibility: .visible) {
+                    Button("Effacer", role: .destructive) {
+                        Task {
+                            _ = try? await TranslationEngine.shared.setting("memoire")
+                            await load()
+                        }
+                    }
+                }
+        } header: {
+            Text("Textes gardés")
+        } footer: {
+            Text("Une phrase déjà traduite est reprise sans nouvelle demande. Les pages traduites ne changent pas.")
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        count = (try? await TranslationEngine.shared.setting("cles"))?["memoire"] as? Int
+        if ReaderTranslationController.active == nil, !ChapterTranslator.shared.isRunning { TranslationEngine.shared.releaseWhenIdle() }
     }
 }
 

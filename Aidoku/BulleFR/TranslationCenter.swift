@@ -415,7 +415,8 @@ final class TranslationCenter {
         guard let hash = hashes[id], let image = change.image else { return }
         let url = try await store.save(image, bubbles: change.bubbles, hash, signature: TranslationStore.correction)
         if let model = served[id] { ChapterVersions.shared.didCorrect(hash, from: model) }
-        share(image, change.bubbles, hash, series: series, signature: TranslationStore.correction)
+        let chapter = ChapterVersions.shared.kept.first { $0.series == series && $0.file.hasPrefix(hash + "-") }?.chapter ?? ""
+        share(image, change.bubbles, hash, series: series, chapter: chapter, signature: TranslationStore.correction)
         revisions[id, default: 0] += 1
         set(.translated(url), for: id)
         if let job = webtoonJobs[id] { await propagate(job, change.bubbles) }
@@ -432,7 +433,7 @@ final class TranslationCenter {
         ), bubbles: bubbles)
         try await store.replace(url, with: result.image, bubbles: result.bubbles)
         let parts = url.deletingPathExtension().lastPathComponent.split(separator: "-", maxSplits: 1).map(String.init)
-        if parts.count == 2, parts[1] != "partiel" { share(result.image, result.bubbles, parts[0], series: job.series, signature: parts[1]) }
+        if parts.count == 2, parts[1] != "partiel" { share(result.image, result.bubbles, parts[0], series: job.series, chapter: job.chapter, signature: parts[1]) }
         revisions[job.id, default: 0] += 1
         if case .translated(url) = states[job.id] { set(.translated(url), for: job.id) }
     }

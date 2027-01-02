@@ -173,3 +173,12 @@ func TestUnNomPiegeEstRefuse(t *testing.T) {
 		}
 	}
 }
+
+func TestUnePageSansChapitreGardeCeluiQuonConnait(t *testing.T) {
+	r := reserveEssai(t)
+	r.noter("aa", "Solo", "8")
+	r.noter("aa", "Solo", "")
+	if r.infos["aa"].C != "8" {
+		t.Errorf("%+v", r.infos["aa"])
+	}
+}

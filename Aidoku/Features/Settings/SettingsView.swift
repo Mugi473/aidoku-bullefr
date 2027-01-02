@@ -42,7 +42,7 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
-    var body: some View {
+    @ViewBuilder var body: some View {
         if let page {
             pageBody(page)
         } else {

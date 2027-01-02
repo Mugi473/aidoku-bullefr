@@ -120,7 +120,7 @@ func (r *reserve) noter(hash, serie, chap string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i := infoPage{hash, serie, chap}
-	if r.infos[hash] == i {
+	if v := r.infos[hash]; v == i || chap == "" && v.S == serie {
 		return
 	}
 	r.infos[hash] = i

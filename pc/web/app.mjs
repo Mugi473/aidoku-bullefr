@@ -491,7 +491,7 @@ async function translateLive(p, auto) {
     const t = await translate(p, p.raw.map(x => x.en)); p.raw.forEach((x, i) => x.fr = t.fr[i]); p.bubbles = p.raw; delete p.raw; dropUnits(p);
     return `${p.bubbles.length} bulle(s), traduit avec ${t.engine ? LABEL[t.engine] : 'le moteur hors ligne'}.` + (conf.model && t.engine !== conf.model ? ' ' + (claudeOff?.msg || relay?.msg || p.warn || '') : '');
   } finally { busy = strict = false; budget = Infinity; lock(); } }
-let ipad = null; const VERSION = '1.5.3';
+let ipad = null; const VERSION = '1.6.0';
 function habille() { ipad = setupIpad({ $, el, view, conf, saveConf, toast, VERSION, noms: () => [['', 'Hors ligne, gratuit', true], ...Object.keys(LABEL).filter(m => models[m] && (m === conf.model || !cache(m))).map(m => [m, LABEL[m], !!keys[models[m].provider]])], choisir(m) { const s = $('#eng'); s.value = m; s.onchange({ target: s }); }, keyDlg, localDlg, linkDlg, phoneDlg, envois: () => envoisVus, envoisDlg: () => $('#rx').onclick(), serieDlg: () => browse.reglages() });
   $('#rv').append(icone('retour')); $('#rv').onclick = () => view('reglages'); ipad.vue($('#work').hidden ? 'live' : 'work'); }
 const RELAIS = location.pathname.endsWith('relais.html'), ENGINE = new URLSearchParams(location.search).get('engine'), HOME = `${location.origin}/?t=${TOKEN}#enligne`; let leaving = false;

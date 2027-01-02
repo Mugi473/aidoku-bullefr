@@ -62,7 +62,7 @@ Couleur du thème : `ThemeColor.swift` (iOS, remplace `Color.accentColor` dans t
 
 ## Fabriquer
 
-- PC : `cd pc && bash build.sh` (Go ; sous Windows, Git Bash), puis `cd installer && makensis -DVERSION=x.y.z -DOUT=<fichier> yomibulle.nsi`. `bash dist.sh` d'abord si Go se plaint de `dist`.
+- Installateur PC : `cd app && bash fabriquer.sh`, puis `cd ../pc/installer && makensis -DVERSION=x.y.z -DOUT=<fichier> yomibulle.nsi`. `-DCLE=YomibulleEssai` : installateur d'essai, qui ne touche ni le registre ni les raccourcis du vrai. `bash dist.sh` dans `pc` d'abord si Go se plaint de `dist`.
 - Icône et version du .exe : `app.rc` → `rsrc_windows_amd64.syso` (windres).
 - Application Windows : `cd app && flutter test && bash fabriquer.sh` (l'app et son moteur, dans `moteur/`). Pas de module Flutter avec du code natif : il faudrait le mode développeur de Windows. Ce code va dans `windows/runner`.
 - iPad et iPhone : flux GitHub « IPA iPad et iPhone » (`.github/workflows/ipa.yml`), il faut un Mac. Environ 65 min en complet. Résultat dans la branche `livraison`. L'IPA n'est pas signé.

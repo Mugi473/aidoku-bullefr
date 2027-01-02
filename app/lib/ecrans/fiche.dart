@@ -38,18 +38,24 @@ class _Fiche extends State<Fiche> {
     super.dispose();
   }
 
-  Widget petit(IconData i, String nom, bool plein, VoidCallback a) => Padding(
+  Widget petit(IconData i, String nom, bool plein, VoidCallback a, {void Function(BuildContext)? long}) => Padding(
         padding: const EdgeInsets.only(right: 6),
         child: Semantics(
           label: nom,
           button: true,
-          child: CupertinoButton(
-            padding: EdgeInsets.zero,
-            minimumSize: const Size(40, 32),
-            borderRadius: BorderRadius.circular(6),
-            color: plein ? context.accent : context.rempli,
-            onPressed: a,
-            child: Icon(i, size: 17, color: plein ? CupertinoColors.white : context.accent),
+          child: Builder(
+            builder: (c) => GestureDetector(
+              onSecondaryTap: long == null ? null : () => long(c),
+              child: CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(40, 32),
+                borderRadius: BorderRadius.circular(6),
+                color: plein ? context.accent : context.rempli,
+                onPressed: a,
+                onLongPress: long == null ? null : () => long(c),
+                child: Icon(i, size: 17, color: plein ? CupertinoColors.white : context.accent),
+              ),
+            ),
           ),
         ),
       );
@@ -89,7 +95,7 @@ class _Fiche extends State<Fiche> {
                       Row(children: [
                         petit(s.gardee ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark, 'Bibliothèque', s.gardee, () => s.gardee ? retirer(context, s) : d.garder(s, true)),
                         if (s.locale && Chez.moteur(context) != null && d.reglage('traduction.bouton', true))
-                          petit(traduite(d, s) ? CupertinoIcons.captions_bubble_fill : CupertinoIcons.captions_bubble, traduite(d, s) ? 'Ne plus traduire cette série' : 'Traduire cette série', traduite(d, s), () => traduire(context, s)),
+                          petit(traduite(d, s) ? CupertinoIcons.captions_bubble_fill : CupertinoIcons.captions_bubble, traduite(d, s) ? 'Ne plus traduire cette série' : 'Traduire cette série', traduite(d, s), () => traduire(context, s), long: (c) => menuTraducteur(c, Chez.moteur(context)!, serie: s.titre)),
                         if (Chez.moteur(context) != null && d.reglage('liaison.bouton', true)) BoutonLiaison(widget.liaison ?? () {}),
                       ]),
                     ]),

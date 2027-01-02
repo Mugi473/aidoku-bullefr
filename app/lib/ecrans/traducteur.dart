@@ -7,7 +7,11 @@ import '../coeur/depot.dart';
 import '../coeur/traduction.dart';
 import 'allure.dart';
 import 'commun.dart';
+import 'cles.dart';
+import 'convertir.dart';
 import 'gardees.dart';
+import 'panneau.dart';
+import 'serie_reglages.dart';
 
 String _cle(Serie s) => 'traduire.${s.source}.${s.id}';
 
@@ -39,12 +43,13 @@ class EnAvance {
 
 List<Choix> _choixTraducteur(Traduction m) => [for (final t in m.traducteurs) if (t.pret) choix(t.nom, () => m.choisir(t.id), icone: t.id == m.choisi?.id ? CupertinoIcons.checkmark : null)];
 
-Future<void> menuTraducteur(BuildContext c, Traduction m, {VoidCallback? refaire, VoidCallback? reglages}) async {
+Future<void> menuTraducteur(BuildContext c, Traduction m, {VoidCallback? refaire, VoidCallback? reglages, String? serie}) async {
   if (m.traducteurs.isEmpty) await m.charger();
   if (!c.mounted) return;
   await menu(c, titre: 'Traducteur', [
     ..._choixTraducteur(m),
     if (refaire != null) choix('Refaire cette page', refaire, icone: CupertinoIcons.arrow_counterclockwise),
+    if (serie != null) choix('Lexique, personnages et police', () => reglagesSerie(c, serie), icone: CupertinoIcons.person_2),
     if (reglages != null) choix('Réglages de traduction', reglages, icone: CupertinoIcons.gear),
   ]);
 }
@@ -156,6 +161,14 @@ class _ReglagesTraduction extends State<ReglagesTraduction> {
                 }, icone: v == cpu ? CupertinoIcons.checkmark : null),
             ]),
       ], m.erreur ?? 'La traduction s’allume pour chaque série, sur sa fiche ou dans le lecteur. Sans le mode rapide, Gemma relit son texte : c’est plus soigné, mais deux fois plus long. Le chapitre suivant n’est jamais préparé avec un service payant.'),
+      groupe(context, 'Traducteurs', [
+        lien(context, 'Clés, style et dépense', () => panneau(context, 'Clés, style et dépense', const ClesStyle()), icone: CupertinoIcons.lock),
+        lien(context, 'IA sur ce PC', () => panneau(context, 'IA sur ce PC', const IaDuPc()), icone: CupertinoIcons.desktopcomputer),
+        lien(context, 'Mes polices', () => panneau(context, 'Mes polices', const MesPolices()), icone: CupertinoIcons.textformat),
+      ], 'Lexique, personnages et police d’une série : clic droit sur son bouton de traduction, sur sa fiche ou dans le lecteur.'),
+      groupe(context, 'Fichiers', [
+        lien(context, 'Convertir PDF, CBR, EPUB… en CBZ', () => panneau(context, 'Convertir en CBZ', const Convertir()), icone: CupertinoIcons.arrow_2_circlepath),
+      ], 'Plusieurs fichiers à la fois. Les tomes et chapitres sont rangés par série dans ta bibliothèque.'),
       groupe(context, 'Pages traduites gardées', [
         rang('Place prise', Text(p == null ? '…' : p.pages == 0 ? 'Aucune page' : '${taille(p.octets)}, ${p.pages} ${p.pages > 1 ? 'pages' : 'page'}', style: TextStyle(color: context.gris))),
         liste('Place maximum', _places[limite] ?? '$limite Go', () => [

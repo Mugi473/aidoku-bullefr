@@ -11,11 +11,16 @@ import 'package:flutter/scheduler.dart';
 
 import 'coeur/depot.dart';
 import 'ecrans/bibliotheque.dart';
+import 'ecrans/cles.dart';
 import 'ecrans/commun.dart';
+import 'ecrans/convertir.dart';
 import 'ecrans/lecteur.dart';
 import 'ecrans/lecteur_bande.dart';
 import 'ecrans/lecteur_pages.dart';
+import 'ecrans/liaison.dart';
+import 'ecrans/panneau.dart';
 import 'ecrans/reglages.dart';
+import 'ecrans/serie_reglages.dart';
 import 'ecrans/traducteur.dart';
 import 'main.dart';
 
@@ -61,6 +66,11 @@ class Essai {
     if (traduite != null) {
       j[traduite] = await traduction(traduite).catchError((Object e, StackTrace s) => <String, Object>{'panne': '$e $s'});
       File('$dossier/mesure-traduction.json').writeAsStringSync(jsonEncode(j));
+      exit(0);
+    }
+    if (Platform.environment['YOMIBULLE_ESSAI_FENETRES'] case final dossierAConvertir?) {
+      await fenetres(dossierAConvertir, j).catchError((Object e, StackTrace s) => j['panne'] = '$e $s');
+      File('$dossier/mesure-fenetres.json').writeAsStringSync(jsonEncode(j));
       exit(0);
     }
     await photo('1-bibliotheque');
@@ -114,6 +124,71 @@ class Essai {
     j['memoire Mo'] = ProcessInfo.currentRss >> 20;
     File('$dossier/mesure.json').writeAsStringSync(jsonEncode(j));
     exit(0);
+  }
+
+  /// Les fenêtres de réglages avec le vrai moteur. Rien n'est modifié, sauf une conversion du dossier donné.
+  Future<void> fenetres(String source, Map<String, Object> j) async {
+    final m = Chez.moteur(a.context)!, serie = a.depot.series.firstWhere((s) => s.locale).titre;
+    Future<void> montrer(String nom, Widget w, [Future<void> Function()? avec]) async {
+      panneau(a.context, nom, w).ignore();
+      for (var i = 0; i < 100; i++) {
+        await attendre(200);
+        if (!charge()) break;
+      }
+      await avec?.call();
+      await photo(nom);
+      Navigator.of(a.context, rootNavigator: true).pop();
+      await attendre(400);
+    }
+
+    await montrer('a-cles', const ClesStyle());
+    final services = [for (final s in (await m.reglage('cles'))['services'] as List) Service.lire(s as Map)];
+    await montrer('b-service', CleService(services.first));
+    await montrer('c-ia', const IaDuPc());
+    await montrer('d-lexique', Lexique(serie));
+    await montrer('e-personnages', Personnages(serie));
+    await montrer('f-police', PoliceSerie(serie));
+    await montrer('g-polices', const MesPolices());
+    await m.fonction('convertir', {'q': 'vider'});
+    await m.fonction('convertir', {'q': 'ajouter', 'fichiers': await m.demander('POST', 'convertir/fichiers', fichiersDuDossier(source))});
+    Map<Object?, Object?> e = const {};
+    Future<void> finir(String quoi) async {
+      for (var i = 0; i < 150; i++) {
+        e = await m.fonction('convertir', {'q': 'etat'}) as Map;
+        if (e[quoi] != true) return;
+        await attendre(200);
+      }
+    }
+
+    await finir('lecture');
+    await montrer('h-convertir', const Convertir());
+    final bon = (e['fichiers'] as List).firstWhere((f) => f['mauvais'] == false);
+    await montrer('i-apercu', Apercu(bon['id'] as int, bon['web'] as bool));
+    await m.demander('PUT', 'cbz/dossier', a.depot.dossierCbz);
+    await m.fonction('convertir', {'q': 'lancer', 'remplacer': true});
+    await attendre(500);
+    await finir('travail');
+    j['converti'] = [for (final f in e['fichiers'] as List) '${f['nom']} : ${f['etat']}'];
+    await a.depot.relire();
+    j['series apres'] = [for (final s in a.depot.series) if (s.locale) s.titre];
+    await montrer('j-converti', const Convertir());
+    showCupertinoDialog<void>(context: a.context, builder: (_) => EnvoiCbz(m, a.depot.dossierCbz)).ignore();
+    await attendre(1500);
+    await photo('k-envoi');
+    Navigator.of(a.context, rootNavigator: true).pop();
+    await attendre(500);
+  }
+
+  /// Un écran attend encore le moteur.
+  bool charge() {
+    var r = false;
+    void chercher(Element e) {
+      if (e.widget is CupertinoActivityIndicator) r = true;
+      e.visitChildren(chercher);
+    }
+
+    WidgetsBinding.instance.rootElement!.visitChildren(chercher);
+    return r;
   }
 
   T? etat<T extends State>() {

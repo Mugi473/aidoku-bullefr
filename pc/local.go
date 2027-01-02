@@ -44,7 +44,7 @@ func localErr(code int, b []byte) *apiErr {
 	m := strings.ToLower(x.Error)
 	switch {
 	case code == 404:
-		return &apiErr{Kind: "local", Msg: "Ce modèle n'est pas encore installé sur ce PC. Ouvre « Clés et coûts », puis « IA sur ce PC »."}
+		return &apiErr{Kind: "local", Msg: "Ce modèle n'est pas encore installé sur ce PC. Ouvre Paramètres, Traduction en français, puis « IA sur ce PC »."}
 	case strings.Contains(m, "memory"):
 		return &apiErr{Kind: "local", Msg: "Pas assez de mémoire pour ce modèle. Ferme les jeux et applis lourdes, ou choisis Gemma 4 12B."}
 	}

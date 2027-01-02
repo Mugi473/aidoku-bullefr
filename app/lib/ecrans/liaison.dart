@@ -156,6 +156,9 @@ class _ReglagesLiaison extends State<ReglagesLiaison> with _Suivi {
         for (final c in l?.recus ?? const <ChapitreRecu>[])
           ligne('${c.serie}, ${c.chap}', c.fini ? 'Fini' : c.etape.isNotEmpty ? c.etape : '${c.faites} sur ${c.total}', _retirer(c.fini ? 'Retirer ${c.serie}, ${c.chap}' : 'Arrêter ${c.serie}, ${c.chap}', () => _rendre(c))),
       ], 'Ce PC les traduit seul, même si l’app est fermée sur l’appareil. Ta lecture ici passe toujours devant. Si tu fermes Yomibulle, le chapitre en cours se termine d’abord.'),
+      groupe(context, 'Envoyer des CBZ', [
+        Survol(action: () => showCupertinoDialog<void>(context: context, builder: (_) => EnvoiCbz(m, d.dossierCbz)), child: rang('Envoyer mes CBZ', Icon(CupertinoIcons.share, size: 19, color: context.accent))),
+      ], 'Pour télécharger tes chapitres sur l’iPad ou l’iPhone avec Safari, même sans liaison.'),
       groupe(context, 'Fiche d’une série', [
         rang('État de la liaison', CupertinoSwitch(value: d.reglage('liaison.bouton', true), activeTrackColor: context.accent, onChanged: (v) => d.regler('liaison.bouton', v))),
       ]),
@@ -228,6 +231,58 @@ class _CodeLiaison extends State<CodeLiaison> {
               onPressed: () => Clipboard.setData(ClipboardData(text: code!.code)),
               child: const Text('Copier le code'),
             ),
+          CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: const Text('Fermer')),
+        ],
+      );
+}
+
+/// Une adresse secrète, ouverte sur le Wi-Fi seulement tant que cette fenêtre est là.
+class EnvoiCbz extends StatefulWidget {
+  const EnvoiCbz(this.moteur, this.dossier, {super.key});
+  final Traduction moteur;
+  final String dossier;
+  @override
+  State<EnvoiCbz> createState() => _EnvoiCbz();
+}
+
+class _EnvoiCbz extends State<EnvoiCbz> {
+  String? adresse, souci;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_ouvrir());
+  }
+
+  @override
+  void dispose() {
+    unawaited(widget.moteur.demander('DELETE', 'phone').catchError((Object _) => null));
+    super.dispose();
+  }
+
+  Future<void> _ouvrir() async {
+    try {
+      await widget.moteur.demander('PUT', 'cbz/dossier', widget.dossier);
+      adresse = ((await widget.moteur.demander('POST', 'phone')) as List).first as String;
+    } catch (e) {
+      souci = raison(e);
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) => CupertinoAlertDialog(
+        title: const Text('Envoyer mes CBZ'),
+        content: souci != null
+            ? Text(souci!)
+            : Column(children: [
+                const SizedBox(height: 12),
+                SizedBox(width: 216, height: 216, child: adresse == null ? const CupertinoActivityIndicator() : CustomPaint(key: const ValueKey('qr'), painter: DessinCode(adresse!))),
+                const SizedBox(height: 12),
+                const Text('Mets l’appareil sur le même Wi-Fi et lis ce code avec son appareil photo. Garde cette fenêtre ouverte pendant le téléchargement : la fermer arrête l’envoi. Si Windows demande une autorisation, accepte pour les réseaux privés.'),
+              ]),
+        actions: [
+          if (adresse != null) CupertinoDialogAction(onPressed: () => Clipboard.setData(ClipboardData(text: adresse!)), child: const Text('Copier l’adresse')),
           CupertinoDialogAction(isDefaultAction: true, onPressed: () => Navigator.pop(context), child: const Text('Fermer')),
         ],
       );

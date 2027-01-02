@@ -17,7 +17,7 @@ import 'ecrans/commun.dart';
 import 'ecrans/couleur.dart';
 import 'ecrans/fiche.dart';
 import 'ecrans/historique.dart';
-import 'ecrans/lecteur.dart';
+import 'ecrans/panneau.dart';
 import 'ecrans/raccourcis.dart';
 import 'ecrans/reglages.dart';
 import 'essai.dart';
@@ -156,10 +156,8 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
     if (mounted) setState(() => synchronise = false);
   }
 
-  Future<List<String>> _choisir(bool dossier) async => await fenetre.invokeListMethod<String>('choisir', dossier) ?? const [];
-
   Future<void> ajouter() async {
-    final l = await _choisir(false);
+    final l = await choisirFichiers('cbz');
     if (l.isEmpty || !mounted) return;
     setState(() => occupe = true);
     final r = await depot.ajouter(l);
@@ -172,7 +170,7 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
   }
 
   Future<void> choisirDossier() async {
-    final l = await _choisir(true);
+    final l = await choisirFichiers('dossier');
     if (l.isNotEmpty) await depot.regler('cbz', l.first);
   }
 

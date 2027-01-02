@@ -450,7 +450,7 @@ class LecteurState extends State<Lecteur> {
                     Rond(CupertinoIcons.forward_end, 'Chapitre suivant', (_) => autre(1, bouton: true)),
                     if (moteur != null)
                       Rond(traduit ? CupertinoIcons.captions_bubble_fill : CupertinoIcons.captions_bubble, traduit ? 'Voir l’original' : 'Traduire en français', (_) => basculer(),
-                          long: (c) => menuTraducteur(c, moteur!, refaire: traduit && o != null ? () => moteur!.refaire(seance.ouvert!.chapitre.id, seance.page + 1) : null, reglages: reglages), couleur: traduit ? context.accent : null),
+                          long: (c) => menuTraducteur(c, moteur!, serie: widget.serie.titre, refaire: traduit && o != null ? () => moteur!.refaire(seance.ouvert!.chapitre.id, seance.page + 1) : null, reglages: reglages), couleur: traduit ? context.accent : null),
                     Rond(CupertinoIcons.play_circle, 'Défilement automatique', (_) => defiler()),
                     Rond(CupertinoIcons.gear, 'Réglages de lecture', (_) => reglages()),
                   ]),

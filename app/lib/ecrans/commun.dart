@@ -8,6 +8,7 @@ import '../coeur/depot.dart';
 import '../coeur/synchro.dart';
 import '../coeur/traduction.dart';
 import 'allure.dart';
+import 'serie_reglages.dart';
 
 class Chez extends InheritedNotifier<Depot> {
   const Chez({super.key, required Depot depot, required this.couvertures, this.traduction, required super.child}) : super(notifier: depot);
@@ -79,6 +80,7 @@ void menuSerie(BuildContext c, Serie s, [Offset? ou]) {
     if (s.gardee) choix('Modifier les catégories', () => categories(c, s), icone: CupertinoIcons.folder),
     if (s.locale && s.nonLus > 0) choix('Tout marquer comme lu', () => d.marquerLu(s, [for (final x in s.chapitres) if (!x.fini) x], true), icone: CupertinoIcons.checkmark_circle),
     if (s.locale && s.chapitres.any((x) => x.lecture != null)) choix('Tout marquer comme non lu', () => d.marquerLu(s, [for (final x in s.chapitres) if (x.lecture != null) x], false), icone: CupertinoIcons.circle),
+    if (s.locale && Chez.moteur(c) != null) choix('Lexique, personnages et police', () => reglagesSerie(c, s.titre), icone: CupertinoIcons.person_2),
     if (s.gardee)
       choix('Retirer de la bibliothèque', () => retirer(c, s), icone: CupertinoIcons.trash, rouge: true)
     else

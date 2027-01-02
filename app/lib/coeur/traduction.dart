@@ -6,6 +6,17 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+/// Le moteur a compris la demande, mais dit non. Son message est à montrer tel quel.
+class Refus implements Exception {
+  const Refus(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Ce qu'il faut dire d'une demande ratée.
+String raison(Object e) => e is Refus ? e.message : 'Le moteur de traduction n’a pas répondu.';
+
 /// Un moteur lancé. `mort` se termine s'il s'arrête.
 class Lien {
   const Lien(this.adresse, this.jeton, this.fermer, this.mort);
@@ -130,12 +141,50 @@ class Traduction extends ChangeNotifier {
           r.add(b);
         }
         final x = await r.close(), t = await utf8.decodeStream(x);
-        if (x.statusCode != 200) throw FormatException('refusé : ${x.statusCode}');
+        if (x.statusCode != 200) throw _refus(x.statusCode, t);
         return jsonDecode(t);
       } on IOException catch (_) {
         // une connexion gardée peut avoir été coupée entre deux demandes
         if (essai > 0 || _ferme) rethrow;
       }
+    }
+  }
+
+  static Exception _refus(int code, String t) {
+    try {
+      return Refus((jsonDecode(t) as Map)['msg'] as String);
+    } catch (_) {
+      return FormatException('refusé : $code');
+    }
+  }
+
+  /// Une demande des écrans de réglages. Lève un [Refus] si le moteur dit non.
+  Future<Object?> demander(String methode, String chemin, [Object? corps]) => _demande(methode, chemin, corps);
+
+  /// Une fonction de la page cachée.
+  Future<Object?> fonction(String f, [Object? o]) async {
+    final r = await _appel(f, o);
+    if (r case {'err': final String e}) throw Refus(e);
+    return r;
+  }
+
+  Future<Map<Object?, Object?>> reglage(String q, [Map<String, Object?> o = const {}]) async => await fonction('reglage', {'q': q, ...o}) as Map;
+
+  /// Un réglage qui compte pour les pages a changé : celles du chapitre ouvert sont revues.
+  Future<void> revoir() async {
+    try {
+      await demander('POST', 'lecture/regler');
+    } catch (_) {}
+  }
+
+  /// Une réponse longue, ligne par ligne. Ne plus l'écouter arrête le travail.
+  Stream<Map<Object?, Object?>> flux(String methode, String chemin) async* {
+    final l = await _moteur(), r = await _http.openUrl(methode, Uri.parse('${l.adresse}/api/$chemin'));
+    r.headers.set('X-Token', l.jeton);
+    final x = await r.close();
+    if (x.statusCode != 200) throw _refus(x.statusCode, await utf8.decodeStream(x));
+    await for (final t in x.transform(utf8.decoder).transform(const LineSplitter())) {
+      if (t.trim().isNotEmpty) yield jsonDecode(t) as Map;
     }
   }
 

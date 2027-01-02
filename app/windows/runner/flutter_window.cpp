@@ -5,18 +5,22 @@
 #include <shobjidl.h>
 
 #include <optional>
+#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "utils.h"
 
 namespace {
 
-// Fenêtre de Windows pour choisir des CBZ, ou un dossier. Liste vide : annulé.
-flutter::EncodableList Choisir(HWND parent, bool dossier) {
+// Fenêtre de Windows pour choisir des CBZ, un dossier, des fichiers à convertir ou des polices. Liste vide : annulé.
+flutter::EncodableList Choisir(HWND parent, const std::string& quoi) {
+  const bool dossier = quoi == "dossier";
   flutter::EncodableList choix;
   IFileOpenDialog* d = nullptr;
   if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return choix;
-  const COMDLG_FILTERSPEC filtre[] = {{L"Chapitres (CBZ, ZIP)", L"*.cbz;*.zip"}};
+  COMDLG_FILTERSPEC filtre[] = {{L"Chapitres (CBZ, ZIP)", L"*.cbz;*.zip"}};
+  if (quoi == "convertir") filtre[0] = {L"PDF, archives et images", L"*.pdf;*.cbz;*.zip;*.cbr;*.rar;*.cb7;*.7z;*.cbt;*.tar;*.epub;*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.avif"};
+  if (quoi == "police") filtre[0] = {L"Polices", L"*.ttf;*.otf;*.woff;*.woff2"};
   if (!dossier) d->SetFileTypes(1, filtre);
   d->SetOptions(FOS_FORCEFILESYSTEM | (dossier ? FOS_PICKFOLDERS : FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST));
   IShellItemArray* l = nullptr;
@@ -69,8 +73,9 @@ bool FlutterWindow::OnCreate() {
   canal_->SetMethodCallHandler([this](const auto& appel, auto reponse) {
     const auto* b = std::get_if<bool>(appel.arguments());
     const bool oui = b && *b;
+    const auto* quoi = std::get_if<std::string>(appel.arguments());
     if (appel.method_name() == "choisir") {
-      reponse->Success(flutter::EncodableValue(Choisir(GetHandle(), oui)));
+      reponse->Success(flutter::EncodableValue(Choisir(GetHandle(), quoi ? *quoi : std::string())));
     } else if (appel.method_name() == "plein") {
       Plein(oui);
       reponse->Success();

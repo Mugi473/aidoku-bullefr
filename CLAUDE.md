@@ -33,6 +33,8 @@ Dépôt **public**, GPL 3 : jamais de clé, de mot de passe ni de donnée person
 | `pc/reserve.go` | Réserve de pages traduites : celles du PC (`pages`) et celles des appareils (`relais/pages`), proposées ensemble. Carnet `pages.jsonl` : série et chapitre de chaque page |
 | `pc/liaison.go`, `app/lib/ecrans/liaison.dart`, `app/lib/ecrans/gardees.dart` | Liaison dans l'application Windows : port, chapitres reçus, QR code, pages gardées par série |
 | `Aidoku/BulleFR/PageExchange.swift` | iPad et iPhone : échange de toutes les pages avec le PC dès qu'il répond, et ménage de l'iPhone |
+| `pc/atelier.go`, `pc/web/atelier.mjs` | Ce que l'application demande hors lecture : modèles, polices, conversion en CBZ, envoi de CBZ |
+| `app/lib/ecrans/panneau.dart` | Fenêtre de réglages et ses lignes. `cles.dart` : clés, style, dépense, IA sur ce PC. `serie_reglages.dart` : lexique, personnages, polices. `convertir.dart` : PDF, CBR, EPUB… en CBZ |
 | `app/lib/coeur/raccourcis.dart` | Raccourcis clavier, modifiables dans les Paramètres |
 | `Aidoku/BulleFR/SettingsSplit.swift`, `app/lib/ecrans/reglages.dart` | Paramètres en deux colonnes sur iPad et PC, menu à gauche ; une seule colonne sur iPhone et en petite fenêtre |
 | `moteur/preparer.sh` | Tire `moteur/bullefr` (ignoré par git) de `pc/` pour iOS |
@@ -76,6 +78,7 @@ Couleur du thème : `ThemeColor.swift` (iOS, remplace `Color.accentColor` dans t
 
 - Application Windows toute seule : `YOMIBULLE_ESSAI=<dossier>` photographie les écrans et mesure la fluidité. Toujours avec `BULLEFR_DATA` et `YOMIBULLE_DRIVE` vers des copies, sinon l'essai écrit dans la vraie synchro. `YOMIBULLE_ESSAI_LECTEUR="Série A|Série B"` lit ces séries à la place.
 
+- Fenêtres de réglages et conversion : `YOMIBULLE_ESSAI_FENETRES=<dossier à convertir>`, toujours sur des copies.
 - Traduction pendant la lecture, avec le vrai Gemma : ajouter `YOMIBULLE_ESSAI_TRADUIRE="Série"`. La version Windows du moteur ignore `BULLEFR_TEST_API`.
 
 ## Pièges connus

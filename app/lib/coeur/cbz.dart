@@ -1,6 +1,7 @@
 // Lire un CBZ sans tout charger, et deviner la série et le numéro d'après le nom du fichier.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 final _image = RegExp(r'\.(jpe?g|png|webp|gif|bmp)$', caseSensitive: false);
@@ -60,6 +61,76 @@ Uint8List lirePage(String chemin, PageCbz p) {
     f.closeSync();
   }
 }
+
+/// Début d'une page, assez pour connaître sa taille.
+Uint8List _debutPage(RandomAccessFile f, PageCbz p, int n) {
+  f.setPositionSync(p.debut);
+  final t = ByteData.sublistView(f.readSync(30));
+  f.setPositionSync(p.debut + 30 + t.getUint16(26, Endian.little) + t.getUint16(28, Endian.little));
+  final d = f.readSync(n < p.taille ? n : p.taille);
+  if (!p.compresse) return d;
+  final z = RawZLibFilter.inflateFilter(raw: true)..process(d, 0, d.length), r = BytesBuilder();
+  for (List<int>? x; r.length < n && (x = z.processed(flush: false)) != null;) {
+    r.add(x!);
+  }
+  return r.takeBytes();
+}
+
+/// Largeur et hauteur d'une image, lues dans son en-tête. Rien si elles n'y sont pas.
+(int, int)? tailleImage(Uint8List d) {
+  final b = ByteData.sublistView(d);
+  try {
+    if (b.getUint32(0) == 0x89504E47) return (b.getUint32(16), b.getUint32(20));
+    if (b.getUint32(0) == 0x47494638) return (b.getUint16(6, Endian.little), b.getUint16(8, Endian.little));
+    if (b.getUint16(0) == 0x424D) return (b.getInt32(18, Endian.little), b.getInt32(22, Endian.little).abs());
+    if (b.getUint32(0) == 0x52494646) {
+      int n24(int i) => d[i] | d[i + 1] << 8 | d[i + 2] << 16;
+      switch (b.getUint32(12)) {
+        case 0x56503858:
+          return (n24(24) + 1, n24(27) + 1);
+        case 0x5650384C:
+          final n = b.getUint32(21, Endian.little);
+          return ((n & 0x3FFF) + 1, (n >> 14 & 0x3FFF) + 1);
+        case 0x56503820:
+          return (b.getUint16(26, Endian.little) & 0x3FFF, b.getUint16(28, Endian.little) & 0x3FFF);
+      }
+    }
+    if (b.getUint16(0) == 0xFFD8) {
+      for (var i = 2;;) {
+        final m = d[i + 1];
+        if (d[i] != 0xFF) return null;
+        if (m == 0xFF) {
+          i++;
+        } else if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+          return (b.getUint16(i + 7), b.getUint16(i + 5));
+        } else {
+          i += 2 + b.getUint16(i + 2);
+        }
+      }
+    }
+  } on RangeError catch (_) {}
+  return null;
+}
+
+/// Pages d'un CBZ et leurs tailles, lues à part pour ne jamais retenir l'écran.
+Future<List<(PageCbz, int, int)>> ouvrirCbz(String chemin) => Isolate.run(() {
+      final l = lireCbz(chemin), f = File(chemin).openSync();
+      try {
+        return [
+          for (final p in l)
+            () {
+              (int, int)? t;
+              try {
+                t = tailleImage(_debutPage(f, p, 16 << 10)) ?? tailleImage(lirePage(chemin, p));
+              } catch (_) {}
+              // une page illisible garde une place, pour que les autres soient bien numérotées
+              return t == null || t.$1 < 1 || t.$2 < 1 ? (p, 2, 3) : (p, t.$1, t.$2);
+            }(),
+        ];
+      } finally {
+        f.closeSync();
+      }
+    });
 
 final _chiffres = RegExp(r'\d+');
 String _naturel(String s) => s.toLowerCase().replaceAllMapped(_chiffres, (m) => m[0]!.replaceFirst(RegExp(r'^0+(?=\d)'), '').padLeft(12, '0'));

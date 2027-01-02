@@ -24,6 +24,10 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  void Plein(bool oui);
+  bool plein_ = false;
+  WINDOWPLACEMENT avant_ = {};
+
   // The project to run.
   flutter::DartProject project_;
 

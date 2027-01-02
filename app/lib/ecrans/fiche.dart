@@ -6,6 +6,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import '../coeur/depot.dart';
 import 'allure.dart';
 import 'commun.dart';
+import 'lecteur.dart';
 
 class Fiche extends StatefulWidget {
   const Fiche(this.source, this.id, {super.key});
@@ -21,8 +22,6 @@ class _Fiche extends State<Fiche> {
     defile.dispose();
     super.dispose();
   }
-
-  void lire() => dire(context, 'Pas encore', 'Le lecteur arrive à la prochaine étape.');
 
   Widget petit(IconData i, String nom, bool plein, VoidCallback a) => Padding(
         padding: const EdgeInsets.only(right: 6),
@@ -84,7 +83,7 @@ class _Fiche extends State<Fiche> {
                     color: context.accent,
                     disabledColor: context.rempli,
                     borderRadius: BorderRadius.circular(25),
-                    onPressed: p == null ? null : lire,
+                    onPressed: p == null ? null : () => lire(context, s, p),
                     child: Text(
                       p == null ? (s.chapitres.isEmpty ? 'Aucun chapitre disponible' : 'Tous les chapitres lus') : '${s.chapitres.any((c) => c.lecture != null) ? 'Continuer la lecture' : 'Commencer à lire'} ${court(p.titre)}',
                       maxLines: 1, overflow: TextOverflow.ellipsis,
@@ -125,7 +124,7 @@ class _Fiche extends State<Fiche> {
   Widget ligne(Depot d, Serie s, List<Chapitre> l, int i) {
     final c = l[i], sous = sousTitre(c);
     return Survol(
-      action: s.locale ? lire : null,
+      action: s.locale ? () => lire(context, s, c) : null,
       menu: (x, ou) {
         final avant = s.chapitres.take(s.chapitres.indexOf(c) + 1).where((y) => !y.fini).toList();
         menu(x, ou: ou, titre: c.titre, [

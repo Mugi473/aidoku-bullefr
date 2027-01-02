@@ -10,6 +10,9 @@ import 'package:flutter/scheduler.dart';
 
 import 'ecrans/bibliotheque.dart';
 import 'ecrans/commun.dart';
+import 'ecrans/lecteur.dart';
+import 'ecrans/lecteur_bande.dart';
+import 'ecrans/lecteur_pages.dart';
 import 'main.dart';
 
 class Essai {
@@ -33,6 +36,15 @@ class Essai {
   Future<void> lancer() async {
     final j = <String, Object>{'series': a.depot.series.length, 'historique': a.depot.historique.length, 'erreur': a.depot.erreur ?? ''};
     await attendre(3000);
+    final lectures = Platform.environment['YOMIBULLE_ESSAI_LECTEUR'];
+    if (lectures != null) {
+      for (final n in lectures.split('|')) {
+        j[n] = await lecture(n).catchError((Object e, StackTrace s) => <String, Object>{'panne': '$e $s'});
+      }
+      j['memoire Mo'] = ProcessInfo.currentRss >> 20;
+      File('$dossier/mesure.json').writeAsStringSync(jsonEncode(j));
+      exit(0);
+    }
     await photo('1-bibliotheque');
     final images = <FrameTiming>[];
     void noter(List<FrameTiming> l) => images.addAll(l);
@@ -79,5 +91,124 @@ class Essai {
     j['memoire Mo'] = ProcessInfo.currentRss >> 20;
     File('$dossier/mesure.json').writeAsStringSync(jsonEncode(j));
     exit(0);
+  }
+
+  T? etat<T extends State>() {
+    T? r;
+    void chercher(Element e) {
+      if (e is StatefulElement && e.state is T) r = e.state as T;
+      e.visitChildren(chercher);
+    }
+
+    WidgetsBinding.instance.rootElement!.visitChildren(chercher);
+    return r;
+  }
+
+  Map<String, Object> fluidite(List<FrameTiming> images) {
+    final t = [for (var i = 1; i < images.length; i++) (images[i].timestampInMicroseconds(ui.FramePhase.rasterFinish) - images[i - 1].timestampInMicroseconds(ui.FramePhase.rasterFinish)) / 1000]..sort();
+    final w = [for (final i in images) i.totalSpan.inMicroseconds / 1000]..sort();
+    return t.length < 10 ? {'images': t.length} : {'travail 99% ms': w[(w.length * .99).floor()], 'travail pire ms': w.last, 'images': t.length, 'median ms': t[t.length ~/ 2], '99% ms': t[(t.length * .99).floor()], 'pire ms': t.last};
+  }
+
+  /// Ouvre une série et lit son premier chapitre comme le ferait quelqu'un de pressé.
+  Future<Map<String, Object>> lecture(String nom) async {
+    final j = <String, Object>{}, s = a.depot.serie('local', nom)!, t = Stopwatch()..start(), code = nom.replaceAll(' ', '-');
+    final sortie = lire(a.context, s, s.chapitres.first);
+    Future<LecteurState> pret() async {
+      for (var i = 0; i < 2000; i++) {
+        await attendre(5);
+        final l = etat<LecteurState>();
+        if (l?.ouvert != null && l!.vue != null && l.images[(l.seance.ouvert!.rang, l.seance.page)] != null) return l;
+      }
+      throw 'la page n’arrive pas';
+    }
+
+    final l = await pret();
+    j['premiere page ms'] = t.elapsedMilliseconds;
+    j['mode'] = l.mode.name;
+    await photo('$code-1-barres');
+    l.bouge();
+    final images = <FrameTiming>[];
+    void noter(List<FrameTiming> x) => images.addAll(x);
+    SchedulerBinding.instance.addTimingsCallback(noter);
+    final b = etat<VueBandeState>();
+    if (b != null) {
+      var vides = 0, tours = 0;
+      void voir() {
+        tours++;
+        final p = b.defile.position.pixels;
+        for (var i = 0; i < b.bouts.length; i++) {
+          final x = b.bouts[i];
+          if (x.page < x.c.total && b.debuts[i + 1] > p && b.debuts[i] < p + b.ecran && l.images[(x.c.rang, x.page)] == null) {
+            vides++;
+            break;
+          }
+        }
+      }
+
+      b.defile.addListener(voir);
+      await b.defile.animateTo(b.defile.position.pixels + 24000, duration: const Duration(seconds: 8), curve: Curves.linear);
+      b.defile.removeListener(voir);
+      await attendre(700);
+      j['defilement'] = {...fluidite(images), 'avec page manquante': '$vides sur $tours'};
+      await photo('$code-2-lecture');
+      final avant = (l.seance.ouvert!.rang, l.seance.page), ou = b.defile.position.pixels;
+      l.vue!.zoomer(1.4);
+      await photo('$code-3-large');
+      j['place gardee en elargissant'] = avant == (l.seance.ouvert!.rang, l.seance.page) ? 'oui' : 'non : $avant ${(l.seance.ouvert!.rang, l.seance.page)}';
+      l.vue!.zoomer(1 / 1.4);
+      await attendre(400);
+      j['retour a la meme place px'] = (b.defile.position.pixels - ou).abs();
+      l.vue!.bord(1);
+      await attendre(1200);
+      j['chapitre fini'] = l.seance.depart(l.seance.ouvert!.rang) == 0;
+      await photo('$code-4-fin');
+    } else {
+      var vides = 0;
+      for (var i = 0; i < 20; i++) {
+        l.vue!.pas(1);
+        await attendre(230);
+        if (l.images[(l.seance.ouvert!.rang, l.seance.page)] == null) vides++;
+        await attendre(170);
+      }
+      j['20 pages tournees'] = {...fluidite(images), 'pas pretes': vides, 'page': l.seance.page + 1};
+      await photo('$code-2-lecture');
+      l.vue!.zoomer(2.2);
+      await photo('$code-3-zoom');
+      final p = etat<VuePagesState>()!;
+      j['nette apres zoom'] = l.images[(l.seance.ouvert!.rang, l.seance.page)]!.image.width;
+      l.vue!.allerA(3);
+      j['zoom remis'] = p.z == 1;
+      await a.depot.regler('lecteur.disposition', 'une');
+      await pret();
+      await photo('$code-4-une-page');
+      await a.depot.regler('lecteur.rogner', true);
+      await attendre(1500);
+      await photo('$code-5-rognee');
+      await a.depot.regler('lecteur.couper', true);
+      await pret();
+      await a.depot.regler('lecteur.rogner', false);
+      await a.depot.regler('lecteur.couper', false);
+      await a.depot.regler('lecteur.disposition', 'auto');
+    }
+    SchedulerBinding.instance.removeTimingsCallback(noter);
+    l.toucher(const Offset(400, 400));
+    await a.depot.regler('lecteur.chaud', .7);
+    final r = l.reglages();
+    await photo('$code-6-reglages');
+    Navigator.of(l.context, rootNavigator: true).pop();
+    await r;
+    await a.depot.regler('lecteur.chaud', 0.0);
+    final ou = (l.seance.ouvert!.rang, l.seance.page + 1);
+    l.ecran();
+    await photo('$code-7-plein-ecran');
+    l.ecran();
+    await attendre(300);
+    j['memoire Mo'] = ProcessInfo.currentRss >> 20;
+    l.fermer();
+    await sortie;
+    final g = a.depot.serie('local', nom)!.chapitres[ou.$1].lecture;
+    j['avancee gardee'] = g?.page == ou.$2 ? 'oui' : 'non : ${g?.page} au lieu de ${ou.$2}';
+    return j;
   }
 }

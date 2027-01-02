@@ -14,6 +14,7 @@ import 'ecrans/commun.dart';
 import 'ecrans/couleur.dart';
 import 'ecrans/fiche.dart';
 import 'ecrans/historique.dart';
+import 'ecrans/lecteur.dart';
 import 'ecrans/reglages.dart';
 import 'essai.dart';
 
@@ -64,7 +65,6 @@ class Accueil extends StatefulWidget {
 }
 
 class AccueilState extends State<Accueil> with WidgetsBindingObserver {
-  static const fenetre = MethodChannel('yomibulle/fenetre');
   var onglet = Onglet.bibliotheque;
   final fiches = <Onglet, (String, String)?>{};
   final vus = {Onglet.bibliotheque};
@@ -86,6 +86,7 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
     });
     // les fichiers des autres appareils sont surveillés ; les CBZ sont recomptés chaque minute
     veille = Timer.periodic(const Duration(seconds: 4), (_) async {
+      if (depot.enLecture) return;
       if (++tours % 15 == 0 || await depot.aBouge()) await depot.relire();
     });
   }
@@ -102,7 +103,7 @@ class AccueilState extends State<Accueil> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) depot.relire();
+    if (state == AppLifecycleState.resumed && !depot.enLecture) depot.relire();
   }
 
   void aller(Onglet o) => setState(() {

@@ -67,9 +67,20 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger(), "yomibulle/fenetre",
       &flutter::StandardMethodCodec::GetInstance());
   canal_->SetMethodCallHandler([this](const auto& appel, auto reponse) {
-    if (appel.method_name() != "choisir") return reponse->NotImplemented();
-    const auto* dossier = std::get_if<bool>(appel.arguments());
-    reponse->Success(flutter::EncodableValue(Choisir(GetHandle(), dossier && *dossier)));
+    const auto* b = std::get_if<bool>(appel.arguments());
+    const bool oui = b && *b;
+    if (appel.method_name() == "choisir") {
+      reponse->Success(flutter::EncodableValue(Choisir(GetHandle(), oui)));
+    } else if (appel.method_name() == "plein") {
+      Plein(oui);
+      reponse->Success();
+    } else if (appel.method_name() == "eveil") {
+      // l'écran reste allumé pendant la lecture, et seulement pendant la lecture
+      ::SetThreadExecutionState(oui ? ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED : ES_CONTINUOUS);
+      reponse->Success();
+    } else {
+      reponse->NotImplemented();
+    }
   });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
@@ -83,6 +94,28 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->ForceRedraw();
 
   return true;
+}
+
+// Plein écran : la fenêtre perd son cadre et couvre son écran, puis retrouve sa place.
+void FlutterWindow::Plein(bool oui) {
+  HWND h = GetHandle();
+  if (oui == plein_) return;
+  plein_ = oui;
+  const LONG style = ::GetWindowLong(h, GWL_STYLE);
+  if (oui) {
+    avant_.length = sizeof(avant_);
+    ::GetWindowPlacement(h, &avant_);
+    MONITORINFO m = {sizeof(m)};
+    ::GetMonitorInfo(::MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &m);
+    ::SetWindowLong(h, GWL_STYLE, style & ~WS_OVERLAPPEDWINDOW);
+    ::SetWindowPos(h, HWND_TOP, m.rcMonitor.left, m.rcMonitor.top,
+                   m.rcMonitor.right - m.rcMonitor.left, m.rcMonitor.bottom - m.rcMonitor.top,
+                   SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  } else {
+    ::SetWindowLong(h, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+    ::SetWindowPlacement(h, &avant_);
+    ::SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  }
 }
 
 void FlutterWindow::OnDestroy() {

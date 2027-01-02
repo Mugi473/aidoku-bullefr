@@ -143,3 +143,23 @@ String sousTitre(Chapitre c) => [
       if (c.date != null) jour(c.date!) else if (c.lecture != null) jour(deApple(c.lecture!.date)),
       if (c.lecture != null && !c.fini && c.lecture!.page > 0) 'Page ${c.lecture!.page}',
     ].join(' • ');
+
+// Lignes de réglages.
+Widget rang(String n, Widget w) => Container(
+      constraints: const BoxConstraints(minHeight: 50),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Flexible(child: Text(n)), const SizedBox(width: 12), w]),
+    );
+Widget groupe(BuildContext context, String titre, List<Widget> l, [String? note]) => Padding(
+      padding: const EdgeInsets.only(bottom: 26),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 7), child: Text(titre, style: TextStyle(fontSize: 13, color: context.gris))),
+        Container(
+          decoration: BoxDecoration(color: context.carte, borderRadius: BorderRadius.circular(12)),
+          child: Column(children: [
+            for (final (i, w) in l.indexed) ...[if (i > 0) Container(height: .7, margin: const EdgeInsets.only(left: 16), color: context.trait), w],
+          ]),
+        ),
+        if (note != null) Padding(padding: const EdgeInsets.fromLTRB(16, 7, 16, 0), child: Text(note, style: TextStyle(fontSize: 12.5, color: context.gris))),
+      ]),
+    );

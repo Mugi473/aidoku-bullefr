@@ -74,6 +74,8 @@ class Depot extends ChangeNotifier {
   DateTime? derniereSynchro;
   String? erreur;
   bool pret = false;
+  /// Pendant la lecture, rien n'est relu : le défilement passe d'abord.
+  bool enLecture = false;
 
   T reglage<T>(String nom, T defaut) => _reglages[nom] is T ? _reglages[nom] as T : defaut;
   Future<void> regler(String nom, Object? v) async {
@@ -270,12 +272,16 @@ class Depot extends ChangeNotifier {
   bool _partagee(String source, String serie) => source != 'local' || _nuage.containsKey(serie) || _connues.contains(cleSerie(source, serie));
 
   Future<void> _envoyer() async {
-    final l = [for (final x in _lectures) if (_partagee(x.source, x.serie)) x.versJson()];
     final e = [for (final x in _entrees) if (_partagee(x.source, x.serie)) x.versJson()];
     final m = [for (final x in _marques) if (_partagee(x.source, x.serie)) x.versJson()];
-    await _poser('avance', l, {'version': 1, 'device': appareil, 'name': 'PC', 'records': l});
+    await _envoyerAvance();
     await _poser('bibliotheque', e, {'version': 1, 'entries': e});
     await _poser('marques', m, {'version': 1, 'entries': m});
+  }
+
+  Future<void> _envoyerAvance() {
+    final l = [for (final x in _lectures) if (_partagee(x.source, x.serie)) x.versJson()];
+    return _poser('avance', l, {'version': 1, 'device': appareil, 'name': 'PC', 'records': l});
   }
 
   Future<void> _poser(String genre, List<Object> l, Map<String, Object> j) async {
@@ -286,7 +292,9 @@ class Depot extends ChangeNotifier {
         final f = File('${d.path}/$n');
         if (f.existsSync() && await f.readAsString() == s) continue;
         d.createSync(recursive: true);
-        _ecrire(f, s);
+        final t = File('${f.path}.tmp');
+        await t.writeAsString(s, flush: true);
+        await t.rename(f.path);
       } on FileSystemException catch (_) {
         erreur = 'Un changement n’a pas pu être envoyé. Yomibulle réessaiera.';
       }
@@ -314,6 +322,27 @@ class Depot extends ChangeNotifier {
   Future<void> ranger(Serie s, List<String> categories) => _entree(s, categories: [...categories]..sort());
 
   void _lecture(Lecture l) => _lectures = [..._lectures.where((x) => x.cle != l.cle), l];
+
+  /// Page atteinte pendant la lecture. Rien n'est écrit tout de suite, pour ne pas gêner le défilement.
+  void noter(Serie s, Chapitre c, {required int page, required int total, required bool fini}) => _lecture(Lecture(source: s.source, serie: s.id, chapitre: c.id, page: page, total: total, date: _maintenant, fini: fini));
+
+  Future<void> _file = Future.value();
+  /// Écrit l'avancée, sur le PC et pour les autres appareils, sans bloquer l'écran.
+  Future<void> garderAvance() => _file = _file.then((_) async {
+        final f = File('${_app.path}/mes-avance.json'), t = File('${f.path}.lecture');
+        try {
+          await t.writeAsString(jsonEncode({'records': [for (final x in _lectures) x.versJson()]}), flush: true);
+          await t.rename(f.path);
+          if (synchro) await _envoyerAvance();
+        } on FileSystemException catch (_) {
+          erreur = 'L’avancée n’a pas pu être écrite. Yomibulle réessaiera.';
+        }
+      });
+
+  Future<void> finLecture() async {
+    await _file;
+    await _change();
+  }
 
   Future<void> marquerLu(Serie s, List<Chapitre> c, bool oui) {
     for (final x in c) {

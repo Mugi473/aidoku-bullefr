@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 extension Teintes on BuildContext {
   bool get sombre => CupertinoTheme.brightnessOf(this) == Brightness.dark;
@@ -20,8 +21,10 @@ extension Teintes on BuildContext {
 
 /// Verre : ce qui passe dessous est flouté, comme sur l'iPad.
 class Verre extends StatelessWidget {
-  const Verre({super.key, required this.child, this.padding = EdgeInsets.zero, this.hauteur = 44, this.rayon = 22});
+  const Verre({super.key, required this.child, this.padding = EdgeInsets.zero, this.hauteur = 44, this.rayon = 22, this.dense = false});
   final Widget child;
+  /// Posé sur une page de manga, qui peut être toute blanche.
+  final bool dense;
   final EdgeInsets padding;
   final double? hauteur;
   final double rayon;
@@ -34,7 +37,7 @@ class Verre extends StatelessWidget {
             height: hauteur,
             padding: padding,
             decoration: BoxDecoration(
-              color: context.sombre ? const Color(0x992C2C2E) : const Color(0xB3F7F7F9),
+              color: context.sombre ? Color(dense ? 0xE0232325 : 0x992C2C2E) : Color(dense ? 0xE6F7F7F9 : 0xB3F7F7F9),
               borderRadius: BorderRadius.circular(rayon),
               border: Border.all(color: context.sombre ? const Color(0x33FFFFFF) : const Color(0x1F000000), width: .7),
             ),
@@ -165,9 +168,14 @@ class _Survol extends State<Survol> {
 
 /// Molette douce : Flutter saute d'un cran à l'autre sous Windows, ici le mouvement glisse.
 class Molette extends StatefulWidget {
-  const Molette({super.key, required this.controller, required this.child});
+  const Molette({super.key, required this.controller, required this.child, this.barre = true, this.axe = Axis.vertical, this.inverse = false, this.zoom, this.bouge});
   final ScrollController controller;
   final Widget child;
+  final bool barre, inverse;
+  final Axis axe;
+  /// Molette avec Ctrl, ou deux doigts qui s'écartent.
+  final void Function(double)? zoom;
+  final VoidCallback? bouge;
   @override
   State<Molette> createState() => MoletteState();
 }
@@ -186,6 +194,19 @@ class MoletteState extends State<Molette> with SingleTickerProviderStateMixin {
       horloge.start();
     }
     cible = (cible + d).clamp(0.0, p.maxScrollExtent);
+  }
+
+  /// Le contenu a changé de place : l'écran doit montrer la même chose qu'avant.
+  void decaler(double d) {
+    cible += d;
+    widget.controller.position.correctBy(d);
+  }
+
+  void arreter() => horloge.stop();
+
+  void _main(Offset d) {
+    widget.bouge?.call();
+    pousser(widget.axe == Axis.vertical ? -d.dy : widget.inverse ? d.dx : -d.dx);
   }
 
   void avancer(Duration t) {
@@ -209,20 +230,23 @@ class MoletteState extends State<Molette> with SingleTickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => CupertinoScrollbar(
-        controller: widget.controller,
-        child: Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerSignal: (e) {
-            if (e is PointerScrollEvent) pousser(e.scrollDelta.dy * 1.6);
-          },
-          onPointerPanZoomUpdate: (e) => pousser(-e.panDelta.dy),
-          onPointerMove: (e) {
-            if (e.kind == PointerDeviceKind.touch) pousser(-e.delta.dy);
-          },
-          child: widget.child,
-        ),
-      );
+  Widget build(BuildContext context) {
+    final l = Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerSignal: (e) {
+        if (e is! PointerScrollEvent) return;
+        if (widget.zoom != null && HardwareKeyboard.instance.isControlPressed) return widget.zoom!(e.scrollDelta.dy);
+        widget.bouge?.call();
+        pousser(e.scrollDelta.dy * 1.6);
+      },
+      onPointerPanZoomUpdate: (e) => _main(e.panDelta),
+      onPointerMove: (e) {
+        if (e.kind == PointerDeviceKind.touch) _main(e.delta);
+      },
+      child: widget.child,
+    );
+    return widget.barre ? CupertinoScrollbar(controller: widget.controller, child: l) : l;
+  }
 }
 
 /// Flutter attend la fin d'un défilement rapide pour charger les images : ici, jamais.

@@ -24,7 +24,7 @@ Dépôt **public**, GPL 3 : jamais de clé, de mot de passe ni de donnée person
 | `pc/web/app.mjs` | Moteur : réglages, traduction, rendu des bulles. Encore mêlé aux écrans hérités de BulleFR |
 | `pc/web/vision.worker.mjs` | Trouver les bulles et lire le texte |
 | `pc/web/ipad.mjs` | Fenêtre du PC à l'allure de l'iPad (1.5) |
-| `app/` | Vraie application Windows (Flutter, 1.6). `lib/coeur` : synchro, CBZ, séries. `lib/ecrans` : onglets et fiche. `test/` : essais |
+| `app/` | Vraie application Windows (Flutter, 1.6). `lib/coeur` : synchro, CBZ, séries. `lib/ecrans` : onglets, fiche et lecteur (`lecteur_pages` : mangas et comics, `lecteur_bande` : webtoons). `test/` : essais |
 | `moteur/pont.mjs` | `window.lecteur` : l'API du moteur, ajoutée à la fin de `app.mjs` |
 | `pc/moteur_cache.go`, `pc/moteur_windows.go` | Moteur sans navigateur (1.6) : `--service` sert l'application, `--moteur` porte la page cachée dans un WebView2 |
 | `pc/web/relais.mjs` | Page cachée : app.mjs + pont.mjs + file des chapitres reçus |
@@ -67,10 +67,11 @@ Couleur du thème : `ThemeColor.swift` (iOS, remplace `Color.accentColor` dans t
 - PC sans vrai Gemma : `essais/faux_ollama.py` (port 9913) et `BULLEFR_TEST_API=http://127.0.0.1:9913`. Aussi : `BULLEFR_TEST_TOKEN`, `BULLEFR_TEST_BROWSER`, `BULLEFR_TEST_LIB` (hors Windows).
 - Jouer l'appareil mobile sur un ordinateur : `BULLEFR_MOBILE=1`, `BULLEFR_DATA`, `BULLEFR_DOCS`, avec le programme de `moteur/bullefr` (pont compris).
 
-- Application Windows toute seule : `YOMIBULLE_ESSAI=<dossier>` photographie les écrans et mesure la fluidité. Toujours avec `BULLEFR_DATA` et `YOMIBULLE_DRIVE` vers des copies, sinon l'essai écrit dans la vraie synchro.
+- Application Windows toute seule : `YOMIBULLE_ESSAI=<dossier>` photographie les écrans et mesure la fluidité. Toujours avec `BULLEFR_DATA` et `YOMIBULLE_DRIVE` vers des copies, sinon l'essai écrit dans la vraie synchro. `YOMIBULLE_ESSAI_LECTEUR="Série A|Série B"` lit ces séries à la place.
 
 ## Pièges connus
 
+- Lecteur Windows : pendant la lecture (`enLecture`), rien n'est relu ni recompté. Les pages sont décodées à la taille montrée, hors de l'écran, et seules les voisines restent en mémoire (`tampon.dart`).
 - Page cachée sous Windows : fenêtre montrée hors de l'écran, pas masquée. Masquée, ses minuteries ne passent plus qu'une fois par seconde.
 - Détection des bulles sur le GPU (WebGPU), CPU en secours. Ces fichiers ne vont pas dans la version iOS, qui a sa propre puce.
 - La police reconnue peut changer d'un passage à l'autre : chaque ouvrier retient le lettrage de la série de son côté.

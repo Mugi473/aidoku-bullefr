@@ -81,14 +81,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     var navigationController: UINavigationController? {
-        (UIApplication.shared.firstKeyWindow?.rootViewController as? UITabBarController)?
-            .selectedViewController as? UINavigationController
+        let selected = (UIApplication.shared.firstKeyWindow?.rootViewController as? UITabBarController)?.selectedViewController
+        return (selected as? UINavigationController) ?? (selected as? SettingsSplitViewController)?.detail
     }
 
     var visibleViewController: UIViewController? {
-        ((UIApplication.shared.firstKeyWindow?.rootViewController as? UITabBarController)?
-            .selectedViewController as? UINavigationController)?
-            .visibleViewController
+        navigationController?.visibleViewController
     }
 
     var topViewController: UIViewController? {

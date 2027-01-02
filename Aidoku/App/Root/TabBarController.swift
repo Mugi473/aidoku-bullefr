@@ -62,6 +62,8 @@ class TabBarController: UITabBarController {
                     settingsPath.rootViewController = entity
                 }
             )
+        } else if UIDevice.current.userInterfaceIdiom == .pad {
+            settingsViewController = SettingsSplitViewController(path: settingsPath)
         } else {
             // this breaks the zoom transitions from the toolbar buttons in the backups setting page on ios 18 / ipads
             let hosting = UIHostingController(rootView: SettingsView().environmentObject(settingsPath))
@@ -265,7 +267,11 @@ extension TabBarController: UITabBarControllerDelegate {
 
     private func checkForSettingsPop() {
         if selectedIndex == previousSelectedIndex, selectedViewController === controllers[.settings] {
-            settingsPath?.navigationController?.popToRootViewController(animated: true)
+            if let split = selectedViewController as? SettingsSplitViewController {
+                split.popToRoot()
+            } else {
+                settingsPath?.navigationController?.popToRootViewController(animated: true)
+            }
         }
         previousSelectedIndex = selectedIndex
     }

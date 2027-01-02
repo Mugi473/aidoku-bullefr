@@ -24,12 +24,53 @@ struct SettingsView: View {
     @State private var searchResult: SettingSearchResult?
 
     @EnvironmentObject private var path: NavigationCoordinator
+    @Environment(\.settingsSplit) private var split
+
+    /// Rubrique montrée seule, à droite sur l'iPad (Yomibulle).
+    struct Page {
+        let setting: Setting
+        let value: PageSetting
+        var scrollTo: Setting?
+    }
+    private let page: Page?
+
+    init(page: Page? = nil) {
+        self.page = page
+    }
 
     static let settings = Settings.settings
 }
 
 extension SettingsView {
     var body: some View {
+        if let page {
+            pageBody(page)
+        } else {
+            menuBody
+        }
+    }
+
+    private func pageBody(_ page: Page) -> some View {
+        SettingPageDestination(
+            setting: page.setting,
+            onChange: onSettingChange,
+            value: page.value,
+            scrollTo: page.scrollTo
+        )
+        .settingPageContent(pageContentHandler)
+        .settingCustomContent(customContentHandler)
+        .task {
+            guard !categoriesLoaded else { return }
+            await updateCategories()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .updateCategories)) { _ in
+            Task {
+                await updateCategories()
+            }
+        }
+    }
+
+    private var menuBody: some View {
         List {
             if searchText.isEmpty {
                 if recapManager.isAvailable && !recapButtonHidden.value {
@@ -508,6 +549,11 @@ extension SettingsView {
         }
         let targetSetting = setting.paths[safe: 1].flatMap { targetSettingTitle in
             findTargetSetting(title: targetSettingTitle, in: targetPage.items)
+        }
+
+        if let split {
+            split.open(targetPageSetting, targetPage, scrollTo: targetSetting)
+            return
         }
 
         let content = SettingPageDestination(

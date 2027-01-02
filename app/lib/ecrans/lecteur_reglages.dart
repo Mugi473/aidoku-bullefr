@@ -49,7 +49,9 @@ class _Curseur extends State<Curseur> {
 }
 
 class ReglagesLecture extends StatelessWidget {
-  const ReglagesLecture({super.key, this.serie, this.filtre});
+  const ReglagesLecture({super.key, this.serie, this.filtre, this.souris = true});
+  /// Dans les Paramètres, la souris et le clavier ont leur propre rubrique.
+  final bool souris;
   /// Série ouverte : son format peut être choisi à part.
   final Serie? serie;
   /// Montre un filtre pendant que son curseur bouge.
@@ -103,15 +105,24 @@ class ReglagesLecture extends StatelessWidget {
         oui('Barre d’avancement verticale', 'verticale', true),
         Curseur('Vitesse du défilement automatique', c.vitesse.toDouble(), 1, 10, (v) => d.regler('lecteur.vitesse', v.round()), texte: (v) => '${v.round()}'),
       ], 'La largeur se change aussi avec Ctrl et la molette.'),
-      groupe(context, 'Souris et clavier', [
-        Curseur('Vitesse de la molette', d.reglage('molette', 1.0), .25, 4, (v) => d.regler('molette', (v * 20).round() / 20), texte: (v) => '× ${v.toStringAsFixed(2).replaceFirst('.', ',')}'),
-        Survol(action: () => montrerRaccourcis(context), child: rang('Raccourcis clavier', Icon(CupertinoIcons.chevron_forward, size: 16, color: context.gris))),
-      ], 'La vitesse compte pour les webtoons, les pages agrandies et les listes. En mode page, un cran tourne toujours une page.'),
+      if (souris) const GroupeSouris(),
       groupe(context, 'Zones à cliquer', [
         liste('Zones', 'lecteur.zones', zones, 'disabled'),
         liste('Pour les webtoons', 'lecteur.zonesWebtoon', {'=': 'Comme en mode page', ...zones}, '='),
         oui('Inverser les zones', 'zonesInverses'),
       ], 'Sans zone, un clic montre ou cache les barres.'),
     ]);
+  }
+}
+
+class GroupeSouris extends StatelessWidget {
+  const GroupeSouris({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final d = Chez.de(context);
+    return groupe(context, 'Souris et clavier', [
+      Curseur('Vitesse de la molette', d.reglage('molette', 1.0), .25, 4, (v) => d.regler('molette', (v * 20).round() / 20), texte: (v) => '× ${v.toStringAsFixed(2).replaceFirst('.', ',')}'),
+      Survol(action: () => montrerRaccourcis(context), child: rang('Raccourcis clavier', Icon(CupertinoIcons.chevron_forward, size: 16, color: context.gris))),
+    ], 'La vitesse compte pour les webtoons, les pages agrandies et les listes. En mode page, un cran tourne toujours une page.');
   }
 }

@@ -24,6 +24,7 @@ struct SettingView: View {
 
     @Environment(\.settingPageContent) private var pageContentHandler
     @Environment(\.settingCustomContent) private var customContentHandler
+    @Environment(\.settingsSplit) private var split
 
     @Binding private var stringListBinding: [String]
     @Binding private var stringBinding: String
@@ -1210,6 +1211,20 @@ extension SettingView {
 extension SettingView {
     @ContentBuilder
     func pageView(value: PageSetting) -> some View {
+        if let split {
+            SettingsSplitRow(state: split, setting: setting, page: value) {
+                Task {
+                    if value.authToOpen ?? false, await !auth() { return }
+                    split.open(setting, value)
+                }
+            }
+            .disabled(disabled)
+        } else {
+            pushedPageView(value: value)
+        }
+    }
+
+    private func pushedPageView(value: PageSetting) -> some View {
         Button {
             if value.authToOpen ?? false {
                 Task {

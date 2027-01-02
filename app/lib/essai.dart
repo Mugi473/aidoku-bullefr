@@ -86,6 +86,11 @@ class Essai {
     await photo('5-parametres');
     await a.depot.regler('couleur', 'bleu');
     await photo('5b-couleur');
+    for (final r in Rubrique.values.skip(1)) {
+      etat<ReglagesState>()!.choisir(r);
+      await attendre(250);
+      await photo('5c-${r.name}');
+    }
     a.aller(Onglet.recherche);
     a.recherche.text = 'so';
     await photo('6-recherche');
@@ -171,7 +176,8 @@ class Essai {
     a.retour();
     a.aller(Onglet.reglages);
     await attendre(1500);
-    await etat<ReglagesState>()!.defile.animateTo(620, duration: const Duration(milliseconds: 200), curve: Curves.linear);
+    etat<ReglagesState>()!.choisir(Rubrique.traduction);
+    await attendre(600);
     await photo('T-5-reglages');
     j['memoire Mo'] = ProcessInfo.currentRss >> 20;
     return j;

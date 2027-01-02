@@ -31,6 +31,7 @@ Dépôt **public**, GPL 3 : jamais de clé, de mot de passe ni de donnée person
 | `pc/lecture.go`, `pc/web/lecture.mjs` | Traduction pendant la lecture (1.6) : le Go choisit l'ordre des pages et garde les images finies dans `pages`, la page cachée lit, traduit et dessine |
 | `app/lib/coeur/traduction.dart`, `app/lib/ecrans/traducteur.dart` | Côté application : dialogue avec le moteur, bouton, suivi et réglages |
 | `app/lib/coeur/raccourcis.dart` | Raccourcis clavier, modifiables dans les Paramètres |
+| `Aidoku/BulleFR/SettingsSplit.swift`, `app/lib/ecrans/reglages.dart` | Paramètres en deux colonnes sur iPad et PC, menu à gauche ; une seule colonne sur iPhone et en petite fenêtre |
 | `moteur/preparer.sh` | Tire `moteur/bullefr` (ignoré par git) de `pc/` pour iOS |
 | `essais/` | Essai automatique dans les simulateurs |
 

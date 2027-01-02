@@ -1834,6 +1834,14 @@ enum SelfTest {
         host.selectedIndex = MainTab.shown.firstIndex(of: .settings) ?? 3
         await pause(1.5)
         photo("e7-parametres")
+        if let split = host.selectedViewController as? SettingsSplitViewController {
+            // iPad : menu et rubrique côte à côte, et une autre rubrique remplace la première
+            let first = split.detail
+            split.openPage(at: 2)
+            await pause(1.5)
+            photo("e7b-parametres-lecteur")
+            result["parametres-colonnes"] = !split.isCollapsed && split.displayMode == .oneBesideSecondary && first != nil && split.detail !== first
+        }
         await checkCalendar("5-parametres")
         host.search(for: "")
         await pause(2)
